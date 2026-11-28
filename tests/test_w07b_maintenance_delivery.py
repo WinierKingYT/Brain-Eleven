@@ -392,3 +392,31 @@ def test_failed_delivery_is_bounded_and_content_free(tmp_path, monkeypatch):
     assert "MAINTENANCE_FAILED" in failed[0].read_text(encoding="utf-8")
     assert MemoryStore(vault).revision() == before_memory
     assert StateStore(vault).project_revision(project_id) == before_state
+
+
+def test_reconcile_completed_skips_settled_files_on_repeat_scan(tmp_path, monkeypatch):
+    vault, project_id = _vault(tmp_path)
+    completed = vault / ".brain-eleven" / "capture" / "completed"
+    completed.mkdir(parents=True)
+
+    def put(n, event_type="SESSION_END"):
+        job = _job(project_id, event_type=event_type)
+        job["job_id"] = f"cap_scan_{n}"
+        job["event"]["event_id"] = f"event-scan-{n}"
+        write_json(completed / f"{n}.json", job)
+
+    for n in range(3):
+        put(n)
+    put(9, event_type="PROMPT")
+    monkeypatch.setattr(Worker, "_read_receipt", lambda self, job: {"canonical_effect_count": 0})
+    assert delivery.reconcile_completed(vault) == 3
+
+    reads = []
+    real = delivery.read_json
+    monkeypatch.setattr(delivery, "read_json", lambda p: reads.append(Path(p).name) or real(p))
+    assert delivery.reconcile_completed(vault) == 0
+    assert reads == []
+
+    put(5)
+    assert delivery.reconcile_completed(vault) == 1
+    assert reads == ["5.json"]

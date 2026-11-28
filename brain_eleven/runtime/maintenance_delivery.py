@@ -335,24 +335,38 @@ def _delivery_path(vault: str | Path, project_id: str, report_id: str, delivery_
     return _root(vault) / "delivered" / (delivery_id + ".json")
 
 
+# Completed-job names whose outcome is permanent (not a project SessionEnd, or
+# its intent exists: intents only move between status dirs, never disappear),
+# per vault.  Keeps the 2 s worker loop from re-reading an ever-growing dir.
+_SETTLED: dict[str, set[str]] = {}
+
+
 def reconcile_completed(vault: str | Path, *, limit: int = 16) -> int:
     """Recreate intents for committed SessionEnd jobs if enqueue was interrupted."""
     if limit <= 0:
         return 0
     scheduled = 0
     completed = Path(vault) / ".brain-eleven" / "capture" / "completed"
+    settled = _SETTLED.setdefault(str(Path(vault).resolve()), set())
+    try:
+        directories = _ensure(vault)
+    except (OSError, RuntimeError):
+        return 0
     for path in sorted(completed.glob("*.json")):
         if scheduled >= limit:
             break
+        if path.name in settled:
+            continue
         try:
             job = read_json(path)
             event = job.get("event", {}) if isinstance(job, dict) else {}
             project_id = _project_id(job) if isinstance(job, dict) else None
             if event.get("event_type") != "SESSION_END" or not project_id:
+                settled.add(path.name)
                 continue
-            directories = _ensure(vault)
             intent_id = _intent_id(job, project_id)
             if _find(directories, intent_id):
+                settled.add(path.name)
                 continue
             from .worker import Worker
             receipt = Worker(vault)._read_receipt(job)
@@ -362,6 +376,7 @@ def reconcile_completed(vault: str | Path, *, limit: int = 16) -> int:
                 "canonical_effect_count": receipt.get("canonical_effect_count", 0),
             }
             if enqueue(vault, job, result):
+                settled.add(path.name)
                 scheduled += 1
         except (OSError, TypeError, ValueError, KeyError, RuntimeError):
             # A malformed/unfinished capture remains visible to the normal

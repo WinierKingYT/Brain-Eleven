@@ -318,3 +318,9 @@ kazandırmıyor: kayıt başına 60 karakterlik başlıkla harita 1.716 karakter
 - Luna (Hermes) kotası açılınca etiketli sette ölçülecek.
 - Codex çift hook uyarısı sürüyor: `config.toml`'daki girdi başka bir aracın; taşımak sahibin kararı.
 - `kur.ps1` yalnız Windows; başka sistemde üç adım elle.
+
+## reconcile taraması önbelleği
+`reconcile_completed` her 2 sn'de `capture/completed` içindeki tüm dosyaları
+yeniden okuyup bir iş parçacığını %100 CPU'da tutuyordu. Kararı kesinleşmiş
+dosya adları (SessionEnd değil ya da niyeti var) süreç içinde önbelleğe alınır;
+yeni dosya yine yakalanır. Başlangıçtan sonraki ilk çağrı tam tarar.
