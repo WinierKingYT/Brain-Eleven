@@ -1,115 +1,72 @@
 ---
 name: beyin
-description: Brain-Eleven ikinci beyni. Kullanıcı "hatırla", "bunu kaydet", "ne biliyoruz", "geçen sefer ne yaptık", "son işler", "onay bekleyenler" dediğinde ya da bir projenin geçmiş kararlarını/derslerini bulman gerektiğinde kullan.
+description: Brain-Eleven v2 Obsidian kasası protokolü. "nerede kalmıştık", "bunu kaydet", "ne biliyoruz", "son işler", görevler, genel bilgi veya devir kartı yazmak gerektiğinde kullan.
 ---
 
-# Beyin
+# Beyin (v2)
 
-Brain-Eleven oturumları kendiliğinden yakalar ve ilgili hafızayı bağlama ekler.
-Bu skill, kullanıcı açıkça bir şey istediğinde ne çalıştıracağını söyler.
-Bütün komutlar şu önekle çalışır:
+Brain-Eleven v2 kasası (`{{VAULT_PATH}}`) tek doğru kaynaktır; notları doğrudan
+ajan yazar, onay kuyruğu yoktur. **Kasaya asla doğrudan dosya yazma/düzenleme;**
+her zaman aşağıdaki kilitli ve hash kontrollü CLI komutlarını kullan:
 
 ```text
-{{PYTHON}} -m brain_eleven --vault "{{VAULT_PATH}}" <komut>
+"{{PYTHON}}" -m brain_eleven --vault "{{VAULT_PATH}}" <komut>
 ```
 
-## Ne zaman ne
+## Hızlı Başvuru
 
-| Kullanıcı | Komut |
+| Ne zaman | Komut / Yol |
 |---|---|
-| "Bunu hatırla / kaydet" (tek bir karar, ders, gözlem) | aşağıdaki **Kaydet** bölümü |
-| "X hakkında ne biliyoruz?" | `context "<soru>" --project-root "$PWD"` |
-| "Son günlerde ne yaptık?" | `recap --days 7` (ya da `--since YYYY-AA-GG --until YYYY-AA-GG`, `--project <ad>`) |
-| "Onay bekleyenler / hafıza kuyruğu" | aşağıdaki **Onay** bölümü |
-| "Bunu neden hatırlıyorsun?" / "bu nereden geldi?" | `why <mem_id>` (kaynak rolü, onay, varsa asıl mesaj) |
-| "Şu kayıt yanlış, sil" | `retire <mem_id> --note "<neden>"` (silmez, iptal eder) |
-| "Bu projeyi incele, kararlarını çıkar" | `/study` komutu |
-| "Daha az / hiç bağlam ekleme" | `profile economical` ya da `profile manual`; geri: `profile normal` |
-| "Hafızayı nottan oku" / oturum başında **TOPIC NOTES** listesi varsa | `profile map` ile açılır; listedeki konu işinle ilgiliyse önce o notu oku |
-| "Hafızayı göster" / bir konuyu öğrenmen gerekince | `🔮 Companion/Hafıza/<proje>.md` notunu oku (güncel değilse önce `notes`); **Konular** listesi varsa yalnız ilgili `Hafıza/<proje>/<konu>.md` notunu aç |
-| "Nerede kalmıştık?" | `🔮 Companion/Oturumlar/<proje>.md` notunu oku |
+| Arama ("X hakkında ne biliyoruz?") | `context "<sorgu>" --project "<Proje>"` |
+| Not oku (hash al) | `note-read "<kasa-göreli-yol.md>"` |
+| Yeni not oluştur | `note-create "<yol.md>" --content "<metin>" --frontmatter '{"type":...}'` |
+| Var olan notu düzenle | `note-edit "<yol.md>" --expected-hash "<sha256>" --append "<metin>"` |
+| Son işler özeti | `recap --days 7` (veya `--project "<Proje>"`) |
+| İş sonucu kaydı (receipt) | `receipt "<ne bitti>" --next "<sıradaki>" --source <göreli/yol> --client claude` |
+| Olgunlaşmamış öğrenim | `learn "<Başlık>" "<kısa öğrenim>" --project "<Proje>" --tag <etiket>` |
+| Görev aç / güncelle | `task-create "<Başlık>" --project "<Proje>"` / `task-update <id> --expected-revision <n> --status <durum>` |
+| Kasa indeksini yenile | `sync` |
+| Companion arşivleme | `companion-compact` |
 
-## Onay
+## Ajan Yazım Protokolü
 
-`digest` çalıştır; `top` listesindeki adayları numaralayıp metinleriyle sohbette
-göster (kimlikleri gösterme). Kullanıcı hangilerini onayladığını ya da
-reddettiğini kendi sözüyle söyleyince uygula:
+1. **Oturum sonu ve sıkıştırma öncesi (`PreCompact`) devir kartı:**
+   `note-read Companion/Last-Session.md` ile hash'i al, ardından `note-edit`
+   ile en alta tarihli kısa bir devir kartı ekle:
+   - `## YYYY-MM-DD · <Proje>`
+   - Nerede kalındı, ne yapıldı, açık risk/engel, sıradaki adım.
+2. **Açık konular (`Companion/Threads.md`):**
+   Yeni takip maddelerini sona ekle; kapanan konuyu sil veya `Arşiv/`'e taşı.
+   Dosyalar 3.000 karakteri aşarsa `companion-compact` çalıştır.
+3. **Seni tanıma ve kurallar (`Companion/Core.md`, `Companion/Kurallar.md`, `Projeler/<proje>/Kurallar.md`):**
+   - Sahip seni düzelttiğinde (`"böyle değil, şöyle yap"`) ilgili `Kurallar.md`
+     dosyasına `- **kural:** … **neden:** …` satırını `note-read` + `note-edit`
+     ile ekle.
+   - Sahip kendisi hakkında kalıcı tercih paylaştığında `Companion/Core.md`
+     notunu güncelle.
+4. **Proje notları (`Projeler/<proje>/`):**
+   Proje mimarisi ve önemli kararları `Projeler/<proje>/<konu>.md` altına yaz
+   (`frontmatter`: `project: <proje>`, `type: decision`).
+5. **Genel bilgi (`Bilgi/Kavramlar/`, `Bilgi/Bağlantılar/`, `Bilgi/index.md`):**
+   Projeden bağımsız, başka projelerde de işine yarayacak desenleri
+   `Bilgi/Kavramlar/<konu>.md` altına yaz; henüz taslak öğrenimler için
+   `learn` komutunu kullan.
+6. **İş sonucu (`receipt`):**
+   Anlamlı bir iş bittiğinde (`PR açıldı`, `hata çözüldü`, `aşama bitti`)
+   `receipt` çalıştır. Kaynaklarda göreli yol, URL, commit id veya `#numara`
+   kullan; tam dosya yolu yazma.
+7. **Model karnesi ve Skill neden notu:**
+   - Tekrarlayan model hatası dersi için `type: model_card`, `topic: Model karnesi - <model>`
+     frontmatter'lı not oluştur (oturum ve alt ajan başında otomatik verilir).
+   - Skill düzeltmesi için `topic: Skill - <skill adı>` notu yaz (o skill
+     açılınca bağlama eklenir).
 
-```text
-{{PYTHON}} -m brain_eleven --vault "{{VAULT_PATH}}" decide --accept <id> ... --reject <id> ...
-```
+## Düzeltme ve Gizlilik
 
-Onaylanan kayıt bir konuya aitse `--topic "<konu>"` ekle: önce `topic` ile
-mevcut konu adlarına bak, uyan varsa onu kullan, yoksa kısa bir ad öner ve
-kullanıcıya söyle. Farklı konulardaki adayları ayrı `decide` çağrılarıyla onayla.
-
-Kullanıcı açıkça söylemeden hiçbir adayı onaylama ya da reddetme; adı geçmeyen
-aday beklemede kalır. Ret geri alınamaz, emin değilsen sor. Metni düzelterek
-onaylamak için `review` (tarayıcı açar).
-
-## Konu
-
-Her kayıt bir konuya bağlanabilir; konu yalnız kayıtları notlarda gruplar.
-
-```text
-{{PYTHON}} -m brain_eleven --vault "{{VAULT_PATH}}" topic --project-root "$PWD"
-{{PYTHON}} -m brain_eleven --vault "{{VAULT_PATH}}" topic "<konu>" <mem_id> ...
-```
-
-**Model karnesi.** Bir modelin tekrar eden hatasını gördüğünde (kendi işinde ya
-da bir alt ajanın raporunda) hatayı ve neden yanlış olduğunu tek cümlelik bir
-ders olarak yaz, kullanıcı onaylayınca kaydı `Model karnesi - <model>` konusuna
-bağla (ör. `Model karnesi - Opus 5.5`). Bu konudaki dersler her projede, her
-oturumun ve alt ajanın başında **MODEL KARNESİ** başlığıyla verilir.
-
-**Skill'in neden notu.** Bir skill'i uygularken kullanıcı seni düzeltirse,
-düzeltmeyi nedeniyle birlikte tek cümlelik ders olarak yaz; kullanıcı
-onaylayınca kaydı `Skill - <skill adı>` konusuna bağla (ör.
-`Skill - minecraft-armor`). O skill bir daha açıldığında bu dersler
-kendiliğinden bağlama eklenir.
-
-İlki mevcut konuları ve konusu olmayan kayıtları listeler. Kullanıcı "kayıtları
-konulara ayır" derse: konusuz kayıtları oku, az sayıda (proje başına 4–8) kısa
-konu adı öner, hangi kaydın hangi konuya gideceğini sohbette göster ve kullanıcı
-onaylayınca ikinci komutla yaz. Onaysız konu yazma.
-
-## Kaydet
-
-Yalnız açık bir karar, ders, gözlem ya da açık iş kaydedilir; sohbetin tamamı
-ya da tahmin kaydedilmez. Metin tek başına anlaşılır olsun ve NEDEN'i içersin.
-
-```text
-{{PYTHON}} "{{VAULT_PATH}}/scripts/remember.py" --vault "{{VAULT_PATH}}" --project-root "$PWD" --type <decision|lesson|observation|open_loop> --content "<metin>"
-```
-
-## İş sonucu kaydı
-
-Anlamlı bir iş bittiğinde (PR açıldı, hata çözüldü, karar uygulandı) tek bir
-kayıt bırak:
-
-```text
-{{PYTHON}} -m brain_eleven --vault "{{VAULT_PATH}}" receipt "<ne bitti, bir iki cümle>" --next "<sıradaki adım>" --source <göreli/yol> --source <#PR veya commit> --project-root "$PWD" --client claude
-```
-
-Kaynaklar göreli yol, URL, commit id ya da `#numara` olur; tam dosya yolu
-yazılmaz. Aynı kayıt iki kez gönderilirse kopya oluşmaz. Küçük ara adımlar
-için kayıt açma; oturum başına birkaç anlamlı sonuç yeter.
-
-## Seni tanıma notları
-
-`🔮 Companion/Core.md` (sahip kim, nasıl çalışmak istiyor) ve
-`🔮 Companion/Kurallar.md` (sahibin düzeltmeleri) her oturum başında bağlama girer.
-
-- Sahip seni düzeltirse ("hayır, böyle değil", "bundan sonra şöyle yap") aynı
-  oturumda `Kurallar.md`'ye bir madde ekle: `- **kural:** … **neden:** …`
-  (tek satır). Tek seferlik istek kural değildir.
-- Sahip kendisi hakkında kalıcı bir şey söylerse (ad, hitap, çalışma biçimi)
-  `Core.md`'deki ilgili maddeyi güncelle; tahmin yazma.
-- İkisini de kısa tut; uzun anlatım ayrı nota gider.
-
-## Kurallar
-
-- Sır, token, parola, kart/hesap numarası, tam dosya yolu ya da sohbet dökümü
-  asla kaydedilmez.
-- Hafıza notları türetilmiştir; nota elle yazmak hafızayı değiştirmez.
-- Bir şey çalışmıyorsa `beyin-doktor` skill'ine geç.
+- Yanlış veya eskimiş bir notu `note-read` + `note-edit` ile düzelt ya da
+  frontmatter'ına `"validity": "rejected"` yaz; bağlama bir daha girmez.
+- Bağlama ve aramaya hiç girmemesi gereken özel notlara `"visibility": "private"`
+  ekle.
+- Sır, parola, token, özel anahtar veya tam yerel dosya yolu asla yazma (yazıcı
+  otomatik reddeder).
+- Sorun yaşarsan `beyin-doktor` skill'ini kullan.

@@ -14,7 +14,7 @@ def test_templates_have_frontmatter_and_only_known_placeholders():
     for name in SKILLS:
         text = (SKILL_TEMPLATES / name / 'SKILL.md').read_text(encoding='utf-8')
         assert text.startswith('---\nname: ' + name + '\ndescription: ')
-        assert set(re.findall(r'{{[A-Z_]+}}', text)) <= {'{{PYTHON}}', '{{VAULT_PATH}}'}
+        assert set(re.findall(r'{{[A-Z_]+}}', text)) <= {'{{PYTHON}}', '{{VAULT_PATH}}', '{{REPO_PATH}}'}
 
 
 def test_install_writes_skills_and_uninstall_removes_them(runtime, tmp_path):  # noqa: F811

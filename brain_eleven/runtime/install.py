@@ -64,7 +64,12 @@ def _sha(text):
 
 def render_skill(name, vault):
     text = (SKILL_TEMPLATES / name / 'SKILL.md').read_text(encoding='utf-8')
-    return text.replace('{{PYTHON}}', str(Path(sys.executable).resolve())).replace('{{VAULT_PATH}}', str(Path(vault).resolve()))
+    repo_root = Path(__file__).resolve().parents[2].as_posix()
+    return (
+        text.replace('{{PYTHON}}', Path(sys.executable).resolve().as_posix())
+        .replace('{{VAULT_PATH}}', str(Path(vault).resolve()))
+        .replace('{{REPO_PATH}}', repo_root)
+    )
 
 
 COMMANDS = ('remember', 'study')

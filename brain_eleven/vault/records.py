@@ -1,4 +1,8 @@
-"""Markdown receipts, daily logs, draft learnings, recap, and v2 yakala inbox."""
+"""Markdown receipts, daily logs, draft learnings, recap, and v2 yakala inbox.
+
+Adapted from avenoxai/avenoxbeyin (MIT License, Copyright (c) 2026 Avenox):
+idempotent work-outcome receipts and Gelen/ inbox capture workflow.
+"""
 
 from __future__ import annotations
 
