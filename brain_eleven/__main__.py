@@ -141,6 +141,9 @@ def main(argv=None):
     learn_cmd.add_argument('--project', default='')
     learn_cmd.add_argument('--tag', action='append', default=[])
     learn_cmd.add_argument('--source', default='')
+    compact_cmd = sub.add_parser('companion-compact', help='archive oldest sections of Companion/Last-Session.md and Threads.md verbatim')
+    compact_cmd.add_argument('--max-chars', type=int, default=3000)
+    compact_cmd.add_argument('--keep-sections', type=int, default=2)
     yakala_cmd = sub.add_parser('yakala', help='inbox: capture a link, file or text; list, mark done, install the hotkey')
     yakala_cmd.add_argument('action', choices=['ekle', 'pano', 'liste', 'bitti', 'kur'])
     yakala_cmd.add_argument('value', nargs='?', help='ekle: URL, file path or text; bitti: inbox item file name')
@@ -350,6 +353,9 @@ def main(argv=None):
                 tags=args.tag,
                 source=args.source,
             )
+        elif args.command == 'companion-compact':
+            from .vault import companion_compact
+            result = companion_compact(args.vault, max_chars=args.max_chars, keep_sections=args.keep_sections)
         elif args.command == 'receipt':
             import os
             from .vault import is_v2_vault, resolve_project_label, write_receipt

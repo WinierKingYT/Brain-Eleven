@@ -1,5 +1,6 @@
 """Brain-Eleven v2 Obsidian-first Markdown vault and SQLite index."""
 
+from .compact import companion_compact
 from .frontmatter import extract_title, extract_wikilinks, parse_note, render_note
 from .hooks import (
     MAX_PROMPT_CHARS,
@@ -50,6 +51,7 @@ __all__ = [
     "VaultLockTimeout",
     "VaultSafetyError",
     "build_query_context",
+    "companion_compact",
     "default_vault_config_path",
     "dispatch_hook",
     "extract_title",

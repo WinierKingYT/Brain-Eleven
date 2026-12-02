@@ -5,6 +5,12 @@ satırlar silinir. Kontrat, rapor ya da inceleme dosyası açılmaz.
 
 ## Şu an (2026-12-02)
 
+- **v2 5. Aşama (Skill'ler ve companion-compact) tamamlandı:** `compact.py`
+  (kelimesi kelimesine `Arşiv/` taşıma, önce-arşivle çökme koruması), v2 ajan
+  protokolüyle yeniden yazılan 4 skill (`beyin`, `beyin-doktor`, `beyin-guncelle`,
+  `beyin-yakala`), `render_skill` `{{REPO_PATH}}` desteği ve `companion-compact`
+  CLI eklendi; denetçi bulguları giderildi. Ölçüm: Stage 2–5 + skill testleri
+  31/31 geçti.
 - **v2 4. Aşama (Hook'lar ve Bağlam) tamamlandı:** `hooks.py` (SessionStart ≤
   9500 kar., UserPromptSubmit oturum-içi tekilleştirme ≤ 3500 kar., PreCompact
   yedek kart, Stop/SessionEnd tek seferlik receipt uyarısı, SubagentStart ≤

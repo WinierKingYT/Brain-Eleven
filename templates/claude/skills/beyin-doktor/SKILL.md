@@ -1,52 +1,39 @@
 ---
 name: beyin-doktor
-description: Brain-Eleven çalışmıyor gibi göründüğünde kullan — bağlam gelmiyor, oturum yakalanmıyor, "Brain-Eleven kullanılamıyor" uyarısı, hafıza eksik ya da yanlış görünüyor.
+description: Brain-Eleven v2 çalışmıyor gibi göründüğünde kullan — bağlam gelmiyor, arama bulmuyor, kasa senkron değil veya hook hatası görünüyor.
 ---
 
-# Beyin doktoru
+# Beyin doktoru (v2)
 
 Önce ölç, sonra düzelt. Komut öneki:
 
 ```text
-{{PYTHON}} -m brain_eleven --vault "{{VAULT_PATH}}" <komut>
+"{{PYTHON}}" -m brain_eleven --vault "{{VAULT_PATH}}" <komut>
 ```
 
 ## 1. Teşhis
 
-`doctor` çalıştır ve JSON'u oku. `status: READY` ise kurulum sağlam; sorun
-bağlamın içeriğindedir (adım 3).
+`doctor` çalıştır ve JSON çıktısını oku. `status: READY` ise kasa, SQLite
+indeksi, hook'lar ve skill'ler sağlamdır.
 
-| Alan | Sorun | Çözüm |
+| Bulgu | Anlamı | Çözüm |
 |---|---|---|
-| `dependencies` içinde `false` | paket eksik | `{{PYTHON}} -m pip install -r "{{VAULT_PATH}}/requirements.txt"` |
-| `clients.<x>.configured: false` | hook kurulu değil ya da ayar dosyası değişmiş | `install` (kullanıcıya hook güven onayını yapması gerektiğini söyle) |
-| `mode: OFF` | sistem kapalı | `rollout ACTIVE` |
-| `mode: SHADOW` | yakalar ama bağlam vermez | `rollout ACTIVE` |
-| `service: STOPPED` | servis kapalı | normal; ilk hook başlatır. Hemen gerekiyorsa `status` |
-| `last_hook.status: DEGRADED` | son hook hata verdi | adım 2 |
-| `transcript_retention.ok: false` | Claude dökümleri erken siliyor; `why` eski kaynakları gösteremez | `advice` alanındaki ayarı kullanıcıya öner; kendin değiştirme |
+| Kasa klasörleri eksik | Kasa başlatılmamış | `init-vault "{{VAULT_PATH}}"` |
+| İndeks güncel değil / eksik | Değişen notlar indekslenmemiş | `sync` (gerekirse `sync --force`) |
+| `clients.claude.configured: false` | Hook kurulu değil veya değişmiş | `install` (kullanıcıya hook güven onayını hatırlat) |
+| Kırık `[[bağlantı]]` uyarıları | Hedef not taşınmış/silinmiş | İlgili nottaki bağlantıyı `note-read` + `note-edit` ile güncelle |
+| `Last-Session.md` / `Threads.md` > 3000 kr. | Companion notları büyümüş | `companion-compact` |
+| Çakışan/bayat taslak notlar | Aynı konuda çift not veya eski taslak | Birleştir veya eski nota `validity: rejected` ekle |
 
-## 2. Yakalama
+## 2. Arama ve Bağlam Testi
 
-`{{VAULT_PATH}}/.brain-eleven/runtime/last-capture-claude.json` (ya da `-codex`)
-dosyasındaki `outcome`:
-
-- `CWD_NOT_REGISTERED` → bu klasör kayıtlı değil: `project add "$PWD"`.
-- `MODE_OFF` → `rollout ACTIVE`.
-- `TRANSCRIPT_NOT_FOUND` / `TRANSCRIPT_PROVENANCE_*` → istemci döküm klasörü
-  güvenilen kökler dışında; kullanıcıya bildir, kendi başına ayarı değiştirme.
-- `QUEUED` / `PROCESSED` → yakalama çalışıyor; adaylar `digest` ile görünür.
-
-## 3. Hatırlama
-
-- `recall-probe` → 5 soruluk test. Düşükse `bootstrap-explain` hangi hafızanın
-  neden bağlama girmediğini söyler.
-- `profile` → `manual` ise bilinçli olarak bağlam verilmiyor.
-- Onay bekleyen çok aday varsa (`digest`) hafıza eksik görünür; kullanıcıya
-  `review` ekranını öner.
+- `context "<soru>" --project "<Proje>"` ile aramanın doğru notları bulduğunu
+  doğrula.
+- `recall-probe` ile oturum başı ve istem anı bağlam kapsamını ölç.
+- `measure` ile kasa boyutlarını ve son hook gecikmesini gör.
 
 ## Kurallar
 
-- Hafıza dosyalarını (`.brain-eleven/`) elle düzenleme ya da silme.
-- Mod, onay (`approval`) ve profil değişikliklerini kullanıcıya söyleyerek yap.
-- Bulduğun sorunu ve yaptığın değişikliği kısa özetle.
+- Kasa dışı durum klasörünü (`~/.brain-eleven/state/`) elle silme; gerekirse
+  yalnız `sync --force` ile `index.sqlite` yeniden kurulabilir.
+- Kasa notlarını her zaman `note-read` + `note-edit` ile düzenle.
