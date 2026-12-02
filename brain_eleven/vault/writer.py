@@ -7,13 +7,14 @@ atomic writes, with locks/intents kept outside the vault.
 
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from datetime import datetime, timezone
 import errno
 import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import tempfile
 import threading
 import time
@@ -37,6 +38,7 @@ _LOCK_RETRY_ERRNOS = {
     getattr(errno, "EWOULDBLOCK", errno.EACCES),
     getattr(errno, "EDEADLK", errno.EACCES),
 }
+_INTENT_PREFIX_RE = re.compile(r"^([0-9a-f]{24})--")
 
 
 class NoteConflictError(ValueError):
@@ -86,9 +88,8 @@ def _canonical_lock_rel(rel_path: str) -> str:
     return normalized.casefold()
 
 
-def _lock_path_for_note(vault: str | Path, clean_rel: str) -> Path:
-    digest = hashlib.sha256(_canonical_lock_rel(clean_rel).encode("utf-8")).hexdigest()[:24]
-    return state_dir_for_vault(vault) / "locks" / f"{digest}.lock"
+def _lock_digest(clean_rel: str) -> str:
+    return hashlib.sha256(_canonical_lock_rel(clean_rel).encode("utf-8")).hexdigest()[:24]
 
 
 def _intents_dir(vault: str | Path) -> Path:
@@ -96,15 +97,15 @@ def _intents_dir(vault: str | Path) -> Path:
 
 
 @contextmanager
-def note_lock(
+def _lock_by_digest(
     vault: str | Path,
-    clean_rel: str,
+    digest: str,
     *,
+    label: str = "",
     timeout: float = 10.0,
     poll_interval: float = 0.015,
 ) -> Iterator[None]:
-    """Acquire process + OS file lock outside the vault for *clean_rel*."""
-    lock_path = _lock_path_for_note(vault, clean_rel)
+    lock_path = state_dir_for_vault(vault) / "locks" / f"{digest}.lock"
     lock_path.parent.mkdir(parents=True, exist_ok=True)
     key = os.path.normcase(os.path.normpath(str(lock_path.absolute())))
     with _PROCESS_LOCKS_GUARD:
@@ -113,7 +114,7 @@ def note_lock(
     deadline = time.monotonic() + timeout
     remaining = max(0.0, deadline - time.monotonic())
     if not tlock.acquire(timeout=remaining):
-        raise VaultLockTimeout(f"Timed out acquiring thread lock for {clean_rel}")
+        raise VaultLockTimeout(f"Timed out acquiring thread lock for {label or digest}")
 
     fd: int | None = None
     acquired = False
@@ -143,7 +144,7 @@ def note_lock(
             if not acquired:
                 left = deadline - time.monotonic()
                 if left <= 0:
-                    raise VaultLockTimeout(f"Timed out acquiring file lock for {clean_rel}")
+                    raise VaultLockTimeout(f"Timed out acquiring file lock for {label or digest}")
                 time.sleep(min(poll_interval, left))
         yield
     finally:
@@ -168,6 +169,19 @@ def note_lock(
                     pass
         finally:
             tlock.release()
+
+
+@contextmanager
+def note_lock(
+    vault: str | Path,
+    clean_rel: str,
+    *,
+    timeout: float = 10.0,
+    poll_interval: float = 0.015,
+) -> Iterator[None]:
+    """Acquire process + OS file lock outside the vault for *clean_rel*."""
+    with _lock_by_digest(vault, _lock_digest(clean_rel), label=clean_rel, timeout=timeout, poll_interval=poll_interval):
+        yield
 
 
 def _write_temp_for_target(target_path: Path, payload_bytes: bytes) -> Path:
@@ -197,7 +211,8 @@ def _write_intent(
 ) -> Path:
     intents_dir = _intents_dir(vault)
     intents_dir.mkdir(parents=True, exist_ok=True)
-    intent_name = f"{time.time_ns()}-{os.getpid()}-{uuid.uuid4().hex[:8]}.json"
+    digest = _lock_digest(clean_rel)
+    intent_name = f"{digest}--{time.time_ns()}-{os.getpid()}-{uuid.uuid4().hex[:8]}.json"
     intent_path = intents_dir / intent_name
     tmp_intent = intents_dir / f".{intent_name}.tmp"
     payload = {
@@ -240,7 +255,82 @@ def _publish_atomic(
     update_note_in_index(vault_root, target_path, clean_rel, payload_bytes)
 
 
-def recover_intents(vault: str | Path) -> dict[str, int]:
+def _process_intent_under_lock(vault_root: Path, intent_path: Path) -> tuple[int, int]:
+    """Process one intent file while its note lock is already held."""
+    if not intent_path.exists():
+        return 0, 0
+    try:
+        data = json.loads(intent_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        intent_path.unlink(missing_ok=True)
+        return 0, 1
+
+    rel_path = data.get("rel_path") if isinstance(data, dict) else None
+    temp_raw = data.get("temp_path") if isinstance(data, dict) else None
+    expected_sha = data.get("expected_sha256") if isinstance(data, dict) else None
+    new_sha = data.get("new_sha256") if isinstance(data, dict) else None
+    if not isinstance(rel_path, str) or not isinstance(temp_raw, str) or not isinstance(new_sha, str):
+        intent_path.unlink(missing_ok=True)
+        return 0, 1
+
+    try:
+        target_path, clean_rel = resolve_vault_note(vault_root, rel_path)
+        temp_path = Path(temp_raw)
+        if (
+            not temp_path.name.startswith(".b11tmp-")
+            or temp_path.resolve(strict=False) == target_path.resolve(strict=False)
+            or temp_path.parent.resolve(strict=False) != target_path.parent.resolve(strict=False)
+            or not is_safe_vault_file(vault_root, temp_path)
+            or not is_safe_vault_file(vault_root, target_path)
+        ):
+            raise ValueError("Unsafe path in intent")
+    except ValueError:
+        intent_path.unlink(missing_ok=True)
+        return 0, 1
+
+    temp_ok = False
+    temp_bytes = b""
+    try:
+        if temp_path.is_file() and not is_reparse_or_symlink(temp_path):
+            temp_bytes = temp_path.read_bytes()
+            temp_ok = sha256_bytes(temp_bytes) == new_sha
+    except OSError:
+        temp_ok = False
+
+    if temp_ok:
+        try:
+            current_sha = sha256_bytes(target_path.read_bytes()) if target_path.is_file() else None
+        except OSError:
+            current_sha = None
+        if current_sha == new_sha:
+            temp_path.unlink(missing_ok=True)
+            update_note_in_index(vault_root, target_path, clean_rel, temp_bytes)
+            intent_path.unlink(missing_ok=True)
+            return 0, 1
+        if current_sha == expected_sha:
+            try:
+                temp_path.replace(target_path)
+                update_note_in_index(vault_root, target_path, clean_rel, temp_bytes)
+                intent_path.unlink(missing_ok=True)
+                return 1, 0
+            except OSError:
+                temp_path.unlink(missing_ok=True)
+                intent_path.unlink(missing_ok=True)
+                return 0, 1
+        temp_path.unlink(missing_ok=True)
+        intent_path.unlink(missing_ok=True)
+        return 0, 1
+
+    try:
+        if temp_path.is_file() and not is_reparse_or_symlink(temp_path):
+            temp_path.unlink(missing_ok=True)
+    except OSError:
+        pass
+    intent_path.unlink(missing_ok=True)
+    return 0, 1
+
+
+def recover_intents(vault: str | Path, *, only_digest: str | None = None) -> dict[str, int]:
     """Complete valid interrupted writes or clean up aborted/corrupted ones."""
     vault_root = validate_vault_root(vault)
     intents_dir = _intents_dir(vault_root)
@@ -250,85 +340,46 @@ def recover_intents(vault: str | Path) -> dict[str, int]:
     recovered = 0
     cleaned = 0
     for intent_path in sorted(intents_dir.glob("*.json")):
-        try:
-            data = json.loads(intent_path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            intent_path.unlink(missing_ok=True)
-            cleaned += 1
-            continue
-
-        rel_path = data.get("rel_path") if isinstance(data, dict) else None
-        temp_raw = data.get("temp_path") if isinstance(data, dict) else None
-        expected_sha = data.get("expected_sha256") if isinstance(data, dict) else None
-        new_sha = data.get("new_sha256") if isinstance(data, dict) else None
-        if not isinstance(rel_path, str) or not isinstance(temp_raw, str) or not isinstance(new_sha, str):
-            intent_path.unlink(missing_ok=True)
-            cleaned += 1
-            continue
-
-        try:
-            target_path, clean_rel = resolve_vault_note(vault_root, rel_path)
-            temp_path = Path(temp_raw)
-            if (
-                not temp_path.name.startswith(".b11tmp-")
-                or temp_path.resolve(strict=False) == target_path.resolve(strict=False)
-                or temp_path.parent.resolve(strict=False) != target_path.parent.resolve(strict=False)
-                or not is_safe_vault_file(vault_root, temp_path)
-            ):
-                raise ValueError("Unsafe temp path in intent")
-        except ValueError:
-            intent_path.unlink(missing_ok=True)
-            cleaned += 1
-            continue
-
-        with note_lock(vault_root, clean_rel):
-            if not intent_path.exists():
+        match = _INTENT_PREFIX_RE.match(intent_path.name)
+        if only_digest is not None:
+            if match:
+                if match.group(1) != only_digest:
+                    continue
+                rec, cln = _process_intent_under_lock(vault_root, intent_path)
+                recovered += rec
+                cleaned += cln
                 continue
-            if not is_safe_vault_file(vault_root, target_path) or not is_safe_vault_file(vault_root, temp_path):
-                intent_path.unlink(missing_ok=True)
-                cleaned += 1
-                continue
-
-            temp_ok = False
-            temp_bytes = b""
             try:
-                if temp_path.is_file() and not is_reparse_or_symlink(temp_path):
-                    temp_bytes = temp_path.read_bytes()
-                    temp_ok = sha256_bytes(temp_bytes) == new_sha
-            except OSError:
-                temp_ok = False
+                data = json.loads(intent_path.read_text(encoding="utf-8"))
+                _, clean_rel = resolve_vault_note(vault_root, (data or {}).get("rel_path") or "")
+                if _lock_digest(clean_rel) != only_digest:
+                    continue
+            except Exception:
+                continue
+            rec, cln = _process_intent_under_lock(vault_root, intent_path)
+            recovered += rec
+            cleaned += cln
+            continue
 
-            if temp_ok:
-                try:
-                    current_sha = sha256_bytes(target_path.read_bytes()) if target_path.is_file() else None
-                except OSError:
-                    current_sha = None
-                if current_sha == new_sha:
-                    temp_path.unlink(missing_ok=True)
-                    update_note_in_index(vault_root, target_path, clean_rel, temp_bytes)
-                    intent_path.unlink(missing_ok=True)
-                    cleaned += 1
-                elif current_sha == expected_sha:
-                    try:
-                        temp_path.replace(target_path)
-                        update_note_in_index(vault_root, target_path, clean_rel, temp_bytes)
-                        recovered += 1
-                    except OSError:
-                        temp_path.unlink(missing_ok=True)
-                        cleaned += 1
-                    intent_path.unlink(missing_ok=True)
-                else:
-                    temp_path.unlink(missing_ok=True)
-                    intent_path.unlink(missing_ok=True)
-                    cleaned += 1
-            else:
-                try:
-                    if temp_path.is_file() and not is_reparse_or_symlink(temp_path):
-                        temp_path.unlink(missing_ok=True)
-                except OSError:
-                    pass
-                intent_path.unlink(missing_ok=True)
-                cleaned += 1
+        if match:
+            digest = match.group(1)
+            with _lock_by_digest(vault_root, digest):
+                rec, cln = _process_intent_under_lock(vault_root, intent_path)
+            recovered += rec
+            cleaned += cln
+        else:
+            # Unprefixed intent (e.g., manual fixture): inspect rel_path to lock before recovery
+            try:
+                data = json.loads(intent_path.read_text(encoding="utf-8"))
+                rel_raw = data.get("rel_path") if isinstance(data, dict) else None
+                _, clean_rel = resolve_vault_note(vault_root, rel_raw or "")
+                ctx = note_lock(vault_root, clean_rel)
+            except Exception:
+                ctx = nullcontext()
+            with ctx:
+                rec, cln = _process_intent_under_lock(vault_root, intent_path)
+            recovered += rec
+            cleaned += cln
 
     return {"recovered": recovered, "cleaned": cleaned}
 
@@ -336,9 +387,10 @@ def recover_intents(vault: str | Path) -> dict[str, int]:
 def note_read(vault: str | Path, rel_path: str | Path) -> dict[str, Any]:
     """Read a vault note and return its content, parsed frontmatter, and sha256."""
     vault_root = validate_vault_root(vault)
-    recover_intents(vault_root)
     target_path, clean_rel = resolve_vault_note(vault_root, rel_path)
-    with note_lock(vault_root, clean_rel):
+    digest = _lock_digest(clean_rel)
+    with _lock_by_digest(vault_root, digest, label=clean_rel):
+        recover_intents(vault_root, only_digest=digest)
         if not is_safe_vault_file(vault_root, target_path):
             raise ValueError(f"Unsafe note path: {clean_rel}")
         if not target_path.is_file():
@@ -373,14 +425,15 @@ def note_create(
 ) -> dict[str, Any]:
     """Atomically create a new note inside *vault* with lock, intent log, and secret check."""
     vault_root = validate_vault_root(vault)
-    recover_intents(vault_root)
     target_path, clean_rel = resolve_vault_note(vault_root, rel_path)
     final_text = render_note(frontmatter, content) if frontmatter is not None else _normalize_text(content)
     validate_note_content_safe(final_text)
     payload_bytes = final_text.encode("utf-8")
     new_hash = sha256_bytes(payload_bytes)
+    digest = _lock_digest(clean_rel)
 
-    with note_lock(vault_root, clean_rel):
+    with _lock_by_digest(vault_root, digest, label=clean_rel):
+        recover_intents(vault_root, only_digest=digest)
         if not is_safe_vault_file(vault_root, target_path):
             raise ValueError(f"Unsafe target path: {clean_rel}")
         if target_path.exists():
@@ -422,10 +475,11 @@ def note_edit(
             raise ValueError("replace_new is required when replace_old is provided")
 
     vault_root = validate_vault_root(vault)
-    recover_intents(vault_root)
     target_path, clean_rel = resolve_vault_note(vault_root, rel_path)
+    digest = _lock_digest(clean_rel)
 
-    with note_lock(vault_root, clean_rel):
+    with _lock_by_digest(vault_root, digest, label=clean_rel):
+        recover_intents(vault_root, only_digest=digest)
         if not is_safe_vault_file(vault_root, target_path):
             raise ValueError(f"Unsafe target path: {clean_rel}")
         if not target_path.is_file():

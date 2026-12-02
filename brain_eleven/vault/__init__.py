@@ -1,6 +1,15 @@
 """Brain-Eleven v2 Obsidian-first Markdown vault and SQLite index."""
 
 from .frontmatter import extract_title, extract_wikilinks, parse_note, render_note
+from .hooks import (
+    MAX_PROMPT_CHARS,
+    MAX_SESSION_START_CHARS,
+    MAX_SKILL_CHARS,
+    MAX_SUBAGENT_CHARS,
+    dispatch_hook,
+    get_model_cards_text,
+    resolve_project_label,
+)
 from .index import build_query_context, search_notes, sync_vault
 from .init_vault import init_vault
 from .paths import (
@@ -29,6 +38,10 @@ from .writer import (
 )
 
 __all__ = [
+    "MAX_PROMPT_CHARS",
+    "MAX_SESSION_START_CHARS",
+    "MAX_SKILL_CHARS",
+    "MAX_SUBAGENT_CHARS",
     "NoteConflictError",
     "NoteExistsError",
     "NoteNotFoundError",
@@ -38,9 +51,11 @@ __all__ = [
     "VaultSafetyError",
     "build_query_context",
     "default_vault_config_path",
+    "dispatch_hook",
     "extract_title",
     "extract_wikilinks",
     "get_default_vault",
+    "get_model_cards_text",
     "init_vault",
     "is_v2_vault",
     "list_tasks",
@@ -52,6 +67,7 @@ __all__ = [
     "parse_note",
     "recover_intents",
     "render_note",
+    "resolve_project_label",
     "resolve_vault_note",
     "search_notes",
     "set_default_vault",

@@ -1,0 +1,400 @@
+"""Tests for Stage 4: Brain-Eleven v2 hooks, budgets, dedup, fail-open, and latency."""
+
+from __future__ import annotations
+
+import io
+import json
+import os
+from pathlib import Path
+import statistics
+import subprocess
+import sys
+import time
+
+import pytest
+
+from brain_eleven.__main__ import main
+from brain_eleven.runtime import launcher
+from brain_eleven.vault import (
+    MAX_PROMPT_CHARS,
+    MAX_SESSION_START_CHARS,
+    MAX_SKILL_CHARS,
+    MAX_SUBAGENT_CHARS,
+    dispatch_hook,
+    init_vault,
+    note_create,
+    note_edit,
+    note_read,
+    state_dir_for_vault,
+    sync_vault,
+    task_create,
+    write_receipt,
+)
+
+
+@pytest.fixture(autouse=True)
+def isolated_state(tmp_path, monkeypatch):
+    monkeypatch.setenv("BRAIN_ELEVEN_STATE_DIR", str(tmp_path / "b11_state"))
+
+
+def _make_git_project(path: Path) -> Path:
+    path.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["git", "-C", str(path), "init", "-q"], check=True)
+    subprocess.run(["git", "-C", str(path), "config", "user.email", "test@example.com"], check=True)
+    subprocess.run(["git", "-C", str(path), "config", "user.name", "Tester"], check=True)
+    (path / "app.py").write_text("print('hi')\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(path), "add", "app.py"], check=True)
+    subprocess.run(["git", "-C", str(path), "commit", "-q", "-m", "init"], check=True)
+    return path
+
+
+def test_session_start_ordering_budget_and_privacy(tmp_path):
+    vault = tmp_path / "kasa"
+    init_vault(vault)
+    proj_dir = _make_git_project(tmp_path / "ProjeAlpha")
+    assert main(["--vault", str(vault), "project", "add", str(proj_dir), "--label", "ProjeAlpha"]) == 0
+
+    note_create(
+        vault,
+        "Companion/karne-opus.md",
+        "Model karnesi: Yama sonrası her zaman test çalıştır.",
+        frontmatter={"title": "Model karnesi - Opus", "type": "model_card"},
+    )
+    core = note_read(vault, "Companion/Core.md")
+    note_edit(vault, "Companion/Core.md", expected_hash=core["sha256"], append="Sahip: Eleven. Kısa ve net yanıt.")
+    rules = note_read(vault, "Companion/Kurallar.md")
+    note_edit(vault, "Companion/Kurallar.md", expected_hash=rules["sha256"], append="- **kural:** Test yaz **neden:** Güven")
+    note_create(vault, "Projeler/ProjeAlpha/Kurallar.md", "# Alpha Kuralları\n\n- **kural:** DB migration geri alınabilir olmalı.")
+    note_create(vault, "Projeler/ProjeAlpha/ProjeAlpha.md", "# ProjeAlpha\n\nÖdeme modülü.")
+    note_create(vault, "Projeler/ProjeAlpha/gizli.md", "GIZLI_SATIR_LEAK_ETME", frontmatter={"visibility": "private"})
+    note_create(vault, "Projeler/ProjeAlpha/red.md", "REDDEDILEN_SATIR_LEAK_ETME", frontmatter={"validity": "rejected"})
+
+    ls = note_read(vault, "Companion/Last-Session.md")
+    note_edit(vault, "Companion/Last-Session.md", expected_hash=ls["sha256"], append="## 2026-12-02\nÖdeme kilidi düzeltildi.")
+    th = note_read(vault, "Companion/Threads.md")
+    note_edit(vault, "Companion/Threads.md", expected_hash=th["sha256"], append="- Webhook retry bekliyor.")
+    task_create(vault, "Webhook retry ekle", project="ProjeAlpha")
+    write_receipt(vault, "Alpha kurulumu bitti.", project="ProjeAlpha", next_step="Retry yaz")
+
+    out = launcher.hook(vault, "claude", "SessionStart", {"session_id": "s1", "cwd": str(proj_dir)})
+    ctx = out["hookSpecificOutput"]["additionalContext"]
+    assert len(ctx) <= MAX_SESSION_START_CHARS
+    assert "MODEL KARNESİ" in ctx
+    assert "Sahip: Eleven" in ctx
+    assert "Alpha Kuralları" in ctx
+    assert "Ödeme kilidi düzeltildi." in ctx
+    assert "Webhook retry bekliyor." in ctx
+    assert "Webhook retry ekle" in ctx
+    assert "Alpha kurulumu bitti." in ctx
+    assert "GIZLI_SATIR_LEAK_ETME" not in ctx
+    assert "REDDEDILEN_SATIR_LEAK_ETME" not in ctx
+
+    # Budget cap test with oversized notes
+    big_core = note_read(vault, "Companion/Core.md")
+    note_edit(vault, "Companion/Core.md", expected_hash=big_core["sha256"], append=("uzun satir " * 400))
+    big_ls = note_read(vault, "Companion/Last-Session.md")
+    note_edit(vault, "Companion/Last-Session.md", expected_hash=big_ls["sha256"], append=("devir " * 600))
+    out2 = launcher.hook(vault, "claude", "SessionStart", {"session_id": "s2", "cwd": str(proj_dir)})
+    assert len(out2["hookSpecificOutput"]["additionalContext"]) <= MAX_SESSION_START_CHARS
+
+    # Ensure no .brain-eleven or .claude created inside vault
+    assert not (vault / ".brain-eleven").exists()
+    assert not (vault / ".claude").exists()
+
+
+def test_user_prompt_cross_project_dedup_and_reinject_on_change(tmp_path):
+    vault = tmp_path / "kasa"
+    init_vault(vault)
+    proj_b = _make_git_project(tmp_path / "ProjeBeta")
+    main(["--vault", str(vault), "project", "add", str(proj_b), "--label", "ProjeBeta"])
+
+    note_create(
+        vault,
+        "Bilgi/Kavramlar/kuyruk-deseni.md",
+        "# Kuyruk Deseni\n\nDead-letter kuyrukta zehirli mesajlar ayrı tutulur.\n",
+        frontmatter={"title": "Kuyruk Deseni", "tags": ["mimari"]},
+    )
+
+    launcher.hook(vault, "claude", "SessionStart", {"session_id": "s-dedup", "cwd": str(proj_b)})
+
+    p1 = launcher.hook(
+        vault,
+        "claude",
+        "UserPromptSubmit",
+        {"session_id": "s-dedup", "cwd": str(proj_b), "prompt": "zehirli mesaj kuyrukta nasıl tutulur?"},
+    )
+    ctx1 = p1["hookSpecificOutput"]["additionalContext"]
+    assert len(ctx1) <= MAX_PROMPT_CHARS
+    assert "Dead-letter kuyrukta zehirli mesajlar" in ctx1
+
+    # Second prompt in same session must NOT repeat the unchanged note
+    p2 = launcher.hook(
+        vault,
+        "claude",
+        "UserPromptSubmit",
+        {"session_id": "s-dedup", "cwd": str(proj_b), "prompt": "zehirli mesaj kuyrukta nasıl tutulur?"},
+    )
+    assert p2 == {}
+
+    # Editing the note changes its sha256 -> CAN be injected again!
+    cur = note_read(vault, "Bilgi/Kavramlar/kuyruk-deseni.md")
+    note_edit(
+        vault,
+        "Bilgi/Kavramlar/kuyruk-deseni.md",
+        expected_hash=cur["sha256"],
+        append="Güncel ek: max 3 deneme sonrası taşı.",
+    )
+    p3 = launcher.hook(
+        vault,
+        "claude",
+        "UserPromptSubmit",
+        {"session_id": "s-dedup", "cwd": str(proj_b), "prompt": "zehirli mesaj kuyrukta nasıl tutulur?"},
+    )
+    assert "max 3 deneme sonrası taşı" in p3["hookSpecificOutput"]["additionalContext"]
+
+
+def test_precompact_fallback_and_stop_one_time_reminder(tmp_path):
+    vault = tmp_path / "kasa"
+    init_vault(vault)
+    proj = _make_git_project(tmp_path / "ProjeGamma")
+    main(["--vault", str(vault), "project", "add", str(proj), "--label", "ProjeGamma"])
+
+    # PreCompact saves fallback card (scrubbing secrets) and emits reminder
+    pc = dispatch_hook(
+        vault,
+        "claude",
+        "PreCompact",
+        {
+            "session_id": "s-comp",
+            "cwd": str(proj),
+            "compact_summary": "Ödeme servisi refactor edildi.\nsecret=sk_live_1234567890abcdef1234",
+            "last_prompt": "Testleri koş",
+        },
+    )
+    assert "Last-Session.md" in pc["systemMessage"]
+
+    # Next SessionStart uses fallback card when Last-Session.md wasn't updated by agent
+    ss1 = dispatch_hook(vault, "claude", "SessionStart", {"session_id": "s-after1", "cwd": str(proj)})
+    ctx1 = ss1["hookSpecificOutput"]["additionalContext"]
+    assert "Otomatik Yedek Kart" in ctx1
+    assert "Ödeme servisi refactor edildi." in ctx1
+    assert "sk_live_" not in ctx1
+
+    # Once agent updates Last-Session.md later, fallback card is superseded and hidden
+    time.sleep(0.03)
+    ls = note_read(vault, "Companion/Last-Session.md")
+    note_edit(
+        vault,
+        "Companion/Last-Session.md",
+        expected_hash=ls["sha256"],
+        append="## 2026-12-02\nAjanın kendi temiz devir kartı.",
+    )
+    ss2 = dispatch_hook(vault, "claude", "SessionStart", {"session_id": "s-after2", "cwd": str(proj)})
+    ctx2 = ss2["hookSpecificOutput"]["additionalContext"]
+    assert "Ajanın kendi temiz devir kartı." in ctx2
+    assert "Otomatik Yedek Kart" not in ctx2
+
+    # Stop reminder: dirty git + no receipt -> fires once, then stays silent
+    dispatch_hook(vault, "claude", "SessionStart", {"session_id": "s-stop", "cwd": str(proj)})
+    (proj / "app.py").write_text("print('changed')\n", encoding="utf-8")
+    stop1 = dispatch_hook(vault, "claude", "Stop", {"session_id": "s-stop", "cwd": str(proj)})
+    assert "receipt" in stop1["systemMessage"]
+    stop2 = dispatch_hook(vault, "claude", "SessionEnd", {"session_id": "s-stop", "cwd": str(proj)})
+    assert stop2 == {}
+
+    # If a receipt IS written in a session, Stop stays silent
+    dispatch_hook(vault, "claude", "SessionStart", {"session_id": "s-ok", "cwd": str(proj)})
+    write_receipt(vault, "App değişimi tamam.", project="ProjeGamma")
+    stop_ok = dispatch_hook(vault, "claude", "Stop", {"session_id": "s-ok", "cwd": str(proj)})
+    assert stop_ok == {}
+
+
+def test_subagent_skill_hooks_fail_open_and_launcher_cli(tmp_path, monkeypatch, capsys):
+    vault = tmp_path / "kasa"
+    init_vault(vault)
+    proj = _make_git_project(tmp_path / "ProjeSub")
+    main(["--vault", str(vault), "project", "add", str(proj), "--label", "ProjeSub"])
+    note_create(vault, "Projeler/ProjeSub/Kurallar.md", "# Kurallar\n\n- Kısa yanıt ver.")
+    note_create(
+        vault,
+        "Bilgi/Kavramlar/skill-beyin.md",
+        "Skill kuralı: Her zaman hash ile düzenle.",
+        frontmatter={"title": "Skill - beyin", "topic": "Skill - beyin"},
+    )
+
+    sub = dispatch_hook(vault, "claude", "SubagentStart", {"session_id": "s1", "agent_id": "a1", "cwd": str(proj)})
+    assert len(sub["hookSpecificOutput"]["additionalContext"]) <= MAX_SUBAGENT_CHARS
+    assert "Kısa yanıt ver." in sub["hookSpecificOutput"]["additionalContext"]
+
+    sk1 = dispatch_hook(
+        vault,
+        "claude",
+        "PostToolUse",
+        {"session_id": "s1", "tool_name": "Skill", "tool_input": {"skill": "beyin"}},
+    )
+    assert len(sk1["hookSpecificOutput"]["additionalContext"]) <= MAX_SKILL_CHARS
+    assert "Her zaman hash ile düzenle." in sk1["hookSpecificOutput"]["additionalContext"]
+
+    sk2 = dispatch_hook(
+        vault,
+        "claude",
+        "UserPromptExpansion",
+        {"session_id": "s1", "expansion_type": "slash_command", "command_name": "beyin"},
+    )
+    assert "Her zaman hash ile düzenle." in sk2["hookSpecificOutput"]["additionalContext"]
+
+    # Fail-open test: bad payload / broken vault returns {} and never raises
+    assert dispatch_hook(vault, "claude", "SessionStart", "not-a-dict") == {}  # type: ignore[arg-type]
+    last_hook = json.loads((state_dir_for_vault(vault) / "last-hook.json").read_text(encoding="utf-8"))
+    assert last_hook["status"] == "ERROR"
+
+    # launcher.main stdin test on v2 vault
+    capsys.readouterr()
+    monkeypatch.setattr(sys, "stdin", type("FakeStdin", (), {"buffer": io.BytesIO(json.dumps({"session_id": "s-cli", "cwd": str(proj)}).encode())})())
+    assert launcher.main(["--vault", str(vault), "--client", "claude", "--event", "PreCompact"]) == 0
+    cli_out = json.loads(capsys.readouterr().out)
+    assert "PreCompact" in cli_out["systemMessage"]
+
+
+def test_hook_latency_benchmark_on_100_notes(tmp_path):
+    vault = tmp_path / "kasa"
+    init_vault(vault)
+    proj = _make_git_project(tmp_path / "BenchProj")
+    main(["--vault", str(vault), "project", "add", str(proj), "--label", "BenchProj"])
+
+    for i in range(100):
+        (vault / "Bilgi" / "Kavramlar" / f"not-{i:03d}.md").write_text(
+            f"# Kavram {i}\n\nPerformans ve SQLite indeksleme notu {i} anahtar_{i % 10}.\n",
+            encoding="utf-8",
+        )
+    sync_vault(vault)
+
+    timings: dict[str, list[float]] = {ev: [] for ev in ("SessionStart", "UserPromptSubmit", "PreCompact", "Stop", "SubagentStart")}
+    for i in range(7):
+        t0 = time.perf_counter()
+        dispatch_hook(vault, "claude", "SessionStart", {"session_id": f"b-{i}", "cwd": str(proj)})
+        timings["SessionStart"].append((time.perf_counter() - t0) * 1000)
+
+        t0 = time.perf_counter()
+        dispatch_hook(vault, "claude", "UserPromptSubmit", {"session_id": f"b-{i}", "cwd": str(proj), "prompt": f"SQLite indeksleme anahtar_{i}"})
+        timings["UserPromptSubmit"].append((time.perf_counter() - t0) * 1000)
+
+        t0 = time.perf_counter()
+        dispatch_hook(vault, "claude", "PreCompact", {"session_id": f"b-{i}", "cwd": str(proj), "compact_summary": "ozet"})
+        timings["PreCompact"].append((time.perf_counter() - t0) * 1000)
+
+        t0 = time.perf_counter()
+        dispatch_hook(vault, "claude", "Stop", {"session_id": f"b-{i}", "cwd": str(proj)})
+        timings["Stop"].append((time.perf_counter() - t0) * 1000)
+
+        t0 = time.perf_counter()
+        dispatch_hook(vault, "claude", "SubagentStart", {"session_id": f"b-{i}", "agent_id": f"a-{i}", "cwd": str(proj)})
+        timings["SubagentStart"].append((time.perf_counter() - t0) * 1000)
+
+    summary = {
+        ev: {"median_ms": round(statistics.median(vals), 2), "max_ms": round(max(vals), 2)}
+        for ev, vals in timings.items()
+    }
+    print("HOOK_LATENCY_MS:", json.dumps(summary))
+    # Sanity bound: all hooks finish well under 500ms per invocation on 100 notes
+    for ev, stats in summary.items():
+        assert stats["median_ms"] < 500.0, f"{ev} too slow: {stats}"
+
+
+def test_stage4_counterexample_fixes(tmp_path):
+    vault = tmp_path / "kasa"
+    init_vault(vault)
+    proj_a = _make_git_project(tmp_path / "ProjeA")
+    proj_b = _make_git_project(tmp_path / "ProjeB")
+    unreg = tmp_path / "UnregisteredDir"
+    unreg.mkdir()
+    main(["--vault", str(vault), "project", "add", str(proj_a), "--label", "ProjeA"])
+    main(["--vault", str(vault), "project", "add", str(proj_b), "--label", "ProjeB"])
+
+    # CE-10: Invalid --label with traversal rejected
+    assert main(["--vault", str(vault), "project", "add", str(unreg), "--label", "../Companion"]) == 2
+
+    # CE-01: Receipt in ProjeB must NOT suppress Stop reminder in ProjeA
+    dispatch_hook(vault, "claude", "SessionStart", {"session_id": "s-ce01", "cwd": str(proj_a)})
+    (proj_a / "app.py").write_text("dirty\n", encoding="utf-8")
+    write_receipt(vault, "ProjeB bitirdi.", project="ProjeB")
+    stop_a = dispatch_hook(vault, "claude", "Stop", {"session_id": "s-ce01", "cwd": str(proj_a)})
+    assert "receipt" in stop_a["systemMessage"]
+
+    # CE-02 & CE-03: Unregistered cwd hides project-scoped cards/receipts; private task & secret next scrubbed
+    note_create(
+        vault,
+        "Companion/karne-a.md",
+        "ALPHA_ONLY_CARD",
+        frontmatter={"title": "Model karnesi - A", "type": "model_card", "project": "ProjeA"},
+    )
+    note_create(
+        vault,
+        "Görevler/TSK-20261202-priv11-priv.md",
+        "# Private\n",
+        frontmatter={
+            "id": "TSK-20261202-priv11",
+            "title": "PRIVATE_TASK_SHOULD_HIDE",
+            "type": "task",
+            "status": "open",
+            "project": "ProjeA",
+            "visibility": "private",
+        },
+    )
+    # Simulate human editing Obsidian directly with secrets in metadata
+    (vault / "Sonuçlar" / "2026-12-02-projea-deadbeef11.md").write_text(
+        "---\nid: deadbeef11\ntype: receipt\nproject: ProjeA\n"
+        "created_at: 2026-12-02T12:00:00+00:00\nnext: use sk_live_1234567890abcdef1234\n---\n"
+        "# Receipt\n\nTamamlandı.\n",
+        encoding="utf-8",
+    )
+    (vault / "Bilgi" / "Kavramlar" / "title-secret.md").write_text(
+        "---\ntitle: Key sk-proj-1234567890abcdefghij\n---\n# Başlık\n\nuniq_title_secret_query.\n",
+        encoding="utf-8",
+    )
+
+    ss_unreg = dispatch_hook(vault, "claude", "SessionStart", {"session_id": "s-unreg", "cwd": str(unreg)})
+    ctx_unreg = (ss_unreg.get("hookSpecificOutput") or {}).get("additionalContext", "")
+    assert "ALPHA_ONLY_CARD" not in ctx_unreg
+
+    ss_a = dispatch_hook(vault, "claude", "SessionStart", {"session_id": "s-ce03", "cwd": str(proj_a)})
+    ctx_a = ss_a["hookSpecificOutput"]["additionalContext"]
+    assert "PRIVATE_TASK_SHOULD_HIDE" not in ctx_a
+    assert "sk_live_1234567890abcdef1234" not in ctx_a
+
+    up_secret = dispatch_hook(
+        vault,
+        "claude",
+        "UserPromptSubmit",
+        {"session_id": "s-ce03", "cwd": str(proj_a), "prompt": "uniq_title_secret_query"},
+    )
+    assert "sk-proj-" not in up_secret["hookSpecificOutput"]["additionalContext"]
+
+    # CE-04: Zero-sleep same-tick Last-Session.md update supersedes PreCompact fallback card
+    dispatch_hook(vault, "claude", "PreCompact", {"session_id": "s-tick", "cwd": str(proj_b), "compact_summary": "Eski yedek"})
+    ls = note_read(vault, "Companion/Last-Session.md")
+    note_edit(vault, "Companion/Last-Session.md", expected_hash=ls["sha256"], append="## Yeni\nHemen güncellendi.")
+    ss_b = dispatch_hook(vault, "claude", "SessionStart", {"session_id": "s-tick2", "cwd": str(proj_b)})
+    assert "Otomatik Yedek Kart" not in ss_b["hookSpecificOutput"]["additionalContext"]
+
+    # CE-08: "/" prompt doesn't crash and "plugin:skill" matches Skill - beyin
+    assert dispatch_hook(vault, "claude", "UserPromptExpansion", {"session_id": "s1", "prompt": "/"}) == {}
+    note_create(
+        vault,
+        "Bilgi/Kavramlar/skill-beyin-ce08.md",
+        "Skill kuralı: Kısa yaz.",
+        frontmatter={"title": "Skill - beyin", "topic": "Skill - beyin"},
+    )
+    sk = dispatch_hook(
+        vault,
+        "claude",
+        "PostToolUse",
+        {"session_id": "s1", "tool_name": "Skill", "tool_input": {"skill": "brain-eleven:beyin"}},
+    )
+    assert "Skill kuralı: Kısa yaz." in sk["hookSpecificOutput"]["additionalContext"]
+
+    # CE-09: Corrupt index.sqlite does not break SessionStart
+    db_path = state_dir_for_vault(vault) / "index.sqlite"
+    db_path.write_bytes(b"corrupted sqlite header")
+    ss_corrupt = dispatch_hook(vault, "claude", "SessionStart", {"session_id": "s-corrupt", "cwd": str(proj_a)})
+    assert "Hemen güncellendi." in ss_corrupt["hookSpecificOutput"]["additionalContext"]

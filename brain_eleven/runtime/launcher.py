@@ -123,6 +123,9 @@ def _capture_outcome(cfg, client, event, payload, outcome, error=None):
 
 
 def hook(vault, client, event, payload):
+    from brain_eleven.vault import dispatch_hook, is_v2_vault
+    if is_v2_vault(vault):
+        return dispatch_hook(vault, client, event, payload)
     from brain_eleven.projects.registry import ProjectRegistry, normalize_registry_root
     from brain_eleven.runtime.worker import allowed, capture_session_hash, enqueue
     cfg = RuntimeConfig(vault)
@@ -308,12 +311,35 @@ def main(argv=None):
     parser = argparse.ArgumentParser()
     parser.add_argument('--vault', required=True)
     parser.add_argument('--client', choices=['claude', 'codex'])
-    parser.add_argument('--event', choices=['SessionStart', 'UserPromptSubmit', 'Stop', 'SessionEnd', 'SubagentStart', *SKILL_EVENTS])
+    parser.add_argument('--event', choices=['SessionStart', 'UserPromptSubmit', 'PreCompact', 'Stop', 'SessionEnd', 'SubagentStart', *SKILL_EVENTS])
     parser.add_argument('--serve', action='store_true')
     args = parser.parse_args(argv)
     if args.serve:
         from brain_eleven.runtime.service import serve
         serve(args.vault)
+        return 0
+    from brain_eleven.vault import dispatch_hook, is_v2_vault, state_dir_for_vault
+    if is_v2_vault(args.vault):
+        try:
+            raw = sys.stdin.buffer.read(65537)
+            if len(raw) > 65536:
+                raise ValueError('Hook input too large')
+            payload = json.loads(raw)
+            if not isinstance(payload, dict):
+                raise ValueError('Invalid hook input')
+            result = dispatch_hook(args.vault, args.client, args.event, payload)
+        except Exception as exc:
+            result = {}
+            try:
+                sd = state_dir_for_vault(args.vault)
+                sd.mkdir(parents=True, exist_ok=True)
+                (sd / 'last-hook.json').write_text(
+                    json.dumps({'client': args.client, 'event': args.event, 'status': 'ERROR', 'error': type(exc).__name__}),
+                    encoding='utf-8',
+                )
+            except OSError:
+                pass
+        print(json.dumps(result, ensure_ascii=True), flush=True)
         return 0
     started = time.perf_counter()
     record = None

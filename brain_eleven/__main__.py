@@ -264,8 +264,25 @@ def main(argv=None):
                 from .runtime.probation import review as probation_review
                 result = probation_review(args.vault, apply=args.apply)
         elif args.command == 'project':
-            from .runtime.storage import RuntimeConfig
-            result = RuntimeConfig(args.vault).enroll_project(args.root, label=args.label)
+            from .vault import is_v2_vault, state_dir_for_vault
+            if is_v2_vault(args.vault):
+                from .projects.registry import ProjectRegistry
+                if not Path(args.root).expanduser().is_dir():
+                    raise ValueError(f'Project root is not a directory: {args.root}')
+                if args.label and ('/' in args.label or '\\' in args.label or '..' in args.label or ':' in args.label):
+                    raise ValueError(f'Invalid project label: {args.label}')
+                state_dir = state_dir_for_vault(args.vault)
+                state_dir.mkdir(parents=True, exist_ok=True)
+                reg = ProjectRegistry(state_dir / 'project-registry.json')
+                existing = reg.resolve(args.root)
+                if existing:
+                    result = {'status': 'ALREADY_ENROLLED', **existing}
+                else:
+                    entry = reg.register(args.root, project_label=args.label, proactive_capture=True)
+                    result = {'status': 'ENROLLED', **entry}
+            else:
+                from .runtime.storage import RuntimeConfig
+                result = RuntimeConfig(args.vault).enroll_project(args.root, label=args.label)
         elif args.command == 'study':
             from .runtime import study as study_module
             if args.action == 'status':
@@ -335,9 +352,10 @@ def main(argv=None):
             )
         elif args.command == 'receipt':
             import os
-            from .vault import is_v2_vault, write_receipt
+            from .vault import is_v2_vault, resolve_project_label, write_receipt
             if is_v2_vault(args.vault):
-                proj_name = args.project or Path(args.project_root or os.getcwd()).resolve().name
+                cwd_target = args.project_root or os.getcwd()
+                proj_name = args.project or resolve_project_label(args.vault, cwd_target) or Path(cwd_target).resolve().name
                 result = write_receipt(
                     args.vault,
                     args.summary,
@@ -394,10 +412,15 @@ def main(argv=None):
             result = refresh(args.vault, force=True)
         elif args.command == 'karne':
             import os
-            from .runtime.context import model_cards
-            from .runtime.worker import allowed
-            project = allowed(args.vault, args.project_root or os.getcwd())
-            result = {'text': model_cards(args.vault, project['project_id'] if project else None).rstrip()}
+            from .vault import get_model_cards_text, is_v2_vault, resolve_project_label
+            if is_v2_vault(args.vault):
+                proj_name = resolve_project_label(args.vault, args.project_root or os.getcwd())
+                result = {'text': get_model_cards_text(args.vault, proj_name).rstrip()}
+            else:
+                from .runtime.context import model_cards
+                from .runtime.worker import allowed
+                project = allowed(args.vault, args.project_root or os.getcwd())
+                result = {'text': model_cards(args.vault, project['project_id'] if project else None).rstrip()}
         elif args.command == 'profile':
             from .runtime.storage import RuntimeConfig
             config = RuntimeConfig(args.vault)
