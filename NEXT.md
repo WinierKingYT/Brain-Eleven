@@ -5,6 +5,13 @@ satırlar silinir. Kontrat, rapor ya da inceleme dosyası açılmaz.
 
 ## Şu an (2026-12-02)
 
+- **v2 6. Aşama (Temizlik) tamamlandı:** Rafa kalkan v1.5 modülleri (`memory/`,
+  `extraction/`, `retrieval/`, `search/`, `graph/`, `lifecycle/`, `state/`,
+  `support/`, `scripts/`, eski kasa/UI/testler) çıkarıldı; `doctor.py` v2
+  kalite/kanca/skill denetimleriyle, `install`/`launcher`/`recall_probe`/`measure`
+  yalnız Python standart kütüphanesiyle yenilendi, `pyproject.toml` sıfır ek
+  bağımlılığa indirildi, belgeler (`README`/`ARCHITECTURE`/`CLAUDE`) güncellendi.
+  Denetçi bulguları giderildi; temiz venv doğrulaması + tüm testler 66/66 geçti.
 - **v2 5. Aşama (Skill'ler ve companion-compact) tamamlandı:** `compact.py`
   (kelimesi kelimesine `Arşiv/` taşıma, önce-arşivle çökme koruması), v2 ajan
   protokolüyle yeniden yazılan 4 skill (`beyin`, `beyin-doktor`, `beyin-guncelle`,

@@ -1,110 +1,51 @@
-# Mimari
+# Brain-Eleven v2 Architecture
 
-Tek bir yol var: hook → kuyruk → çıkarım → onay → hafıza → bağlam.
+## Overview
+
+Brain-Eleven v2 eliminates background HTTP services, vector databases, and approval queues in favor of direct, locked Markdown file operations backed by a disposable out-of-vault SQLite inverted index.
 
 ```
-Claude/Codex hook'u ──► runtime/launcher.py ──► yerel servis (runtime/service.py)
-                                                   │
-        ┌──────────────── yakalama ────────────────┤──────────── hatırlama ───────────┐
-        ▼                                          │                                 ▼
- capture_queue → worker.py → extraction.py         │                       context.py
-  (döküm okuma: evidence.py,                        │        kapsam filtresi → embedding kısa
-   güvenlik: capture_safety.py)                     │        liste → cross-encoder sıralama
-        ▼                                          │        (+ cross-project referanslar)
- inceleme kuyruğu ── triage / queue_triage ─► review / digest / apply-suggestions
-        ▼ (onaylanan)
- MemoryStore (brain_eleven/memory)   StateStore (brain_eleven/state)   ProjectRegistry (brain_eleven/projects)
-        ▲
- probation / memory_audit / staleness (bakım, servis içinde)
+Claude Code Hooks / Skills / CLI
+        │
+        ▼
+brain_eleven/vault/          (Pure stdlib core)
+  ├── init_vault.py          Initialize v2 folder structure & templates
+  ├── paths.py               Vault path safety, symlink/reparse rejection, default vault config
+  ├── frontmatter.py         Minimal deterministic YAML/JSON frontmatter parser/serializer
+  ├── search_text.py         Turkish ASCII folding, suffix normalization & query expansion
+  ├── index.py               Out-of-vault SQLite index (notes + note_terms prefix scoring, incremental sync)
+  ├── writer.py              Locking (msvcrt/flock), sha256 verification, crash intent log, secret filter
+  ├── tasks.py               Markdown tasks under Görevler/ with optimistic revision checks
+  ├── records.py             Receipts (Sonuçlar/ + Günlük/), learning drafts, recap, inbox (yakala)
+  ├── compact.py             Verbatim Companion/ archival into Arşiv/<Dosya>-YYYY-MM.md
+  ├── hooks.py               Fail-open budgeted context delivery & session deduplication
+  └── doctor.py              Layout, SQLite sync, wikilink/draft/topic quality, hook & skill checks
+        │
+        ├──► Markdown Vault  (Single source of truth; zero hidden index/lock/json files inside)
+        └──► State Dir       (~/.brain-eleven/state/<sha256[:16]>/ or BRAIN_ELEVEN_STATE_DIR/<sha256[:16]>/)
 ```
 
-## Paketler
+## Runtime & Infrastructure (`brain_eleven/runtime/`, `brain_eleven/infrastructure/`, `brain_eleven/projects/`)
 
-| Yer | Görev |
+- `runtime/launcher.py`: Entry point invoked by Claude Code hooks; normalizes stdin payloads, calls `vault/hooks.py`, updates `last-hook.json`, and always exits `0` (fail-open).
+- `runtime/install.py`: Additive & reversible hook/skill installer for `~/.claude/settings.json` and `~/.claude/skills/`, tracking owned entries in `installation.json` without overwriting user edits.
+- `runtime/recall_probe.py`: Evaluates `SessionStart` (`bootstrap`) and `UserPromptSubmit` (`prompt`) recall against benchmark questions.
+- `runtime/measure.py`: Saves vault size, note counts, token estimates, and hook latency snapshots outside the vault.
+- `runtime/capture_safety.py`, `runtime/secret_check.py`: Deterministic secret/credential, transcript, and payload size guards enforced before writing notes.
+- `infrastructure/locking.py`: Cross-platform advisory file lock (`msvcrt.locking` / `fcntl.flock`).
+- `projects/registry.py`: Out-of-vault `project-registry.json` with revisioned optimistic writes.
+
+## Hook Context Budgets (`brain_eleven/vault/hooks.py`)
+
+| Event | Budget / Behavior |
 |---|---|
-| `brain_eleven/runtime/` | Hook giriş noktası, servis, worker, bağlam derleme, bakım, CLI işleri |
-| `brain_eleven/memory/` | Kanonik hafıza deposu (revizyon + kilit + atomik yazım) |
-| `brain_eleven/state/` | Proje/görev durumu |
-| `brain_eleven/projects/` | Proje kimliği ve kayıt defteri; hook, oturumun cwd'sini en yakın kayıtlı ata köke çözer (`resolve_containing`), alt klasör ve proje içi worktree oturumları o projeye aittir |
-| `brain_eleven/extraction/`, `retrieval/`, `search/` | Çıkarım sağlayıcıları, embedding |
-| `scripts/` | Canlı kod pakette; burada yalnız repo dışından çağrılabilen girişler kalır (aşağıdaki liste) |
-| `evals/recall_probe/` | `recall-probe` komutunun 5 sorusu |
-| `🔮 Companion/`, `🗂️ Proje Notları/`, `📝 Template/` | Obsidian vault içeriği |
+| `SessionStart` | `<= 9500` chars (`Companion/` + enrolled project brief + top model cards + open tasks + recent receipts) |
+| `UserPromptSubmit` | `<= 3500` chars per turn; `note_terms` inverted index search with session-level dedup (`sessions/<hash>.json`) |
+| `SubagentStart` | `<= 2500` chars |
+| `PreCompact` | Writes fallback card JSON outside the vault (`state_dir/fallback-cards/<digest>.json`) + reminds agent to write handoff/receipt |
+| `Stop` / `SessionEnd` | Single-shot reminder when session touched repo without a `receipt` |
+| `PostToolUse` / `UserPromptExpansion` | `<= 800` chars (Skill note) |
 
-## `scripts/` içindekiler
+## Concurrency & Crash Safety
 
-- `context-compiler.py`: eski kurulumlardan kalan SessionStart hook dosyasının çağırdığı giriş noktası; `brain_eleven.runtime.context_compiler.main`'i çalıştırır.
-- `remember.py`: `/remember` komutunun çağırdığı yol; `brain_eleven.memory.capture`'a yönlenir.
-- `remember_opt_in.py`: eski kurulumlardan kalan SessionEnd hook dosyasının sorduğu, projede proaktif yakalama izni olup olmadığını denetleyen kapı.
-- `memory_backup.py`: kanonik hafızanın doğrulanmış yedeğini alır ve geri yükler.
-- `__init__.py`: testlerin `scripts.` altından içe aktardığı paket işareti.
-
-## Seni tanıma notları
-
-`runtime/companion.py`: `🔮 Companion/Core.md` ve `Kurallar.md` sahibin
-notlarıdır, kanonik hafıza değildir; ajan düzeltmeleri `Kurallar.md`'ye ekler
-(beyin skill'i). SessionStart bağlam sırası: sahip notları → oturum kartları →
-hafıza. Devam/kimlik sorusu soran istemlerde notlar ve kartlar da eklenir.
-Launcher bağlamı istemci sınırına (9500 karakter) satır sınırında sığdırır.
-
-## Oturum kartları
-
-`runtime/session_cards.py`: worker her yakalamadan sonra oturumun kartını
-günceller ve proje notunu (`🔮 Companion/Oturumlar/<proje>.md`) yeniden yazar.
-Kart durumu JSON olarak runtime kökünde durur, not ondan türetilir. Kart bölümü
-3000 karakteri aşınca en eski kartlar `🔮 Companion/Arşiv/<proje> - YYYY-AA.md`
-dosyasına eklenir. SessionStart bağlamına son iki kart eklenir.
-
-## İş sonuçları
-
-`runtime/receipts.py`: ajanın yazdığı değişmez sonuç kayıtları, runtime
-kökünde dosya başına bir JSON. Proje notu, SessionStart kart bölümü ve `recap`
-bunları gösterir; kanonik hafızaya girmez.
-
-## Yakala
-
-`runtime/yakala.py`: `📥 Gelen/` gelen kutusu (Markdown öğe, `durum: bekliyor`),
-pano okuma ve Windows Başlat Menüsü kısayolu. URL açmaz, model çağırmaz;
-işleme `beyin-yakala` skill'iyle ajanın kendi araçlarıyla yapılır, sonuç
-`🧠 Bilgi/` notlarıdır (kanonik hafıza değil).
-
-## Skill'in neden notu
-
-`PostToolUse` (yalnız Skill aracı) ve `UserPromptExpansion` (sahip `/skill`
-yazınca) kancaları, açılan skill'in adını alır ve konusu `Skill - <ad>` olan
-onaylı kayıtları bağlama ekler (`context.skill_notes`). Yalnız Claude; yeni
-yazım yolu yoktur.
-
-## Alt ajanlar
-
-`SubagentStart` (yalnız Claude) alt ajana proje hafızasını ve bir talimat
-verir: rapor `### Brain-Eleven bulguları` başlığıyla biter. Okuyucu
-(`runtime/evidence.py`) ana dökümde bu başlığı taşıyan araç sonucunu ya da meta
-kaydı `subagent` rolüyle alır. Çıkarıcı yalnız o başlığın maddelerini aday
-yapar, worker bunları her zaman incelemeye koyar.
-
-## Modlar
-
-`OFF` (kapalı), `SHADOW` (yakalar ama yazmaz; `shadow-recall ON` ile bağlam
-verir), `ACTIVE` (normal çalışma). `CANARY` eski uyumluluk için duruyor,
-`ACTIVE` ile aynı davranır. Mod değişikliğinde kalite kapısı yoktur; güvenlik
-sahibin onayından (`approval ON`) ve deneme süresinden gelir.
-
-## Hafıza notları
-
-`runtime/memory_notes.py`: MemoryStore'dan proje başına okunur not üretir
-(`🔮 Companion/Hafıza/`). Servis döngüsü revizyon değiştiğinde yeniler; notlar
-yalnız görünümdür, yazım yolu MemoryStore'dur.
-
-## Tüketim profili
-
-`context_profile` (`profile` komutu): `normal` her olayda bağlam verir;
-`economical` yalnız SessionStart'ta, 2000 karakterle (alt ajan 1000) verir ve
-istemlerde servisi çağırmaz; `manual` hiç bağlam vermez. Yakalama profilden
-etkilenmez.
-
-## Güvenlik kuralları
-
-- Hafızaya yazım yalnız `MemoryStore` üzerinden.
-- Sır, token, parola ve tam döküm hafızaya yazılmaz (`capture_safety.py`).
-- Bir proje, başka projenin hafızasını yalnız etiketli referans olarak görür.
+Every write acquires a digest-scoped lock file inside `state_dir/locks/`, checks expected file SHA-256 (or revision for tasks), scans content against `capture_safety`, writes an intent file under `state_dir/intents/{lock_digest}--*.json`, replaces the target Markdown file atomically via temp file + `fsync`, and cleans up its intent only after the write completes. Stale intents for the same lock digest are recovered inside the lock on the next operation or during `doctor`.

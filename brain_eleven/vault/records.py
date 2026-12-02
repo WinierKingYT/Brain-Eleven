@@ -13,6 +13,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import subprocess
 import sys
 from typing import Any
 
@@ -265,13 +266,13 @@ def _parse_iso(ts: str) -> datetime | None:
     return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
 
 
-def _recap_window(*, days: int | None, since: str | None, until: str | None) -> tuple[datetime, datetime]:
+def _recap_window(*, days: int | None, since: str | None, until: str | None) -> tuple[datetime | None, datetime]:
     local_tz = _local_now().tzinfo
     today = _local_now().date()
     if since or until:
         if days is not None:
             raise ValueError("--days cannot be combined with --since/--until")
-        start = datetime.min.replace(tzinfo=timezone.utc)
+        start: datetime | None = None
         end = datetime.combine(today + timedelta(days=1), time(), local_tz)
         if since:
             parsed = date.fromisoformat(since) if len(since) == 10 else _parse_iso(since)
@@ -283,7 +284,7 @@ def _recap_window(*, days: int | None, since: str | None, until: str | None) -> 
             if parsed is None:
                 raise ValueError("Invalid --until date/timestamp")
             end = datetime.combine(parsed + timedelta(days=1), time(), local_tz) if isinstance(parsed, date) and not isinstance(parsed, datetime) else parsed
-        if start >= end:
+        if start is not None and start >= end:
             raise ValueError("The start of the range must be before its end")
         return start, end
     eff_days = 7 if days is None else days
@@ -320,7 +321,7 @@ def vault_recap(
             except OSError:
                 continue
             created = _parse_iso(str(fm.get("created_at") or ""))
-            if created is None or not (start <= created < end):
+            if created is None or (start is not None and created < start) or created >= end:
                 continue
             item_proj = str(fm.get("project") or "")
             if proj_fold and normalize_turkish(item_proj) != proj_fold:
@@ -346,7 +347,9 @@ def vault_recap(
     collected.sort(key=lambda pair: (pair[0], pair[1]["path"]), reverse=True)
     items = [entry for _, entry in collected[:limit]]
 
-    lines = [f"# Son İşler ({start.astimezone().strftime('%Y-%m-%d')} – {(end - timedelta(seconds=1)).astimezone().strftime('%Y-%m-%d')})"]
+    start_label = start.astimezone().strftime("%Y-%m-%d") if start is not None else "…"
+    end_label = (end - timedelta(seconds=1)).astimezone().strftime("%Y-%m-%d")
+    lines = [f"# Son İşler ({start_label} – {end_label})"]
     if not items:
         lines.append("\nKayıtlı iş sonucu bulunamadı.")
     else:
@@ -360,6 +363,88 @@ def _decode_for_secret_scan(raw_bytes: bytes) -> str:
     if raw_bytes.startswith((b"\xff\xfe", b"\xfe\xff")) or b"\x00" in raw_bytes[:512]:
         return raw_bytes.decode("utf-16", errors="ignore")
     return raw_bytes.decode("utf-8", errors="ignore")
+
+
+def _windows_clipboard() -> str:
+    import ctypes
+    from ctypes import wintypes
+
+    user32, kernel32 = ctypes.windll.user32, ctypes.windll.kernel32
+    user32.GetClipboardData.restype = wintypes.HANDLE
+    kernel32.GlobalLock.restype = ctypes.c_void_p
+    kernel32.GlobalLock.argtypes = [wintypes.HGLOBAL]
+    kernel32.GlobalUnlock.argtypes = [wintypes.HGLOBAL]
+    if not user32.OpenClipboard(None):
+        raise OSError("Clipboard is busy")
+    try:
+        handle = user32.GetClipboardData(13)  # CF_UNICODETEXT
+        if not handle:
+            return ""
+        pointer = kernel32.GlobalLock(handle)
+        if not pointer:
+            raise OSError("GlobalLock failed")
+        try:
+            return ctypes.wstring_at(pointer)
+        finally:
+            kernel32.GlobalUnlock(handle)
+    finally:
+        user32.CloseClipboard()
+
+
+def read_clipboard() -> str:
+    if os.name == "nt":
+        return _windows_clipboard()
+    for command in (["pbpaste"], ["wl-paste", "--no-newline"], ["xclip", "-selection", "clipboard", "-o"]):
+        if shutil.which(command[0]):
+            return subprocess.run(command, capture_output=True, text=True, timeout=5, check=False).stdout
+    raise OSError("No clipboard tool found")
+
+
+def _shortcut_script(vault: Path, python: Path | None = None, root: Path | None = None) -> str:
+    py = Path(python or sys.executable)
+    if py.name.lower() == "python.exe" and py.with_name("pythonw.exe").is_file():
+        py = py.with_name("pythonw.exe")
+    work_root = Path(root or Path(__file__).resolve().parents[2])
+
+    def quote(value: Any) -> str:
+        return "'" + str(value).replace("'", "''") + "'"
+
+    arguments = f'-m brain_eleven --vault "{vault.resolve()}" yakala pano'
+    return "\n".join(
+        [
+            "$shell = New-Object -ComObject WScript.Shell",
+            "$path = Join-Path ([Environment]::GetFolderPath('Programs')) 'Beyne at.lnk'",
+            "$link = $shell.CreateShortcut($path)",
+            f"$link.TargetPath = {quote(py)}",
+            f"$link.Arguments = {quote(arguments)}",
+            f"$link.WorkingDirectory = {quote(work_root)}",
+            "$link.Hotkey = 'CTRL+ALT+B'",
+            "$link.Description = 'Panodaki bağlantıyı ya da metni Brain-Eleven gelen kutusuna at'",
+            "$link.Save()",
+            "Write-Output $path",
+        ]
+    )
+
+
+def _install_shortcut(vault_root: Path) -> dict[str, Any]:
+    command = f'{sys.executable} -m brain_eleven --vault "{vault_root}" yakala pano'
+    if os.name != "nt":
+        return {
+            "status": "MANUAL",
+            "command": command,
+            "note": "Bu komutu masaüstünün kısayol ayarında Ctrl+Alt+B tuşuna bağla.",
+        }
+    completed = subprocess.run(
+        ["powershell", "-NoProfile", "-NonInteractive", "-Command", _shortcut_script(vault_root)],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
+    if completed.returncode != 0:
+        raise OSError("Shortcut could not be created: " + completed.stderr.strip()[:200])
+    return {"status": "INSTALLED", "hotkey": "Ctrl+Alt+B", "shortcut": completed.stdout.strip()}
 
 
 def vault_yakala(
@@ -380,22 +465,38 @@ def vault_yakala(
         now_local = _local_now()
         copied_target: Path | None = None
         if "\n" not in raw and len(raw) < 1000 and candidate.is_file():
-            if candidate.stat().st_size > _FILE_LIMIT:
+            file_size = candidate.stat().st_size
+            if file_size > _FILE_LIMIT:
                 raise ValueError("File is larger than 50 MB")
-            raw_bytes = candidate.read_bytes()[:_SCAN_BYTES_LIMIT]
+            safe_stem = _slug(candidate.stem, limit=80)
+            safe_suffix = re.sub(r"[^a-zA-Z0-9._-]", "", candidate.suffix)[:16]
+            if safe_suffix.lower() == ".md" and file_size > _SCAN_BYTES_LIMIT:
+                raise ValueError("Markdown attachment exceeds secret-scan limit")
+            with candidate.open("rb") as fh:
+                raw_bytes = fh.read(_SCAN_BYTES_LIMIT)
             validate_note_content_safe(_decode_for_secret_scan(raw_bytes))
             validate_note_content_safe(candidate.name)
 
             att_dir = vault_root / "Gelen" / "Ekler"
             att_dir.mkdir(parents=True, exist_ok=True)
-            safe_stem = _slug(candidate.stem, limit=80)
-            safe_suffix = candidate.suffix[:16]
-            target = att_dir / f"{safe_stem}{safe_suffix}"
-            counter = 2
-            while target.exists():
-                target = att_dir / f"{safe_stem}-{counter}{safe_suffix}"
-                counter += 1
-            shutil.copy2(candidate, target)
+            if not is_safe_vault_file(vault_root, att_dir):
+                raise ValueError("Unsafe attachment directory inside vault")
+            counter = 1
+            while True:
+                name_suffix = "" if counter == 1 else f"-{counter}"
+                target = att_dir / f"{safe_stem}{name_suffix}{safe_suffix}"
+                try:
+                    fd = os.open(target, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+                except FileExistsError:
+                    counter += 1
+                    continue
+                try:
+                    with os.fdopen(fd, "wb") as dst, candidate.open("rb") as src:
+                        shutil.copyfileobj(src, dst)
+                except Exception:
+                    target.unlink(missing_ok=True)
+                    raise
+                break
             copied_target = target
             kind = "dosya"
             source_label = target.name
@@ -474,8 +575,6 @@ def vault_yakala(
         return {"status": "DONE", "item": item_name, "path": rel_path}
 
     if action == "pano":
-        from brain_eleven.runtime.yakala import read_clipboard
-
         try:
             res = vault_yakala(vault_root, "ekle", read_clipboard())
         except Exception as exc:
@@ -483,14 +582,12 @@ def vault_yakala(
             log_path.parent.mkdir(parents=True, exist_ok=True)
             log_path.write_text(json.dumps({"status": "FAILED", "error": type(exc).__name__}), encoding="utf-8")
             raise
+        log_path = state_dir_for_vault(vault_root) / "last-yakala.json"
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        log_path.write_text(json.dumps({"status": "CAPTURED", "item": res["item"]}), encoding="utf-8")
         return res
 
     if action == "kur":
-        command = f'{sys.executable} -m brain_eleven --vault "{vault_root}" yakala pano'
-        if os.name != "nt":
-            return {"status": "MANUAL", "command": command}
-        from brain_eleven.runtime.yakala import install_shortcut
-
-        return install_shortcut(vault_root)
+        return _install_shortcut(vault_root)
 
     raise ValueError(f"Unsupported yakala action: {action}")

@@ -1,7 +1,3 @@
-"""Stable package namespace for Brain-Eleven's core business logic.
+"""Brain-Eleven v2: stdlib-only local Markdown second-brain vault & hook runtime."""
 
-Live code lives here; ``scripts/`` keeps only the entry points listed in
-ARCHITECTURE.md.
-"""
-
-__all__ = ["memory", "projects", "state"]
+__all__ = ["projects", "vault"]

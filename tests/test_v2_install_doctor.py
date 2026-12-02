@@ -1,0 +1,267 @@
+"""Tests for v2 install/uninstall, doctor quality checks, recall-probe, measure, locking, and CLI."""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+import json
+from pathlib import Path
+
+import pytest
+
+from brain_eleven.__main__ import main
+from brain_eleven.infrastructure.locking import file_lock
+from brain_eleven.runtime.install import SKILLS, install, uninstall
+from brain_eleven.runtime.launcher import main as launcher_main
+from brain_eleven.runtime.measure import measure
+from brain_eleven.runtime.recall_probe import probe
+from brain_eleven.runtime.token_estimate import ConservativeTokenEstimator
+from brain_eleven.vault.doctor import doctor
+from brain_eleven.vault.init_vault import init_vault
+from brain_eleven.vault.paths import state_dir_for_vault
+from brain_eleven.vault.records import vault_recap
+from brain_eleven.vault.writer import note_create
+
+
+@pytest.fixture()
+def isolated_env(tmp_path, monkeypatch):
+    state_root = tmp_path / "state_root"
+    monkeypatch.setenv("BRAIN_ELEVEN_STATE_DIR", str(state_root))
+    vault = tmp_path / "vault"
+    home = tmp_path / "home"
+    home.mkdir()
+    init_vault(vault)
+    return vault, home, state_root
+
+
+def test_install_preserves_existing_hooks_and_uninstall_keeps_vault_notes(isolated_env):
+    vault, home, _ = isolated_env
+    settings = home / ".claude" / "settings.json"
+    settings.parent.mkdir(parents=True)
+    user_hook = {"hooks": [{"type": "command", "command": "echo user-custom"}]}
+    settings.write_text(
+        json.dumps({"theme": "dark", "hooks": {"SessionStart": [user_hook]}}),
+        encoding="utf-8",
+    )
+
+    note_create(vault, "Bilgi/Kararlar/kalici.md", content="Bu not silinmemeli.")
+    res = install(vault, home=home, set_default=False)
+    assert res["status"] == "INSTALLED"
+    assert res["skills"] == sorted(SKILLS)
+
+    loaded = json.loads(settings.read_text(encoding="utf-8"))
+    assert loaded["theme"] == "dark"
+    assert user_hook in loaded["hooks"]["SessionStart"]
+    assert len(loaded["hooks"]["SessionStart"]) == 2
+    assert not (vault / ".claude").exists()
+
+    un = uninstall(vault, home=home)
+    assert un == {"status": "UNINSTALLED", "vault_notes": "PRESERVED"}
+    restored = json.loads(settings.read_text(encoding="utf-8"))
+    assert restored["hooks"]["SessionStart"] == [user_hook]
+    assert (vault / "Bilgi/Kararlar/kalici.md").is_file()
+
+
+def test_doctor_ready_and_attention_states(isolated_env):
+    vault, home, _ = isolated_env
+    assert doctor(vault, home=home)["status"] == "ATTENTION"  # hooks/skills not installed yet
+
+    install(vault, home=home, set_default=False)
+    healthy = doctor(vault, home=home)
+    assert healthy["status"] == "READY"
+    assert healthy["stdlib_only"] is True
+    assert healthy["advice"] == []
+
+    # Remove a required skill -> ATTENTION
+    (home / ".claude" / "skills" / "beyin" / "SKILL.md").unlink()
+    missing_skill = doctor(vault, home=home)
+    assert missing_skill["status"] == "ATTENTION"
+    assert missing_skill["skills"]["missing"] == ["beyin"]
+
+
+def test_doctor_quality_checks_broken_links_stale_drafts_conflicts_and_oversized_companion(isolated_env):
+    vault, home, _ = isolated_env
+    install(vault, home=home, set_default=False)
+
+    old_ts = (datetime.now(timezone.utc) - timedelta(days=45)).isoformat()
+    note_create(
+        vault,
+        "Bilgi/Kavramlar/eski-taslak.md",
+        content="Bak [[olmayan-hedef]] notuna.",
+        frontmatter={"type": "learning", "status": "draft", "updated_at": old_ts},
+    )
+    note_create(
+        vault,
+        "Bilgi/Kararlar/konu-1.md",
+        content="İlk karar.",
+        frontmatter={"type": "decision", "project": "Demo", "topic": "Veritabanı Seçimi"},
+    )
+    note_create(
+        vault,
+        "Bilgi/Kararlar/konu-2.md",
+        content="İkinci çelişen karar.",
+        frontmatter={"type": "decision", "project": "Demo", "topic": "veritabani secimi"},
+    )
+    (vault / "Companion" / "Last-Session.md").write_text("x" * 3500, encoding="utf-8")
+
+    res = doctor(vault, home=home)
+    quality = res["quality"]
+    assert quality["broken_links_count"] >= 1
+    assert any(item["target"] == "olmayan-hedef" for item in quality["broken_links"])
+    assert "Bilgi/Kavramlar/eski-taslak.md" in quality["stale_drafts"]
+    assert len(quality["conflicts"]) == 1
+    assert sorted(quality["conflicts"][0]["notes"]) == [
+        "Bilgi/Kararlar/konu-1.md",
+        "Bilgi/Kararlar/konu-2.md",
+    ]
+    assert "Companion/Last-Session.md" in quality["oversized_companion"]
+
+
+def test_doctor_missing_vault_dirs_reports_attention(tmp_path, monkeypatch):
+    monkeypatch.setenv("BRAIN_ELEVEN_STATE_DIR", str(tmp_path / "state"))
+    empty_vault = tmp_path / "empty_vault"
+    empty_vault.mkdir()
+    res = doctor(empty_vault, home=tmp_path / "home")
+    assert res["status"] == "ATTENTION"
+    assert res["vault"]["valid"] is False
+    assert res["vault"]["missing_dirs"]
+
+
+def test_recall_probe_bootstrap_and_prompt_modes(isolated_env):
+    vault, _, tmp = isolated_env
+    project_dir = tmp.parent / "demo_repo"
+    project_dir.mkdir()
+    note_create(
+        vault,
+        "Bilgi/Kararlar/sqlite-mimari.md",
+        content="Önbellek yerine out-of-vault SQLite FTS5 indeksi kullanılır.",
+        frontmatter={"type": "decision", "title": "SQLite FTS5 Kararı"},
+    )
+    questions_file = tmp.parent / "questions.json"
+    questions_file.write_text(
+        json.dumps(
+            {
+                "questions": [
+                    {"id": "q1", "question": "SQLite FTS5 indeksi nerede tutuluyor?", "groups": [["sqlite", "fts5"]]},
+                    {"id": "q2", "question": "Hiç yazılmamış konu", "groups": [["kuantum", "roket"]]},
+                ]
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    boot = probe(vault, project_dir, questions_path=questions_file, mode="bootstrap")
+    assert boot["mode"] == "bootstrap" and boot["of"] == 2
+    assert any(r["status"] == "NOT_IN_VAULT" for r in boot["results"])
+
+    prompt_res = probe(vault, project_dir, questions_path=questions_file, mode="prompt")
+    assert prompt_res["mode"] == "prompt"
+    q1 = next(r for r in prompt_res["results"] if r["id"] == "q1")
+    assert q1["status"] == "IN_CONTEXT"
+    assert q1["prompt_addition_chars"] > 0
+
+
+def test_measure_saves_snapshot_outside_vault(isolated_env):
+    vault, home, _ = isolated_env
+    install(vault, home=home, set_default=False)
+    snap = measure(vault, home=home, save=True)
+    saved = Path(snap["saved_to"])
+    assert saved.is_file()
+    assert state_dir_for_vault(vault) in saved.parents
+    assert vault not in saved.parents
+    assert snap["doctor_status"] == "READY"
+    assert snap["notes"]["total"] >= 4
+
+
+def test_token_estimator_and_file_lock(tmp_path):
+    est = ConservativeTokenEstimator().estimate("Merhaba Dünya! Bugün test yazıyoruz.")
+    assert est.count > 0
+    assert est.mode == "CONSERVATIVE_ESTIMATE"
+
+    target = tmp_path / "shared.json"
+    with file_lock(target):
+        assert (tmp_path / "shared.json.lock").is_file()
+        target.write_text("ok", encoding="utf-8")
+    assert target.read_text(encoding="utf-8") == "ok"
+
+
+def test_cli_install_doctor_measure_recall_probe_uninstall(isolated_env, capsys):
+    vault, home, _ = isolated_env
+    assert main(["--vault", str(vault), "install", "--home", str(home), "--no-default"]) == 0
+    assert json.loads(capsys.readouterr().out)["status"] == "INSTALLED"
+
+    assert main(["--vault", str(vault), "doctor", "--home", str(home)]) == 0
+    assert json.loads(capsys.readouterr().out)["status"] == "READY"
+
+    assert main(["--vault", str(vault), "measure", "--home", str(home), "--no-save"]) == 0
+    assert json.loads(capsys.readouterr().out)["doctor_status"] == "READY"
+
+    assert main(["--vault", str(vault), "recall-probe", "--mode", "prompt"]) == 0
+    assert json.loads(capsys.readouterr().out)["mode"] == "prompt"
+
+    assert main(["--vault", str(vault), "uninstall", "--home", str(home)]) == 0
+    assert json.loads(capsys.readouterr().out)["status"] == "UNINSTALLED"
+    assert main(["--vault", str(vault), "doctor", "--home", str(home)]) == 1
+    assert json.loads(capsys.readouterr().out)["status"] == "ATTENTION"
+
+
+def test_recall_probe_prompt_mode_is_repeatable(isolated_env):
+    vault, _, tmp = isolated_env
+    project_dir = tmp.parent / "demo_repo_repeat"
+    project_dir.mkdir()
+    note_create(
+        vault,
+        "Bilgi/Kararlar/tekrar.md",
+        content="Tekrarlanabilir arama sınaması için karar notu.",
+        frontmatter={"type": "decision", "title": "Tekrarlanabilir Arama"},
+    )
+    qfile = tmp.parent / "questions_repeat.json"
+    qfile.write_text(
+        json.dumps({"questions": [{"id": "r1", "question": "Tekrarlanabilir arama", "groups": [["tekrarlanabilir"]]}]}),
+        encoding="utf-8",
+    )
+    first = probe(vault, project_dir, questions_path=qfile, mode="prompt")
+    second = probe(vault, project_dir, questions_path=qfile, mode="prompt")
+    assert first["score"] == 1 and second["score"] == 1
+
+
+def test_recap_until_without_since_succeeds(isolated_env):
+    vault, _, _ = isolated_env
+    res = vault_recap(vault, until="2026-12-02")
+    assert res["status"] == "OK"
+    assert "2026-12-02" in res["text"]
+
+
+def test_doctor_malformed_hooks_and_companion_frontmatter_body_alignment(isolated_env):
+    vault, home, _ = isolated_env
+    install(vault, home=home, set_default=False)
+
+    # 80+ chars frontmatter + 2950 chars body -> body <= 3000 so neither doctor nor compact flags it
+    note_create(
+        vault,
+        "Companion/CustomCheck.md",
+        content="ok",
+    )
+    (vault / "Companion" / "Last-Session.md").write_text(
+        "---\ntitle: Son Oturumlar\ntype: session_card\nvisibility: public\nextra: "
+        + ("a" * 80)
+        + "\n---\n\n"
+        + ("b" * 2950),
+        encoding="utf-8",
+    )
+    settings = home / ".claude" / "settings.json"
+    settings.write_text(json.dumps({"hooks": {"SessionStart": "broken"}}), encoding="utf-8")
+
+    res = doctor(vault, home=home)
+    assert res["status"] == "ATTENTION"
+    assert res["clients"]["claude"]["configured"] is False
+    assert "Companion/Last-Session.md" not in res["quality"]["oversized_companion"]
+
+
+def test_launcher_fail_open_on_invalid_vault_and_stdin(monkeypatch, capsys):
+    import io
+
+    monkeypatch.setattr("sys.stdin", type("FakeStdin", (), {"buffer": io.BytesIO(b"not-json")})())
+    assert launcher_main(["--vault", "", "--event", "SessionStart"]) == 0
+    assert json.loads(capsys.readouterr().out) == {}
+

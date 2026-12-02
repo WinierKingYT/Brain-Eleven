@@ -1,26 +1,6 @@
-# Brain-Eleven v3 - Production dependencies
-# Install: pip install -r requirements.txt
-# Versions pinned to what is verified working against brain_eleven and scripts in this repo.
+# Brain-Eleven v2 — runtime dependency policy
+# Brain-Eleven v2 core uses ONLY Python >=3.11 standard library modules.
+# Zero third-party runtime packages are required.
 #
-# Starlette 1.6 prefers httpx2 for TestClient. Keep classic httpx as well:
-# OpenAI and direct client integrations still depend on that package.
-
-# Local service (brain_eleven/runtime/service.py)
-fastapi==0.141.1
-# Explicit security floor: FastAPI allows older Starlette releases that are
-# currently vulnerable; keep the patched transitive dependency pinned.
-starlette==1.6.0
-uvicorn[standard]==0.23.2
-pydantic==2.12.5
-httpx==0.27.2
-httpx2==2.13.1
-
-# ML / embeddings
-numpy==2.4.2
-openai==2.24.0
-
-# Knowledge graph (Phase 11A) - in-process graph, no separate DB service
-networkx==3.6.1
-
-# Memory IDs
-python-ulid==4.0.1
+# Development / test runner only:
+#   pip install pytest>=8.0

@@ -1,0 +1,239 @@
+"""v2 vault & installation health diagnostics (doctor).
+
+Replaces v1.5 approval-queue/service diagnostics with note-level quality
+checks (broken wikilinks, stale drafts, conflicting active notes, oversized
+Companion files) plus out-of-vault SQLite index and Claude hook/skill health.
+"""
+
+from __future__ import annotations
+
+from contextlib import closing
+from datetime import datetime, timedelta, timezone
+import json
+import os
+from pathlib import Path
+import sqlite3
+import sys
+from typing import Any
+import unicodedata
+
+from brain_eleven.projects.registry import ProjectRegistry
+
+from .frontmatter import parse_note
+from .index import index_db_path, sync_vault
+from .paths import VAULT_DIRS, is_v2_vault, state_dir_for_vault, validate_vault_root
+from .search_text import normalize_turkish
+from .writer import recover_intents
+
+_STALE_DRAFT_DAYS = 30
+_COMPANION_MAX_CHARS = 3000
+
+
+def _read_json_safe(path: Path, default: Any = None) -> Any:
+    if not path.is_file():
+        return default
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return default
+
+
+def _parse_iso(ts: str) -> datetime | None:
+    if not ts:
+        return None
+    try:
+        dt = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
+def _scan_note_quality(vault_root: Path, db_path: Path) -> dict[str, Any]:
+    """Scan indexed notes for broken wikilinks, stale drafts, and topic conflicts."""
+    broken_links: list[dict[str, str]] = []
+    stale_drafts: list[str] = []
+    conflicts: list[dict[str, Any]] = []
+
+    if not db_path.is_file():
+        return {"broken_links": broken_links, "stale_drafts": stale_drafts, "conflicts": conflicts}
+
+    with closing(sqlite3.connect(os.fspath(db_path), timeout=5.0)) as conn:
+        conn.row_factory = sqlite3.Row
+        rows = conn.execute(
+            "SELECT rel_path, title, note_type, project, status, validity, visibility, topic, links_json, updated_at FROM notes"
+        ).fetchall()
+
+    known_targets: set[str] = set()
+    for row in rows:
+        rel = row["rel_path"]
+        no_ext = rel[:-3] if rel.lower().endswith(".md") else rel
+        known_targets.add(unicodedata.normalize("NFC", rel).casefold())
+        known_targets.add(unicodedata.normalize("NFC", no_ext).casefold())
+        known_targets.add(unicodedata.normalize("NFC", Path(no_ext).name).casefold())
+
+    att_dir = vault_root / "Gelen" / "Ekler"
+    if att_dir.is_dir():
+        for att in att_dir.iterdir():
+            if att.is_file():
+                known_targets.add(unicodedata.normalize("NFC", att.name).casefold())
+                known_targets.add(unicodedata.normalize("NFC", f"Gelen/Ekler/{att.name}").casefold())
+
+    cutoff = datetime.now(timezone.utc) - timedelta(days=_STALE_DRAFT_DAYS)
+    topic_groups: dict[tuple[str, str], list[str]] = {}
+
+    for row in rows:
+        rel = row["rel_path"]
+        rel_fold = unicodedata.normalize("NFC", rel).casefold()
+        if rel_fold.startswith("arşiv/"):
+            continue
+        validity = str(row["validity"] or "valid").lower()
+        if validity == "rejected":
+            continue
+
+        try:
+            links = json.loads(row["links_json"] or "[]")
+        except json.JSONDecodeError:
+            links = []
+        for target in links:
+            t_fold = unicodedata.normalize("NFC", str(target).replace("\\", "/").strip()).casefold()
+            t_no_ext = t_fold[:-3] if t_fold.endswith(".md") else t_fold
+            if t_fold not in known_targets and t_no_ext not in known_targets:
+                broken_links.append({"source": rel, "target": str(target)})
+
+        if str(row["note_type"] or "") == "learning" and str(row["status"] or "") == "draft":
+            dt = _parse_iso(str(row["updated_at"] or ""))
+            if dt is not None and dt < cutoff:
+                stale_drafts.append(rel)
+
+        topic = str(row["topic"] or "").strip()
+        if topic and not normalize_turkish(topic).startswith(("model karnesi", "skill - ")):
+            key = (normalize_turkish(str(row["project"] or "")), normalize_turkish(topic))
+            topic_groups.setdefault(key, []).append(rel)
+
+    for (proj_key, topic_key), paths in topic_groups.items():
+        if len(paths) > 1:
+            conflicts.append({"project": proj_key or "global", "topic": topic_key, "notes": sorted(paths)})
+
+    return {"broken_links": broken_links, "stale_drafts": stale_drafts, "conflicts": conflicts}
+
+
+def doctor(vault: str | Path, *, home: str | Path | None = None) -> dict[str, Any]:
+    """Run full v2 health check over vault layout, SQLite index, quality, and Claude hooks/skills."""
+    from brain_eleven.runtime.install import SKILLS, client_file_state, client_paths
+
+    vault_root = validate_vault_root(vault)
+    state_dir = state_dir_for_vault(vault_root)
+    advice: list[str] = []
+
+    vault_exists = vault_root.is_dir() and is_v2_vault(vault_root)
+    missing_dirs = [d for d in VAULT_DIRS if not (vault_root / d).is_dir()] if vault_root.is_dir() else list(VAULT_DIRS)
+    vault_ok = vault_exists and not missing_dirs
+    if not vault_ok:
+        advice.append(f'Run `python -m brain_eleven init-vault "{vault_root}"` to create missing v2 vault folders.')
+
+    # Intent recovery + SQLite index check
+    recovered = {"recovered": 0, "cleaned": 0}
+    index_ok = False
+    index_total = 0
+    db_path = index_db_path(vault_root)
+    if vault_exists:
+        try:
+            recovered = recover_intents(vault_root)
+            sync_res = sync_vault(vault_root)
+            index_ok = True
+            index_total = int(sync_res["total"])
+        except Exception as exc:
+            advice.append(f"SQLite index sync failed ({type(exc).__name__}); try deleting {db_path} and running `sync`.")
+
+    quality = _scan_note_quality(vault_root, db_path) if index_ok else {"broken_links": [], "stale_drafts": [], "conflicts": []}
+    if quality["broken_links"]:
+        advice.append(f"{len(quality['broken_links'])} broken [[wikilink]](s) detected; update or repair target notes.")
+    if quality["stale_drafts"]:
+        advice.append(f"{len(quality['stale_drafts'])} draft learning(s) older than {_STALE_DRAFT_DAYS} days.")
+    if quality["conflicts"]:
+        advice.append(f"{len(quality['conflicts'])} topic(s) have multiple active notes; merge or mark obsolete ones validity: rejected.")
+
+    oversized_companion: list[str] = []
+    for rel in ("Companion/Last-Session.md", "Companion/Threads.md"):
+        p = vault_root / rel
+        if p.is_file():
+            try:
+                raw_text = p.read_text(encoding="utf-8-sig")
+                _, body_text = parse_note(raw_text)
+                if len(body_text) > _COMPANION_MAX_CHARS:
+                    oversized_companion.append(rel)
+            except OSError:
+                pass
+    if oversized_companion:
+        advice.append(
+            f"Oversized companion file(s) ({', '.join(oversized_companion)}); run `python -m brain_eleven --vault \"{vault_root}\" companion-compact`."
+        )
+
+    # Claude hooks & skills check
+    manifest = _read_json_safe(state_dir / "installation.json", {"clients": {}})
+    if not isinstance(manifest, dict):
+        manifest = {"clients": {}}
+    clients_health: dict[str, Any] = {}
+    claude_path = client_paths(home)["claude"]
+    file_state = client_file_state(claude_path)
+    doc = _read_json_safe(claude_path, {})
+    if not isinstance(doc, dict):
+        doc = {}
+    entry = (manifest.get("clients") or {}).get("claude")
+    configured = False
+    if isinstance(entry, dict) and isinstance(entry.get("entries"), dict) and entry["entries"] and file_state == "OK":
+        hooks_map = doc.get("hooks") if isinstance(doc.get("hooks"), dict) else {}
+        configured = all(
+            isinstance(hooks_map.get(ev), list) and item in hooks_map[ev]
+            for ev, item in entry["entries"].items()
+        )
+    clients_health["claude"] = {"configured": configured, "file": file_state, "path": str(claude_path)}
+    if not configured:
+        advice.append(f'Claude hooks are not configured; run `python -m brain_eleven --vault "{vault_root}" install`.')
+
+    home_root = Path(home) if home else Path.home()
+    skills_dir = home_root / ".claude" / "skills"
+    installed_skills = [name for name in SKILLS if (skills_dir / name / "SKILL.md").is_file()]
+    missing_skills = [name for name in SKILLS if name not in installed_skills]
+    skills_ok = len(missing_skills) == 0
+    if not skills_ok:
+        advice.append(f"Missing skill(s): {', '.join(missing_skills)}; run `install`.")
+
+    reg_path = state_dir / "project-registry.json"
+    projects_count = 0
+    if reg_path.is_file():
+        try:
+            projects_count = len([p for p in ProjectRegistry(reg_path).list_projects() if p.get("status") == "active"])
+        except Exception:
+            projects_count = 0
+
+    last_hook = _read_json_safe(state_dir / "last-hook.json", {})
+    if not isinstance(last_hook, dict):
+        last_hook = {}
+    hook_ok = last_hook.get("status") != "ERROR"
+    if not hook_ok:
+        advice.append(f"Last hook recorded error ({last_hook.get('error')}); check hook payload and vault permissions.")
+
+    ready = vault_ok and index_ok and configured and skills_ok and hook_ok
+    return {
+        "status": "READY" if ready else "ATTENTION",
+        "version": "2.0.0-dev",
+        "stdlib_only": True,
+        "python": {"version": sys.version.split()[0], "executable": sys.executable},
+        "vault": {"path": str(vault_root), "valid": vault_ok, "missing_dirs": missing_dirs},
+        "state_dir": str(state_dir),
+        "index": {"ok": index_ok, "notes_total": index_total, "db_path": str(db_path)},
+        "recovered_intents": recovered,
+        "clients": clients_health,
+        "skills": {"installed": installed_skills, "missing": missing_skills},
+        "projects_enrolled": projects_count,
+        "last_hook": last_hook,
+        "quality": {
+            "broken_links": quality["broken_links"][:20],
+            "broken_links_count": len(quality["broken_links"]),
+            "stale_drafts": quality["stale_drafts"],
+            "conflicts": quality["conflicts"],
+            "oversized_companion": oversized_companion,
+        },
+        "advice": advice,
+    }

@@ -1,32 +1,21 @@
-# Brain-Eleven — ajan kuralları
+# Brain-Eleven v2 — Project Rules
 
-Eleven'in yerel ikinci beyni. Ne olduğu için [README.md](README.md), nasıl
-çalıştığı için [ARCHITECTURE.md](ARCHITECTURE.md), nerede olduğumuz için
-[NEXT.md](NEXT.md).
+## Source of Truth & Architecture
 
-## Çalışma biçimi
+1. **Obsidian Markdown files are the single source of truth.** Never introduce a shadow memory store (`MemoryStore`), approval queue, or background HTTP service.
+2. **Keep runtime artifacts out of the vault.** SQLite (`index.sqlite`), locks, crash intents, session caches, fallback cards, installation manifests, measurements, and `project-registry.json` belong exclusively under `state_dir_for_vault(vault)` (`~/.brain-eleven/state/<digest>/` or `BRAIN_ELEVEN_STATE_DIR/<digest>/`), plus `~/.brain-eleven/vault.json` (or `BRAIN_ELEVEN_STATE_DIR/vault.json`) for default vault selection.
+3. **Pure Python >=3.11 stdlib core.** Do not add third-party runtime dependencies to `brain_eleven/` or `pyproject.toml` `[project].dependencies`.
 
-- Her iş kendi dalında, PR ile. Master'a doğrudan push ve force push yok.
-- Bir PR, kullanıcıya görünen tek bir iyileştirme. Kontrat, rapor, kanıt ya
-  da inceleme dosyası açılmaz; iş bitince NEXT.md'ye 2–3 satır yazılır.
-- Hata düzeltirken: yeniden üret → kök neden → düzelt → aynı kontrolle doğrula.
-- Kapanış ölçütü: `python -m pytest tests -q` yeşil. Hatırlamayı etkileyen
-  değişiklikte `python -m brain_eleven recall-probe` önce/sonra sonucu PR'a yazılır.
-- Yeni bağımlılık ve yeni soyutlama varsayılan olarak yok; gerekiyorsa PR'da
-  bir cümleyle gerekçelendir.
+## Safe Vault Writes
 
-## Değişmeyenler
+- Always write or modify vault notes through `brain_eleven/vault/{writer,tasks,records,compact}.py` (`note_create`, `note_edit`, `task_create`, `task_update`, `write_receipt`, `write_learning`, `vault_yakala`, `companion_compact`) so file locking, SHA-256 conflict detection, intent logging, secret filtering, and index updates stay intact.
+- Use `contextlib.closing(sqlite3.connect(...))` with `isolation_level=None` + explicit `BEGIN IMMEDIATE` for write transactions so Windows does not leak open file handles.
 
-- Hafızaya yazım yalnız `MemoryStore` (`brain_eleven/memory`) üzerinden.
-  İkinci bir hafıza/durum sistemi kurulmaz.
-- Sır, token, parola, tam döküm ve tam dosya yolu hafızaya, PR'a ya da commit'e
-  yazılmaz.
-- Sahibin onayı (`approval ON`) ve deneme süresi güvenlik sınırıdır; bunları
-  atlayan otomatik yazım yolu eklenmez.
+## Repository Hygiene & Testing
 
-## Vault notları
-
-- `🔮 Companion/`: günlük (Daily.md), açık konular (Threads), son oturum
-  (Last Session.md), profil.
-- `🗂️ Proje Notları/`: proje kararları ve dersleri.
-- Hiçbir not silinmez.
+- **Untracked files in the working tree** may belong to the user (e.g., local vault notes, plan `.docx`, docs). Never run `git add -A`, `git add .`, or clean untracked files; stage explicit paths only.
+- **Test isolation:** Always isolate tests with `BRAIN_ELEVEN_STATE_DIR` pointing inside `tmp_path` and pass `home=tmp_path` / `set_default=False` to `install`/`uninstall`/`doctor`. Never touch `~/.claude/` or `~/.brain-eleven/` during tests.
+- **Verification commands:**
+  - `python -m compileall -q brain_eleven tests`
+  - `python -m pytest tests -q`
+- **Status tracking:** Update only the top of `NEXT.md` with 2–3 concise lines per completed stage/session. Never create extra report, contract, or audit `.md` files.
