@@ -5,6 +5,10 @@ satırlar silinir. Kontrat, rapor ya da inceleme dosyası açılmaz.
 
 ## Şu an (2026-12-02)
 
+- **v1.5 → v2 kurulum geçişi eklendi:** `install.py` eski
+  `.brain-eleven/runtime/installation.json` hash kayıtlarını okuyup değişmemiş
+  v1.5 hook'larını (`claude`/`codex`), 4 eski skill'i ve `/remember`/`/study`
+  komutlarını kullanıcı özelleştirmelerine dokunmadan v2'ye geçirir; test 70/70.
 - **v2 7. Aşama + 8. Aşama kasa temeli tamamlandı:** Windows `kur.ps1`
   (`-Kasa`, `-Guncelle`, `-Dal`, `.pth` ve repo-içi kasa koruması) ve Obsidian Web
   Clipper (`beyne-at.json`) v2'ye uyarlandı; `Bilgi/Standartlar/<slug>/` için
