@@ -1,37 +1,102 @@
-﻿# Brain-Eleven kurulum ve güncelleme (Windows).
-#   .\kur.ps1            bağımlılıkları kurar, hook'ları ve skill'leri yazar, doctor çalıştırır
-#   .\kur.ps1 -Guncelle  önce master'ı hızlı ileri çeker (yerel değişiklik varsa durur), sonra aynısı
-param([switch]$Guncelle)
+﻿# Brain-Eleven v2 kurulum ve güncelleme (Windows).
+# Notlar kasada kalır; çalışma durumu (~/.brain-eleven/state/) ve kod reposu ayrıdır.
+#   .\kur.ps1 -Kasa "C:\Yol\Brain-Eleven-Kasa"
+#   .\kur.ps1 -Kasa "C:\Yol\Brain-Eleven-Kasa" -Guncelle
+param(
+    [string]$Kasa,
+    [switch]$Guncelle,
+    [string]$Dal = 'v2',
+    [switch]$PthAtla
+)
 
 $ErrorActionPreference = 'Stop'
-$vault = $PSScriptRoot
+$repo = $PSScriptRoot
 
 function Calistir {
-    & $args[0] $args[1..($args.Count - 1)]
-    if ($LASTEXITCODE -ne 0) { throw "Komut başarısız oldu ($LASTEXITCODE): $args" }
+    param([Parameter(Mandatory)][string]$Exe, [string[]]$ArgList)
+    & $Exe @ArgList
+    if ($LASTEXITCODE -ne 0) {
+        throw "Komut başarısız oldu ($LASTEXITCODE): $Exe $($ArgList -join ' ')"
+    }
 }
 
-if ($Guncelle) {
-    # Yalnız izlenen dosyalar: vault notları (izlenmeyen) güncellemeyi engellemez.
-    $degisen = git -C $vault status --porcelain --untracked-files=no
-    if ($degisen) { throw "Yerel değişiklik var, güncelleme durdu:`n$($degisen -join "`n")" }
-    $onceki = git -C $vault rev-parse HEAD
-    Calistir git -C $vault checkout master
-    Calistir git -C $vault pull --ff-only origin master
-    Write-Host "Güncellendi: $onceki -> $(git -C $vault rev-parse HEAD)"
-    Write-Host "Geri almak için: git -C `"$vault`" checkout $onceki ; .\kur.ps1"
+$pyCheck = python -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)" 2>$null
+if ($LASTEXITCODE -ne 0) {
+    throw "Python 3.11+ gerekli. Kurulu 'python' sürümünü kontrol edin."
 }
 
-Calistir python -m pip install -r (Join-Path $vault 'requirements.txt')
-Calistir python -m brain_eleven --vault $vault install
-# Çalışan servis eski kodu bellekte tutar (boşta 4 saate kadar); durdur ki sıradaki hook yenisini başlatsın.
-$durdur = @'
-import sys
-from brain_eleven.runtime.launcher import request_service
-try:
-    request_service(sys.argv[1], '/api/runtime/stop', {})
-except Exception:
-    pass  # servis calismiyorsa durdurulacak bir sey yok
-'@
-python -c $durdur $vault
-Calistir python -m brain_eleven --vault $vault doctor
+$oncekiPythonPath = $env:PYTHONPATH
+$oncekiPyUtf8 = $env:PYTHONUTF8
+$env:PYTHONPATH = if ($oncekiPythonPath) { "$repo$([IO.Path]::PathSeparator)$oncekiPythonPath" } else { $repo }
+$env:PYTHONUTF8 = '1'
+
+try {
+    if (-not $Kasa) {
+        $Kasa = (python -c "import sys; sys.stdout.reconfigure(encoding='utf-8'); from brain_eleven.vault import get_default_vault; print(get_default_vault() or '')") | Select-Object -First 1
+        if ($LASTEXITCODE -ne 0) {
+            throw "Varsayılan kasa okunamadı."
+        }
+        if ($Kasa) { $Kasa = $Kasa.Trim() }
+    }
+    if (-not $Kasa) {
+        $Kasa = (Read-Host "Obsidian kasa klasör yolu (ör. C:\Users\$env:USERNAME\Documents\Brain-Eleven-Kasa)").Trim().Trim('"', "'").Trim()
+    } else {
+        $Kasa = $Kasa.Trim().Trim('"', "'").Trim()
+    }
+    if (-not $Kasa) {
+        throw "Kasa yolu boş bırakılamaz (-Kasa <yol>)."
+    }
+
+    if (-not [IO.Path]::IsPathRooted($Kasa)) {
+        $Kasa = Join-Path $PWD.ProviderPath $Kasa
+    }
+    $tamRepo = [IO.Path]::GetFullPath($repo).TrimEnd('\', '/')
+    $tamKasa = [IO.Path]::GetFullPath($Kasa).TrimEnd('\', '/')
+    if (
+        [string]::Equals($tamKasa, $tamRepo, [StringComparison]::OrdinalIgnoreCase) -or
+        $tamKasa.StartsWith("$tamRepo\", [StringComparison]::OrdinalIgnoreCase)
+    ) {
+        throw "Kasa yolu kod reposunun içinde olamaz. Ayrı bir klasör seçin: $tamKasa"
+    }
+
+    if ($Guncelle) {
+        $degisen = git -C $repo status --porcelain --untracked-files=no
+        if ($LASTEXITCODE -ne 0) { throw "git status başarısız oldu." }
+        if ($degisen) {
+            throw "Kod reposunda izlenen yerel değişiklik var, güncelleme durdu:`n$($degisen -join "`n")"
+        }
+        $onceki = ((git -C $repo rev-parse HEAD) | Select-Object -First 1).Trim()
+        if ($LASTEXITCODE -ne 0 -or -not $onceki) { throw "git rev-parse başarısız oldu." }
+        Calistir git @('-C', $repo, 'fetch', 'origin', $Dal)
+        $aktifDalRaw = (git -C $repo branch --show-current) | Select-Object -First 1
+        $aktifDal = if ($aktifDalRaw) { $aktifDalRaw.Trim() } else { '' }
+        if ($aktifDal -ne $Dal) {
+            $yerelVar = git -C $repo show-ref --verify --quiet "refs/heads/$Dal"
+            if ($LASTEXITCODE -eq 0) {
+                Calistir git @('-C', $repo, 'checkout', $Dal)
+            } else {
+                Calistir git @('-C', $repo, 'checkout', '-B', $Dal, "origin/$Dal")
+            }
+        }
+        Calistir git @('-C', $repo, 'pull', '--ff-only', 'origin', $Dal)
+        $yeni = ((git -C $repo rev-parse HEAD) | Select-Object -First 1).Trim()
+        Write-Host "Güncellendi ($Dal): $onceki -> $yeni"
+        Write-Host "Geri almak için: git -C `"$repo`" checkout $onceki ; & `"$repo\kur.ps1`" -Kasa `"$tamKasa`""
+    }
+
+    if (-not $PthAtla) {
+        $pthScript = "import pathlib, site, sys, sysconfig; d = pathlib.Path(site.getusersitepackages() if site.ENABLE_USER_SITE else sysconfig.get_path('purelib')); d.mkdir(parents=True, exist_ok=True); p = d / 'brain_eleven.pth'; p.write_text(sys.argv[1] + '\n', encoding='utf-8'); print(p)"
+        $pthYol = (python -c $pthScript $tamRepo) | Select-Object -First 1
+        if ($LASTEXITCODE -ne 0) { throw "site-packages .pth kaydı yazılamadı." }
+        Write-Host "Kayıtlı .pth yolu: $pthYol"
+    }
+
+    Calistir python @('-m', 'brain_eleven', 'init-vault', $tamKasa)
+    Calistir python @('-m', 'brain_eleven', '--vault', $tamKasa, 'install')
+    Calistir python @('-m', 'brain_eleven', '--vault', $tamKasa, 'sync')
+    Calistir python @('-m', 'brain_eleven', '--vault', $tamKasa, 'doctor')
+}
+finally {
+    $env:PYTHONPATH = $oncekiPythonPath
+    $env:PYTHONUTF8 = $oncekiPyUtf8
+}

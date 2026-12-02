@@ -8,7 +8,7 @@
 
 ## Safe Vault Writes
 
-- Always write or modify vault notes through `brain_eleven/vault/{writer,tasks,records,compact}.py` (`note_create`, `note_edit`, `task_create`, `task_update`, `write_receipt`, `write_learning`, `vault_yakala`, `companion_compact`) so file locking, SHA-256 conflict detection, intent logging, secret filtering, and index updates stay intact.
+- Always write or modify vault notes through `brain_eleven/vault/{writer,tasks,records,compact,standards}.py` (`note_create`, `note_edit`, `task_create`, `task_update`, `write_receipt`, `write_learning`, `vault_yakala`, `companion_compact`, `standard_init`, `standard_record`) so file locking, SHA-256 conflict detection, intent logging, secret filtering, and index updates stay intact.
 - Use `contextlib.closing(sqlite3.connect(...))` with `isolation_level=None` + explicit `BEGIN IMMEDIATE` for write transactions so Windows does not leak open file handles.
 
 ## Repository Hygiene & Testing

@@ -39,13 +39,13 @@ python -m brain_eleven --vault C:\path\to\Brain-Eleven-Kasa install
 python -m brain_eleven --vault C:\path\to\Brain-Eleven-Kasa doctor
 ```
 
-When running skills from outside the Brain-Eleven repo, install editable once (`pip install --no-build-isolation --no-deps -e .`) or add the repo path to user site-packages (Stage 7 `.\kur.ps1` automates Windows setup and `-Guncelle`).
+When running skills from outside the Brain-Eleven repo, install editable once (`pip install --no-build-isolation --no-deps -e .`) or run `.\kur.ps1 -Kasa <yol>` on Windows to register the repo path in Python's user site-packages (`-Guncelle` pulls updates cleanly).
 
 ## CLI Highlights
 
 - **Vault & search:** `init-vault`, `sync [--force]`, `context <query>`, `karne`
 - **Safe note I/O:** `note-read <path>`, `note-create <path>`, `note-edit <path> --expected-hash <sha256>`
-- **Tasks & records:** `task-create`, `task-update --expected-revision <n>`, `receipt`, `learn`, `recap`, `yakala` (`ekle|pano|liste|bitti|kur`), `companion-compact`
+- **Tasks & records:** `task-create`, `task-update --expected-revision <n>`, `receipt`, `learn`, `recap`, `yakala` (`ekle|pano|liste|bitti|kur`), `companion-compact`, `standard-init`, `standard-list`, `standard-record`
 - **Installation & health:** `install`, `uninstall`, `doctor`, `recall-probe`, `measure`, `project add`
 
 ## Skills Installed (`~/.claude/skills/`)
