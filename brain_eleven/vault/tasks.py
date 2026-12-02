@@ -224,6 +224,10 @@ def list_tasks(
             continue
         if str(fm.get("type") or "").lower() != "task":
             continue
+        if str(fm.get("visibility") or "public").strip().lower() == "private":
+            continue
+        if str(fm.get("validity") or "valid").strip().lower() == "rejected":
+            continue
         status = str(fm.get("status") or "open").lower()
         if active_only and status not in ACTIVE_STATUSES:
             continue

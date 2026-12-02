@@ -5,6 +5,15 @@ satırlar silinir. Kontrat, rapor ya da inceleme dosyası açılmaz.
 
 ## Şu an (2026-12-02)
 
+- **v2 4. Aşama (Hook'lar ve Bağlam) tamamlandı:** `hooks.py` (SessionStart ≤
+  9500 kar., UserPromptSubmit oturum-içi tekilleştirme ≤ 3500 kar., PreCompact
+  yedek kart, Stop/SessionEnd tek seferlik receipt uyarısı, SubagentStart ≤
+  2500 kar., Skill notu ≤ 800 kar., fail-open) ve `launcher.py` v2 yönlendirmesi
+  eklendi; denetçi bulguları (çapraz-proje izolasyonu, gizli görev/başlık sır
+  süzgeci, sha256 tabanlı yedek kart, atomik yazım yarışı) giderildi. Ölçüm:
+  Stage 2–4 20/20 geçti; 100 notluk kasada ortanca hook gecikmesi SessionStart
+  208.6 ms, UserPromptSubmit 127.5 ms, PreCompact 8.5 ms, Stop 59.4 ms,
+  SubagentStart 103.7 ms.
 - **v2 3. Aşama (Güvenli Yazım) tamamlandı:** `writer.py` (kasa dışı
   `msvcrt`/`flock` kilit + sha256 çakışma kontrolü + niyet kurtarma), `tasks.py`,
   `records.py` (`receipt` + `Günlük/`, `learn`, `recap`, `yakala`) ve CLI

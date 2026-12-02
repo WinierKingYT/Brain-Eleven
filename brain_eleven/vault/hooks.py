@@ -1,0 +1,813 @@
+"""Fast, fail-open stdlib hook handlers and bounded context builder for v2 vaults.
+
+Adapted from avenoxai/avenoxbeyin (MIT License, Copyright (c) 2026 Avenox):
+SessionStart continuity ordering, per-session dedup on UserPromptSubmit,
+PreCompact reminder + fallback backup card, and one-time Stop receipt nudge.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import threading
+import time
+from typing import Any
+import unicodedata
+import uuid
+
+from brain_eleven.projects.registry import ProjectRegistry
+from brain_eleven.runtime.capture_safety import contains_any_secret
+from brain_eleven.runtime.secret_check import contains_secret
+
+from .frontmatter import parse_note
+from .index import search_notes, sync_vault
+from .paths import is_safe_vault_file, state_dir_for_vault, validate_vault_root
+from .search_text import normalize_turkish
+from .tasks import list_tasks
+
+MAX_SESSION_START_CHARS = 9500
+MAX_PROMPT_CHARS = 3500
+MAX_SUBAGENT_CHARS = 2500
+MAX_SKILL_CHARS = 800
+
+_HTML_COMMENT = re.compile(r"<!--[\s\S]*?-->")
+_PEM_BEGIN = re.compile(r"-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----")
+_PEM_END = re.compile(r"-----END (?:[A-Z0-9 ]+ )?PRIVATE KEY-----")
+
+
+def _utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _scrub_text(text: str) -> str:
+    """Strip PEM private-key blocks and individual secret lines from *text*."""
+    safe: list[str] = []
+    in_pem = False
+    for raw in (text or "").splitlines():
+        has_begin = bool(_PEM_BEGIN.search(raw))
+        has_end = bool(_PEM_END.search(raw))
+        if has_begin and has_end:
+            continue
+        if has_begin:
+            in_pem = True
+            continue
+        if in_pem:
+            if has_end:
+                in_pem = False
+            continue
+        if contains_secret(raw) or contains_any_secret(raw):
+            continue
+        safe.append(raw)
+    return "\n".join(safe).strip()
+
+
+def _is_secret_line(text: str) -> bool:
+    return bool(contains_secret(text) or contains_any_secret(text))
+
+
+def _fit_text(text: str, limit: int) -> str:
+    if limit <= 0:
+        return ""
+    if len(text) <= limit:
+        return text
+    if limit <= 2:
+        return text[:limit]
+    marker = "\n…"
+    cut = text.rfind("\n", 0, max(0, limit - len(marker)))
+    if cut <= 0 or cut < limit // 4:
+        return text[: max(0, limit - 1)].rstrip() + "…"
+    return text[:cut].rstrip() + marker
+
+
+def _atomic_write_json(path: Path, data: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.{uuid.uuid4().hex[:6]}.tmp")
+    try:
+        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        for attempt in range(5):
+            try:
+                tmp.replace(path)
+                return
+            except PermissionError:
+                if attempt == 4:
+                    raise
+                time.sleep(0.005)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def _read_json(path: Path, default: Any = None) -> Any:
+    if not path.is_file():
+        return default
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return default
+
+
+def _safe_project_name(name: str | None) -> str | None:
+    if not isinstance(name, str):
+        return None
+    clean = name.strip()
+    if not clean or "/" in clean or "\\" in clean or ".." in clean or ":" in clean or any(ord(c) < 32 for c in clean):
+        return None
+    return clean
+
+
+def _is_archive_rel(rel_path: str) -> bool:
+    parts = [unicodedata.normalize("NFC", p).casefold() for p in Path(rel_path).parts if p not in (".", "")]
+    return "arşiv" in parts
+
+
+def resolve_project_label(vault: str | Path, cwd: str | None) -> str | None:
+    """Resolve *cwd* to an enrolled project label or matching ``Projeler/<name>`` folder."""
+    if not cwd or not isinstance(cwd, str):
+        return None
+    vault_root = validate_vault_root(vault)
+    state_dir = state_dir_for_vault(vault_root)
+    reg_path = state_dir / "project-registry.json"
+    if reg_path.is_file():
+        try:
+            owner = ProjectRegistry(reg_path).resolve_containing(cwd)
+            if owner:
+                label = _safe_project_name(owner.get("project_label"))
+                if label:
+                    return label
+                root_name = _safe_project_name(Path(str(owner.get("root") or cwd)).name)
+                if root_name:
+                    return root_name
+        except Exception:
+            pass
+
+    cwd_name = _safe_project_name(Path(cwd).expanduser().name)
+    if not cwd_name:
+        return None
+    proj_dir = vault_root / "Projeler"
+    if is_safe_vault_file(vault_root, proj_dir) and proj_dir.is_dir():
+        target_fold = normalize_turkish(cwd_name)
+        for sub in sorted(proj_dir.iterdir()):
+            if is_safe_vault_file(vault_root, sub) and sub.is_dir():
+                if normalize_turkish(sub.name) == target_fold:
+                    return sub.name
+    return None
+
+
+def _session_state_path(vault: str | Path, client: str, session_id: str) -> Path:
+    digest = hashlib.sha256(f"{client}:{session_id or 'anonymous'}".encode("utf-8")).hexdigest()[:24]
+    return state_dir_for_vault(vault) / "sessions" / f"{digest}.json"
+
+
+def _current_receipt_names(vault_root: Path) -> list[str]:
+    results_dir = vault_root / "Sonuçlar"
+    if not is_safe_vault_file(vault_root, results_dir) or not results_dir.is_dir():
+        return []
+    names: list[str] = []
+    for path in sorted(results_dir.glob("*.md")):
+        if is_safe_vault_file(vault_root, path) and path.is_file():
+            names.append(path.name)
+    return names
+
+
+def _load_session_state(
+    vault: str | Path,
+    client: str,
+    session_id: str,
+    project: str | None,
+) -> tuple[Path, dict[str, Any]]:
+    path = _session_state_path(vault, client, session_id)
+    data = _read_json(path, None)
+    if not isinstance(data, dict):
+        data = {
+            "session_id_hash": hashlib.sha256((session_id or "").encode("utf-8")).hexdigest()[:16],
+            "started_at": _utc_now(),
+            "started_epoch": time.time(),
+            "project": project,
+            "injected": {},
+            "stop_reminded": False,
+            "baseline_receipts": [],
+        }
+    if project and not data.get("project"):
+        data["project"] = project
+    if not isinstance(data.get("injected"), dict):
+        data["injected"] = {}
+    if not isinstance(data.get("baseline_receipts"), list):
+        data["baseline_receipts"] = []
+    return path, data
+
+
+def _read_public_note(vault_root: Path, rel_path: str) -> dict[str, Any] | None:
+    candidate = vault_root / rel_path
+    if not is_safe_vault_file(vault_root, candidate) or not candidate.is_file():
+        return None
+    try:
+        raw_bytes = candidate.read_bytes()
+    except OSError:
+        return None
+    sha = hashlib.sha256(raw_bytes).hexdigest()
+    text = raw_bytes.decode("utf-8-sig", errors="replace")
+    fm, body = parse_note(text)
+    if str(fm.get("visibility") or "public").strip().lower() == "private":
+        return None
+    if str(fm.get("validity") or "valid").strip().lower() == "rejected":
+        return None
+    try:
+        mtime_ns = os.lstat(candidate).st_mtime_ns
+    except OSError:
+        mtime_ns = 0
+    return {"rel_path": rel_path, "sha256": sha, "fm": fm, "body": body, "mtime_ns": mtime_ns}
+
+
+def _has_real_markdown_content(body: str) -> bool:
+    stripped = _HTML_COMMENT.sub("", body or "")
+    meaningful = [ln.strip() for ln in stripped.splitlines() if ln.strip() and not ln.strip().startswith("# ")]
+    return bool(meaningful)
+
+
+def _find_project_main_note(vault_root: Path, project: str | None) -> dict[str, Any] | None:
+    clean_proj = _safe_project_name(project)
+    if not clean_proj:
+        return None
+    proj_dir = vault_root / "Projeler" / clean_proj
+    if not is_safe_vault_file(vault_root, proj_dir) or not proj_dir.is_dir():
+        return None
+    candidates = [
+        f"Projeler/{clean_proj}/{clean_proj}.md",
+        f"Projeler/{clean_proj}/README.md",
+        f"Projeler/{clean_proj}/index.md",
+    ]
+    for rel in candidates:
+        note = _read_public_note(vault_root, rel)
+        if note is not None:
+            return note
+    for md in sorted(proj_dir.glob("*.md")):
+        if md.name.casefold() == "kurallar.md":
+            continue
+        note = _read_public_note(vault_root, f"Projeler/{clean_proj}/{md.name}")
+        if note is not None:
+            return note
+    return None
+
+
+def _collect_model_cards(vault_root: Path, project: str | None, max_chars: int = 800) -> tuple[str, dict[str, str]]:
+    """Collect active ``Model karnesi`` notes (global or matching project)."""
+    cards: list[tuple[str, str]] = []
+    injected: dict[str, str] = {}
+    proj_fold = normalize_turkish(project) if project else ""
+
+    for dirpath, dirnames, filenames in os.walk(vault_root, followlinks=False):
+        current = Path(dirpath)
+        rel_dir = current.relative_to(vault_root).as_posix()
+        if rel_dir != "." and _is_archive_rel(rel_dir):
+            dirnames[:] = []
+            continue
+        dirnames[:] = sorted(
+            d
+            for d in dirnames
+            if not d.startswith(".")
+            and unicodedata.normalize("NFC", d).casefold() != "arşiv"
+            and is_safe_vault_file(vault_root, current / d)
+        )
+        for fname in sorted(filenames):
+            if not fname.lower().endswith(".md") or fname.startswith("."):
+                continue
+            full = current / fname
+            rel = full.relative_to(vault_root).as_posix()
+            note = _read_public_note(vault_root, rel)
+            if note is None:
+                continue
+            fm = note["fm"]
+            note_type = str(fm.get("type") or "").strip().lower()
+            topic = str(fm.get("topic") or "").strip()
+            title = str(fm.get("title") or "").strip()
+            is_card = (
+                note_type == "model_card"
+                or normalize_turkish(topic).startswith("model karnesi")
+                or normalize_turkish(title).startswith("model karnesi")
+            )
+            if not is_card:
+                continue
+            note_proj = str(fm.get("project") or "").strip()
+            if note_proj and (not proj_fold or normalize_turkish(note_proj) != proj_fold):
+                continue
+            body = _scrub_text(note["body"])
+            if body:
+                cards.append((rel, body))
+                injected[rel] = note["sha256"]
+
+    if not cards:
+        return "", {}
+    text = _fit_text("## MODEL KARNESİ\n" + "\n\n".join(t for _, t in cards), max_chars)
+    return text, injected
+
+
+def get_model_cards_text(vault: str | Path, project: str | None = None, max_chars: int = 800) -> str:
+    """Public helper for CLI `karne` on v2 vaults."""
+    vault_root = validate_vault_root(vault)
+    text, _ = _collect_model_cards(vault_root, project, max_chars=max_chars)
+    return text
+
+
+def _recent_receipts_block(vault_root: Path, project: str | None, *, limit: int = 3, max_chars: int = 800) -> str:
+    receipts_dir = vault_root / "Sonuçlar"
+    if not is_safe_vault_file(vault_root, receipts_dir) or not receipts_dir.is_dir():
+        return ""
+    proj_fold = normalize_turkish(project) if project else ""
+    collected: list[tuple[str, str, str]] = []
+    for path in receipts_dir.glob("*.md"):
+        if not is_safe_vault_file(vault_root, path) or not path.is_file():
+            continue
+        try:
+            fm, body = parse_note(path.read_text(encoding="utf-8-sig"))
+        except OSError:
+            continue
+        if str(fm.get("visibility") or "public").lower() == "private" or str(fm.get("validity") or "valid").lower() == "rejected":
+            continue
+        r_proj = str(fm.get("project") or "").strip()
+        if proj_fold:
+            if normalize_turkish(r_proj) != proj_fold:
+                continue
+        elif r_proj:
+            continue
+        clean_lines = [
+            ln.strip()
+            for ln in _scrub_text(body).splitlines()
+            if ln.strip() and not ln.strip().startswith("#")
+        ]
+        if not clean_lines:
+            continue
+        created_full = str(fm.get("created_at") or "")
+        created_short = created_full[:16]
+        nxt_raw = str(fm.get("next") or "").strip()
+        nxt = _scrub_text(nxt_raw) if nxt_raw else ""
+        line = f"- [{created_short or path.stem[:10]}] {clean_lines[0]}"
+        if nxt:
+            line += f" (Sıradaki: {nxt})"
+        collected.append((created_full, path.name, line))
+
+    if not collected:
+        return ""
+    collected.sort(key=lambda item: (item[0], item[1]), reverse=True)
+    return _fit_text("## Son İş Sonuçları\n" + "\n".join(ln for _, _, ln in collected[:limit]), max_chars)
+
+
+def _fallback_card_path(vault_root: Path, project: str | None) -> Path:
+    digest = hashlib.sha256(normalize_turkish(project or "global").encode("utf-8")).hexdigest()[:16]
+    return state_dir_for_vault(vault_root) / "fallback-cards" / f"{digest}.json"
+
+
+def _build_section(title: str, content: str, cap: int, note_ref: tuple[str, str] | None = None) -> tuple[str, tuple[str, str] | None] | None:
+    cleaned = _scrub_text(content)
+    if not cleaned:
+        return None
+    block = f"## {title}\n{cleaned}" if not cleaned.startswith("## ") else cleaned
+    return _fit_text(block, cap), note_ref
+
+
+def handle_session_start(vault: str | Path, payload: dict[str, Any], *, client: str = "claude") -> dict[str, Any]:
+    """Build bounded SessionStart context from vault notes."""
+    vault_root = validate_vault_root(vault)
+    try:
+        sync_vault(vault_root)
+    except Exception:
+        pass
+
+    cwd = payload.get("cwd") if isinstance(payload.get("cwd"), str) else None
+    session_id = str(payload.get("session_id") or "default")
+    project = resolve_project_label(vault_root, cwd)
+    state_path, sess = _load_session_state(vault_root, client, session_id, project)
+
+    if payload.get("source") == "compact":
+        sess["injected"] = {}
+    if not sess.get("baseline_receipts"):
+        sess["baseline_receipts"] = _current_receipt_names(vault_root)
+
+    candidates: list[tuple[str, dict[str, str]]] = []
+
+    # 1. Model karnesi
+    karne_text, karne_injected = _collect_model_cards(vault_root, project, max_chars=800)
+    if karne_text:
+        candidates.append((karne_text, karne_injected))
+
+    # 2. Companion/Core.md
+    core = _read_public_note(vault_root, "Companion/Core.md")
+    if core and _has_real_markdown_content(core["body"]):
+        sec = _build_section("Core (Sahip Profili)", core["body"], 1200)
+        if sec:
+            candidates.append((sec[0], {core["rel_path"]: core["sha256"]}))
+
+    # 3. Companion/Kurallar.md
+    rules = _read_public_note(vault_root, "Companion/Kurallar.md")
+    if rules and _has_real_markdown_content(rules["body"]):
+        sec = _build_section("Genel Kurallar", rules["body"], 1500)
+        if sec:
+            candidates.append((sec[0], {rules["rel_path"]: rules["sha256"]}))
+
+    # 4. Projeler/<project>/Kurallar.md
+    clean_proj = _safe_project_name(project)
+    if clean_proj:
+        proj_rules = _read_public_note(vault_root, f"Projeler/{clean_proj}/Kurallar.md")
+        if proj_rules and _has_real_markdown_content(proj_rules["body"]):
+            sec = _build_section(f"Proje Kuralları ({clean_proj})", proj_rules["body"], 1000)
+            if sec:
+                candidates.append((sec[0], {proj_rules["rel_path"]: proj_rules["sha256"]}))
+
+    # 5. Companion/Last-Session.md + PreCompact fallback card if Last-Session wasn't updated
+    last_sess = _read_public_note(vault_root, "Companion/Last-Session.md")
+    last_sess_real = bool(last_sess and _has_real_markdown_content(last_sess["body"]))
+    if last_sess_real and last_sess is not None:
+        sec = _build_section("Son Oturum Devir Kartı", last_sess["body"], 1800)
+        if sec:
+            candidates.append((sec[0], {last_sess["rel_path"]: last_sess["sha256"]}))
+
+    fb_data = _read_json(_fallback_card_path(vault_root, project), None)
+    if isinstance(fb_data, dict):
+        fb_sha = fb_data.get("last_session_sha256")
+        current_ls_sha = last_sess["sha256"] if last_sess else None
+        # Fallback applies if Last-Session.md is empty/missing OR unchanged since PreCompact ran
+        show_fb = (not last_sess_real) or (fb_sha is not None and current_ls_sha == fb_sha)
+        if show_fb:
+            fb_lines = []
+            if fb_data.get("summary"):
+                fb_lines.append(f"- **Yedek sıkıştırma özeti:** {fb_data['summary']}")
+            if fb_data.get("last_prompt"):
+                fb_lines.append(f"- **Son istek:** {fb_data['last_prompt']}")
+            if fb_lines:
+                sec = _build_section("Otomatik Yedek Kart (PreCompact)", "\n".join(fb_lines), 900)
+                if sec:
+                    candidates.append((sec[0], {}))
+
+    # 6. Companion/Threads.md
+    threads = _read_public_note(vault_root, "Companion/Threads.md")
+    if threads and _has_real_markdown_content(threads["body"]):
+        sec = _build_section("Açık Konular (Threads)", threads["body"], 1200)
+        if sec:
+            candidates.append((sec[0], {threads["rel_path"]: threads["sha256"]}))
+
+    # 7. Project main note
+    proj_note = _find_project_main_note(vault_root, clean_proj)
+    if proj_note and _has_real_markdown_content(proj_note["body"]):
+        sec = _build_section(f"Proje Notu ({clean_proj})", proj_note["body"], 800)
+        if sec:
+            candidates.append((sec[0], {proj_note["rel_path"]: proj_note["sha256"]}))
+
+    # 8. Active tasks
+    if clean_proj:
+        tasks = list_tasks(vault_root, project=clean_proj, active_only=True)
+        if tasks:
+            task_lines = [
+                f"- [{t['status']}] {_scrub_text(t['title'])} (`{t['id']}`, rev {t['revision']})"
+                for t in tasks[:6]
+                if _scrub_text(t["title"])
+            ]
+            if task_lines:
+                sec = _build_section(f"Aktif Görevler ({clean_proj})", "\n".join(task_lines), 600)
+                if sec:
+                    candidates.append((sec[0], {}))
+
+    # 9. Recent 3 receipts
+    receipts_block = _recent_receipts_block(vault_root, clean_proj, limit=3, max_chars=800)
+    if receipts_block:
+        candidates.append((receipts_block, {}))
+
+    kept_sections: list[str] = []
+    injected = dict(sess.get("injected", {}))
+    used_chars = 0
+    for block_text, block_refs in candidates:
+        sep = 2 if kept_sections else 0
+        if used_chars + sep + len(block_text) > MAX_SESSION_START_CHARS:
+            remaining = MAX_SESSION_START_CHARS - used_chars - sep
+            if remaining < 80:
+                break
+            kept_sections.append(_fit_text(block_text, remaining))
+            injected.update(block_refs)
+            break
+        kept_sections.append(block_text)
+        used_chars += sep + len(block_text)
+        injected.update(block_refs)
+
+    sess["injected"] = injected
+    _atomic_write_json(state_path, sess)
+
+    if not kept_sections:
+        return {}
+    context_text = _fit_text("\n\n".join(kept_sections), MAX_SESSION_START_CHARS)
+    return {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": context_text}}
+
+
+def handle_user_prompt(vault: str | Path, payload: dict[str, Any], *, client: str = "claude") -> dict[str, Any]:
+    """Inject relevant, non-duplicate vault excerpts for the user's prompt."""
+    prompt = payload.get("prompt")
+    if not isinstance(prompt, str) or not prompt.strip():
+        return {}
+    vault_root = validate_vault_root(vault)
+    cwd = payload.get("cwd") if isinstance(payload.get("cwd"), str) else None
+    session_id = str(payload.get("session_id") or "default")
+    project = resolve_project_label(vault_root, cwd)
+    state_path, sess = _load_session_state(vault_root, client, session_id, project)
+    injected = dict(sess.get("injected", {}))
+
+    hits = search_notes(vault_root, prompt, project=project, limit=10, auto_sync=True)
+    header_prefix = "## İlgili Kasa Notları\n\n"
+    blocks: list[str] = []
+    used = len(header_prefix)
+
+    for hit in hits:
+        rel_path = hit["rel_path"]
+        sha = hit["sha256"]
+        if injected.get(rel_path) == sha:
+            continue
+        cleaned_body = _scrub_text(hit["body"])
+        if not cleaned_body:
+            continue
+        link_target = re.sub(r"\.md$", "", rel_path, flags=re.IGNORECASE)
+        if _is_secret_line(link_target):
+            continue
+        safe_title = "[redacted]" if _is_secret_line(hit["title"]) else hit["title"]
+        header_line = f"### [[{link_target}]] ({safe_title})"
+        excerpt = _fit_text("\n".join(cleaned_body.splitlines()[:10]), 700)
+        block = f"{header_line}\n{excerpt}"
+
+        sep = 2 if blocks else 0
+        if used + sep + len(block) > MAX_PROMPT_CHARS:
+            remaining = MAX_PROMPT_CHARS - used - sep
+            if remaining < len(header_line) + 25:
+                break
+            trimmed = _fit_text(block, remaining)
+            if len(trimmed) <= len(header_line) + 2:
+                break
+            blocks.append(trimmed)
+            injected[rel_path] = sha
+            break
+        blocks.append(block)
+        used += sep + len(block)
+        injected[rel_path] = sha
+
+    if not blocks:
+        return {}
+    sess["injected"] = injected
+    _atomic_write_json(state_path, sess)
+    text = _fit_text(header_prefix + "\n\n".join(blocks), MAX_PROMPT_CHARS)
+    return {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": text}}
+
+
+def handle_pre_compact(vault: str | Path, payload: dict[str, Any]) -> dict[str, Any]:
+    """Remind the agent to persist notes and save a secret-filtered fallback card."""
+    vault_root = validate_vault_root(vault)
+    cwd = payload.get("cwd") if isinstance(payload.get("cwd"), str) else None
+    project = resolve_project_label(vault_root, cwd)
+
+    raw_summary = payload.get("compact_summary") or payload.get("summary") or ""
+    raw_prompt = payload.get("last_prompt") or payload.get("prompt") or ""
+    safe_summary = _fit_text(" ".join(_scrub_text(str(raw_summary)).split()), 600)
+    safe_prompt = _fit_text(" ".join(_scrub_text(str(raw_prompt)).split()), 240)
+
+    last_sess = _read_public_note(vault_root, "Companion/Last-Session.md")
+    fb_path = _fallback_card_path(vault_root, project)
+    _atomic_write_json(
+        fb_path,
+        {
+            "project": project or "",
+            "created_at": _utc_now(),
+            "created_ns": time.time_ns(),
+            "last_session_sha256": last_sess["sha256"] if last_sess else None,
+            "summary": safe_summary,
+            "last_prompt": safe_prompt,
+        },
+    )
+    return {
+        "systemMessage": (
+            "Brain-Eleven (PreCompact): Sıkıştırma öncesi lütfen Companion/Last-Session.md "
+            "devir kartını, Companion/Threads.md açık konularını ve öğrendiğin Bilgi/ notlarını güncelle."
+        )
+    }
+
+
+def _git_has_changes(cwd: str | None) -> bool:
+    if not cwd or not Path(cwd).is_dir():
+        return False
+    kwargs: dict[str, Any] = {
+        "capture_output": True,
+        "text": True,
+        "encoding": "utf-8",
+        "errors": "replace",
+        "timeout": 0.5,
+        "check": False,
+    }
+    if os.name == "nt":
+        kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    try:
+        proc = subprocess.run(["git", "-C", cwd, "status", "--porcelain"], **kwargs)
+        return proc.returncode == 0 and bool(proc.stdout.strip())
+    except (OSError, UnicodeDecodeError, subprocess.SubprocessError):
+        return False
+
+
+def _session_wrote_receipt(
+    vault_root: Path,
+    project: str | None,
+    baseline_names: set[str],
+    started_epoch: float,
+) -> bool:
+    results_dir = vault_root / "Sonuçlar"
+    if not is_safe_vault_file(vault_root, results_dir) or not results_dir.is_dir():
+        return False
+    proj_fold = normalize_turkish(project) if project else ""
+    for path in results_dir.glob("*.md"):
+        if not is_safe_vault_file(vault_root, path) or not path.is_file():
+            continue
+        if path.name in baseline_names:
+            continue
+        try:
+            st = path.stat()
+            if not baseline_names and st.st_mtime < started_epoch - 0.1:
+                continue
+            fm, _ = parse_note(path.read_text(encoding="utf-8-sig"))
+        except OSError:
+            continue
+        if str(fm.get("type") or "").lower() != "receipt":
+            continue
+        if str(fm.get("validity") or "valid").lower() == "rejected":
+            continue
+        r_proj = str(fm.get("project") or "").strip()
+        if proj_fold:
+            if normalize_turkish(r_proj) != proj_fold:
+                continue
+        elif r_proj:
+            continue
+        return True
+    return False
+
+
+def handle_stop_or_end(vault: str | Path, event: str, payload: dict[str, Any], *, client: str = "claude") -> dict[str, Any]:
+    """Emit a one-time reminder if files changed in git but no receipt was written."""
+    vault_root = validate_vault_root(vault)
+    cwd = payload.get("cwd") if isinstance(payload.get("cwd"), str) else None
+    session_id = str(payload.get("session_id") or "default")
+    project = resolve_project_label(vault_root, cwd)
+    state_path, sess = _load_session_state(vault_root, client, session_id, project)
+
+    if sess.get("stop_reminded"):
+        return {}
+    started_epoch = float(sess.get("started_epoch") or 0.0)
+    baseline = {str(x) for x in sess.get("baseline_receipts", [])}
+    if _session_wrote_receipt(vault_root, project, baseline, started_epoch):
+        return {}
+    if not _git_has_changes(cwd):
+        return {}
+
+    sess["stop_reminded"] = True
+    _atomic_write_json(state_path, sess)
+    return {
+        "systemMessage": (
+            "Brain-Eleven: Bu oturumda dosyalar değişti ancak iş sonucu (receipt) yazılmadı. "
+            "Önemli bir iş bittiyse `receipt` ve `Companion/Last-Session.md` notunu güncelle."
+        )
+    }
+
+
+def handle_subagent_start(vault: str | Path, payload: dict[str, Any]) -> dict[str, Any]:
+    """Provide compact project context for a starting subagent."""
+    vault_root = validate_vault_root(vault)
+    cwd = payload.get("cwd") if isinstance(payload.get("cwd"), str) else None
+    project = _safe_project_name(resolve_project_label(vault_root, cwd))
+
+    sections: list[str] = []
+    karne_text, _ = _collect_model_cards(vault_root, project, max_chars=700)
+    if karne_text:
+        sections.append(karne_text)
+    if project:
+        proj_rules = _read_public_note(vault_root, f"Projeler/{project}/Kurallar.md")
+        if proj_rules and _has_real_markdown_content(proj_rules["body"]):
+            sec = _build_section(f"Proje Kuralları ({project})", proj_rules["body"], 700)
+            if sec:
+                sections.append(sec[0])
+        proj_note = _find_project_main_note(vault_root, project)
+        if proj_note and _has_real_markdown_content(proj_note["body"]):
+            sec = _build_section(f"Proje Notu ({project})", proj_note["body"], 700)
+            if sec:
+                sections.append(sec[0])
+        tasks = list_tasks(vault_root, project=project, active_only=True)
+        if tasks:
+            task_lines = [
+                f"- [{t['status']}] {_scrub_text(t['title'])} (`{t['id']}`)"
+                for t in tasks[:4]
+                if _scrub_text(t["title"])
+            ]
+            if task_lines:
+                sec = _build_section(f"Aktif Görevler ({project})", "\n".join(task_lines), 400)
+                if sec:
+                    sections.append(sec[0])
+
+    if not sections:
+        return {}
+    text = _fit_text("\n\n".join(sections), MAX_SUBAGENT_CHARS)
+    return {"hookSpecificOutput": {"hookEventName": "SubagentStart", "additionalContext": text}}
+
+
+def handle_skill_opened(vault: str | Path, event: str, payload: dict[str, Any]) -> dict[str, Any]:
+    """Inject ``Skill - <name>`` notes when a skill or slash command is opened."""
+    skill_name: str | None = None
+    if event == "PostToolUse":
+        tool_input = payload.get("tool_input")
+        if payload.get("tool_name") == "Skill" and isinstance(tool_input, dict):
+            raw = tool_input.get("skill")
+            skill_name = raw.strip() if isinstance(raw, str) and raw.strip() else None
+    elif event == "UserPromptExpansion":
+        if payload.get("expansion_type") == "slash_command" and isinstance(payload.get("command_name"), str):
+            skill_name = payload["command_name"].strip().lstrip("/")
+        elif isinstance(payload.get("prompt"), str) and payload["prompt"].startswith("/"):
+            parts = payload["prompt"][1:].split()
+            skill_name = parts[0].strip() if parts else None
+
+    if not skill_name:
+        return {}
+    short_skill = skill_name.rsplit(":", 1)[-1].strip()
+    if not short_skill:
+        return {}
+
+    vault_root = validate_vault_root(vault)
+    target_folds = {normalize_turkish(f"Skill - {skill_name}"), normalize_turkish(f"Skill - {short_skill}")}
+    matches: list[str] = []
+    for dirpath, dirnames, filenames in os.walk(vault_root, followlinks=False):
+        current = Path(dirpath)
+        rel_dir = current.relative_to(vault_root).as_posix()
+        if rel_dir != "." and _is_archive_rel(rel_dir):
+            dirnames[:] = []
+            continue
+        dirnames[:] = sorted(
+            d
+            for d in dirnames
+            if not d.startswith(".")
+            and unicodedata.normalize("NFC", d).casefold() != "arşiv"
+            and is_safe_vault_file(vault_root, current / d)
+        )
+        for fname in sorted(filenames):
+            if not fname.lower().endswith(".md") or fname.startswith("."):
+                continue
+            rel = (current / fname).relative_to(vault_root).as_posix()
+            note = _read_public_note(vault_root, rel)
+            if note is None:
+                continue
+            topic = normalize_turkish(str(note["fm"].get("topic") or ""))
+            title = normalize_turkish(str(note["fm"].get("title") or ""))
+            if topic in target_folds or title in target_folds:
+                cleaned = _scrub_text(note["body"])
+                if cleaned:
+                    matches.append(cleaned)
+
+    if not matches:
+        return {}
+    text = _fit_text(f"## Skill Notu ({short_skill})\n" + "\n\n".join(matches), MAX_SKILL_CHARS)
+    return {"hookSpecificOutput": {"hookEventName": event, "additionalContext": text}}
+
+
+def dispatch_hook(vault: str | Path, client: str, event: str, payload: dict[str, Any]) -> dict[str, Any]:
+    """Fail-open hook dispatcher for v2 vaults."""
+    started = time.perf_counter()
+    status = "OK"
+    error_name: str | None = None
+    result: dict[str, Any] = {}
+    clean_client = client or "claude"
+    try:
+        if not isinstance(payload, dict):
+            raise ValueError("Invalid hook payload")
+        if event == "SessionStart":
+            result = handle_session_start(vault, payload, client=clean_client)
+        elif event == "UserPromptSubmit":
+            result = handle_user_prompt(vault, payload, client=clean_client)
+        elif event == "PreCompact":
+            result = handle_pre_compact(vault, payload)
+        elif event in ("Stop", "SessionEnd"):
+            result = handle_stop_or_end(vault, event, payload, client=clean_client)
+        elif event == "SubagentStart":
+            result = handle_subagent_start(vault, payload)
+        elif event in ("PostToolUse", "UserPromptExpansion"):
+            result = handle_skill_opened(vault, event, payload)
+        else:
+            status = "IGNORED"
+    except Exception as exc:
+        status = "ERROR"
+        error_name = type(exc).__name__
+        result = {}
+
+    try:
+        state_dir = state_dir_for_vault(vault)
+        _atomic_write_json(
+            state_dir / "last-hook.json",
+            {
+                "at": _utc_now(),
+                "client": clean_client,
+                "event": event,
+                "status": status,
+                "error": error_name,
+                "latency_ms": round((time.perf_counter() - started) * 1000, 2),
+            },
+        )
+    except Exception:
+        pass
+    return result

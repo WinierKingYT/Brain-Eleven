@@ -14,6 +14,7 @@ import sqlite3
 from typing import Any
 import unicodedata
 
+from brain_eleven.runtime.capture_safety import contains_any_secret
 from brain_eleven.runtime.secret_check import contains_secret
 
 from .frontmatter import extract_title, extract_wikilinks, parse_note
@@ -121,7 +122,7 @@ def _scrub_secret_lines(text: str) -> list[str]:
 def _safe_meta(value: str) -> str:
     if not value:
         return ""
-    return "[redacted]" if contains_secret(value) else value
+    return "[redacted]" if (contains_secret(value) or contains_any_secret(value)) else value
 
 
 def _build_note_record(rel_path: str, mtime_ns: int, size: int, raw_bytes: bytes) -> tuple[tuple[Any, ...], list[tuple[str, str, str, int]]]:

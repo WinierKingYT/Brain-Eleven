@@ -40,3 +40,4 @@ SOFTWARE.
 | `brain_eleven/runtime/yakala.py` | Inbox capture (`Gelen/`) workflow | Windows Start Menu hotkey implemented natively without listener |
 | `brain_eleven/vault/writer.py` | Hash-checked note edits, cross-platform locks, and write-ahead intent recovery | Locks/intents kept outside vault; Jev/web panel adapters omitted |
 | `brain_eleven/vault/tasks.py` | Markdown task notes under `Görevler/` with monotonic revision checks | Client-specific task bridges omitted |
+| `brain_eleven/vault/hooks.py` | SessionStart continuity ordering, per-session dedup, PreCompact fallback card, and one-time Stop receipt nudge | Multi-client adapters (OMP/Kiro/Pi), web panel, and Jev omitted |
