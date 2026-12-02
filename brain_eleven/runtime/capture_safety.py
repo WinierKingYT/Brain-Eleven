@@ -72,7 +72,7 @@ _SESSION_SECRET = re.compile(
     re.IGNORECASE,
 )
 _CONNECTION_SECRET = re.compile(
-    r"\b(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|redis|amqp)://"
+    r"\b(?:https?|postgres(?:ql)?|mysql|mongodb(?:\+srv)?|redis|amqp)://"
     r"[^\s:@/]+:[^\s@/]{4,}@",
     re.IGNORECASE,
 )
@@ -96,20 +96,29 @@ def evaluate_capture(content: str) -> CaptureSafetyResult:
     return DEFAULT_CAPTURE_SAFETY_POLICY.evaluate(content)
 
 
+def contains_any_secret(content: str) -> bool:
+    """Return True if *content* matches any structural secret/credential pattern."""
+    value = str(content or "")
+    if _PRIVATE_KEY.search(value):
+        return True
+    return any(
+        pattern.search(value)
+        for pattern in (
+            _BEARER_TOKEN,
+            _API_KEY,
+            _NAMED_SECRET,
+            _PASSWORD_ASSIGNMENT,
+            _AUTHORIZATION_VALUE,
+            _SESSION_SECRET,
+            _CONNECTION_SECRET,
+        )
+    )
+
+
 def _evaluate_capture(content: str) -> CaptureSafetyResult:
     """Accept atomic memories and reject structural credential/transcript evidence."""
     value = str(content or "")
-    if _PRIVATE_KEY.search(value):
-        return CaptureSafetyResult(False, "potential_secret")
-    if any(pattern.search(value) for pattern in (
-        _BEARER_TOKEN,
-        _API_KEY,
-        _NAMED_SECRET,
-        _PASSWORD_ASSIGNMENT,
-        _AUTHORIZATION_VALUE,
-        _SESSION_SECRET,
-        _CONNECTION_SECRET,
-    )):
+    if contains_any_secret(value):
         return CaptureSafetyResult(False, "potential_secret")
     if len(value) > MAX_MEMORY_LENGTH:
         return CaptureSafetyResult(False, "payload_too_large")
@@ -140,6 +149,7 @@ __all__ = [
     "CaptureSafetyError",
     "CaptureSafetyPolicy",
     "DEFAULT_CAPTURE_SAFETY_POLICY",
+    "contains_any_secret",
     "evaluate_capture",
     "require_safe_capture",
 ]

@@ -1,0 +1,402 @@
+"""Tests for Stage 3: safe locked writer, intent recovery, tasks, and records."""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+import pytest
+
+from brain_eleven.__main__ import main
+from brain_eleven.vault import (
+    NoteConflictError,
+    NoteExistsError,
+    NoteNotFoundError,
+    TaskRevisionConflictError,
+    VaultSafetyError,
+    init_vault,
+    list_tasks,
+    note_create,
+    note_edit,
+    note_read,
+    recover_intents,
+    search_notes,
+    state_dir_for_vault,
+    task_create,
+    task_update,
+    vault_recap,
+    vault_yakala,
+    write_learning,
+    write_receipt,
+)
+from brain_eleven.vault.paths import VaultPathError
+from brain_eleven.vault.writer import sha256_bytes
+
+
+@pytest.fixture(autouse=True)
+def isolated_state(tmp_path, monkeypatch):
+    monkeypatch.setenv("BRAIN_ELEVEN_STATE_DIR", str(tmp_path / "b11_state"))
+
+
+def test_note_crud_hash_conflict_and_secret_rejection(tmp_path):
+    vault = tmp_path / "kasa"
+    init_vault(vault)
+
+    created = note_create(
+        vault,
+        "Projeler/Demo/karar.md",
+        "# Mimari Karar\n\nİlk satır.\n",
+        frontmatter={"type": "decision", "project": "Demo"},
+    )
+    assert created["status"] == "CREATED"
+    assert len(search_notes(vault, "Mimari Karar", auto_sync=False)) == 1
+
+    with pytest.raises(NoteExistsError):
+        note_create(vault, "Projeler/Demo/karar.md", "tekrar")
+
+    read1 = note_read(vault, "Projeler/Demo/karar.md")
+    assert read1["sha256"] == created["sha256"]
+    assert read1["frontmatter"]["project"] == "Demo"
+
+    # Simulated concurrent Obsidian edit by human
+    (vault / "Projeler" / "Demo" / "karar.md").write_text(
+        "# Mimari Karar\n\nSahip elle düzenledi.\n", encoding="utf-8"
+    )
+    with pytest.raises(NoteConflictError) as exc_info:
+        note_edit(vault, "Projeler/Demo/karar.md", expected_hash=read1["sha256"], append="Ajan satırı")
+    assert exc_info.value.expected_hash == read1["sha256"]
+
+    # Read fresh hash and edit cleanly
+    read2 = note_read(vault, "Projeler/Demo/karar.md")
+    edited = note_edit(
+        vault,
+        "Projeler/Demo/karar.md",
+        expected_hash=read2["sha256"],
+        replace_old="Sahip elle düzenledi.",
+        replace_new="Sahip ve ajan güncelledi.",
+        frontmatter_updates={"status": "active"},
+    )
+    assert edited["status"] == "UPDATED"
+    read3 = note_read(vault, "Projeler/Demo/karar.md")
+    assert read3["frontmatter"]["status"] == "active"
+    assert "Sahip ve ajan güncelledi." in read3["body"]
+
+    # Secret rejection leaves existing note untouched
+    with pytest.raises(VaultSafetyError):
+        note_create(vault, "Bilgi/Kavramlar/sir.md", "token: sk_live_1234567890abcdef1234")
+    with pytest.raises(VaultSafetyError):
+        note_edit(
+            vault,
+            "Projeler/Demo/karar.md",
+            expected_hash=read3["sha256"],
+            append="ghp_abcdefghijklmnopqrstuvwxyz1234",
+        )
+    assert note_read(vault, "Projeler/Demo/karar.md")["sha256"] == read3["sha256"]
+
+    with pytest.raises(NoteNotFoundError):
+        note_read(vault, "Bilgi/olmayan.md")
+    with pytest.raises(VaultPathError):
+        note_create(vault, "../escape.md", "hayir")
+
+
+def test_multiprocess_concurrent_note_edits_lose_no_updates(tmp_path):
+    vault = tmp_path / "kasa"
+    init_vault(vault)
+    note_create(vault, "Companion/shared.md", "# Shared\n")
+
+    worker_code = (
+        "import sys, time\n"
+        "from brain_eleven.vault import note_read, note_edit, NoteConflictError\n"
+        "vault, rel, tag, count = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4])\n"
+        "for i in range(count):\n"
+        "    while True:\n"
+        "        cur = note_read(vault, rel)\n"
+        "        try:\n"
+        "            note_edit(vault, rel, expected_hash=cur['sha256'], append=f'{tag}-{i}')\n"
+        "            break\n"
+        "        except NoteConflictError:\n"
+        "            time.sleep(0.005)\n"
+    )
+    env = os.environ.copy()
+    repo_root = str(Path(__file__).resolve().parents[1])
+    env["PYTHONPATH"] = repo_root + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
+
+    p1 = subprocess.Popen(
+        [sys.executable, "-c", worker_code, str(vault), "Companion/shared.md", "W1", "15"],
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    p2 = subprocess.Popen(
+        [sys.executable, "-c", worker_code, str(vault), "Companion/shared.md", "W2", "15"],
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    out1, err1 = p1.communicate(timeout=30)
+    out2, err2 = p2.communicate(timeout=30)
+    assert p1.returncode == 0, err1 or out1
+    assert p2.returncode == 0, err2 or out2
+
+    final = note_read(vault, "Companion/shared.md")
+    lines = set(final["content"].splitlines())
+    for i in range(15):
+        assert f"W1-{i}" in lines
+        assert f"W2-{i}" in lines
+
+
+def test_interrupted_write_intent_recovery_and_corrupted_temp_protection(tmp_path):
+    vault = tmp_path / "kasa"
+    init_vault(vault)
+    res = note_create(vault, "Bilgi/Kavramlar/kurtarma.md", "# Kurtarma\n\nİlk sürüm.\n")
+    target = vault / "Bilgi" / "Kavramlar" / "kurtarma.md"
+    intents_dir = state_dir_for_vault(vault) / "intents"
+    intents_dir.mkdir(parents=True, exist_ok=True)
+
+    # Case 1: Crash after writing valid temp + intent before os.replace -> completes atomically
+    new_bytes = b"# Kurtarma\n\nTamamlanan kesinti yazimi.\n"
+    temp1 = target.parent / ".b11tmp-crash1.md"
+    temp1.write_bytes(new_bytes)
+    (intents_dir / "0001-valid.json").write_text(
+        json.dumps(
+            {
+                "rel_path": "Bilgi/Kavramlar/kurtarma.md",
+                "target_path": str(target),
+                "temp_path": str(temp1),
+                "expected_sha256": res["sha256"],
+                "new_sha256": sha256_bytes(new_bytes),
+            }
+        ),
+        encoding="utf-8",
+    )
+    rec1 = recover_intents(vault)
+    assert rec1["recovered"] == 1
+    assert not temp1.exists()
+    assert "Tamamlanan kesinti yazimi." in note_read(vault, "Bilgi/Kavramlar/kurtarma.md")["content"]
+
+    # Case 2: Crash with corrupted/partial temp file -> target stays completely intact
+    good_before = note_read(vault, "Bilgi/Kavramlar/kurtarma.md")
+    temp2 = target.parent / ".b11tmp-corrupt.md"
+    temp2.write_bytes(b"bozuk yarim icerik")
+    (intents_dir / "0002-corrupt.json").write_text(
+        json.dumps(
+            {
+                "rel_path": "Bilgi/Kavramlar/kurtarma.md",
+                "target_path": str(target),
+                "temp_path": str(temp2),
+                "expected_sha256": good_before["sha256"],
+                "new_sha256": sha256_bytes(b"beklenen tam icerik"),
+            }
+        ),
+        encoding="utf-8",
+    )
+    rec2 = recover_intents(vault)
+    assert rec2["cleaned"] == 1
+    assert not temp2.exists()
+    assert note_read(vault, "Bilgi/Kavramlar/kurtarma.md")["sha256"] == good_before["sha256"]
+
+    # Case 3: Interrupted note_create (target didn't exist yet)
+    create_target = vault / "Bilgi" / "Kavramlar" / "yarim-olusturma.md"
+    create_bytes = "# Yarım Oluşturma\n\nKurtarıldı.\n".encode("utf-8")
+    temp3 = create_target.parent / ".b11tmp-create.md"
+    temp3.write_bytes(create_bytes)
+    (intents_dir / "0003-create.json").write_text(
+        json.dumps(
+            {
+                "rel_path": "Bilgi/Kavramlar/yarim-olusturma.md",
+                "target_path": str(create_target),
+                "temp_path": str(temp3),
+                "expected_sha256": None,
+                "new_sha256": sha256_bytes(create_bytes),
+            }
+        ),
+        encoding="utf-8",
+    )
+    assert note_read(vault, "Bilgi/Kavramlar/yarim-olusturma.md")["content"] == create_bytes.decode("utf-8")
+
+
+def test_tasks_receipts_learn_recap_yakala_and_cli(tmp_path, capsys):
+    vault = tmp_path / "kasa"
+    init_vault(vault)
+
+    # Tasks with optimistic revision
+    t = task_create(vault, "İndeks doğrulama", project="Brain-Eleven", priority="high", body="Testleri yaz.")
+    assert t["revision"] == 1
+    assert len(list_tasks(vault, project="Brain-Eleven")) == 1
+
+    u1 = task_update(vault, t["id"], expected_revision=1, status="in_progress", append="İlk adım bitti.")
+    assert u1["revision"] == 2
+    with pytest.raises(TaskRevisionConflictError):
+        task_update(vault, t["id"], expected_revision=1, status="done")
+
+    u2 = task_update(vault, t["id"], expected_revision=2, status="done")
+    assert u2["revision"] == 3
+    assert list_tasks(vault, project="Brain-Eleven", active_only=True) == []
+    assert len(list_tasks(vault, project="Brain-Eleven", active_only=False)) == 1
+
+    # Receipts: idempotent, rejects absolute path, writes Günlük
+    with pytest.raises(ValueError):
+        write_receipt(vault, "Tam yol sızmasın", sources=[r"C:\Users\secret\file.py"])
+    r1 = write_receipt(
+        vault,
+        "Güvenli yazıcı ve kilit tamamlandı.",
+        project="Brain-Eleven",
+        next_step="4. aşamaya geç",
+        sources=["brain_eleven/vault/writer.py", "#121"],
+        client="claude",
+    )
+    assert r1["status"] == "CREATED"
+    r2 = write_receipt(
+        vault,
+        "Güvenli yazıcı ve kilit tamamlandı.",
+        project="Brain-Eleven",
+        next_step="4. aşamaya geç",
+        sources=["#121", "brain_eleven/vault/writer.py"],
+        client="claude",
+    )
+    assert r2["status"] == "DUPLICATE"
+    daily_files = list((vault / "Günlük").glob("*.md"))
+    assert len(daily_files) == 1
+    assert "Güvenli yazıcı ve kilit tamamlandı." in daily_files[0].read_text(encoding="utf-8")
+
+    # Learn & recap
+    lr = write_learning(vault, "Windows msvcrt Kilidi", "Kilitlemeden önce seek(0) şart.", tags=["windows", "lock"])
+    assert lr["status"] == "CREATED"
+    rc = vault_recap(vault, days=7, project="Brain-Eleven")
+    assert rc["count"] == 1
+    assert "Güvenli yazıcı" in rc["text"]
+
+    # Yakala v2
+    y1 = vault_yakala(vault, "ekle", "https://example.com/makale")
+    assert y1["status"] == "CAPTURED"
+    assert vault_yakala(vault, "liste")["count"] == 1
+    y_done = vault_yakala(vault, "bitti", y1["item"], note="Bilgi/Kavramlar/windows-msvcrt-kilidi.md")
+    assert y_done["status"] == "DONE"
+    assert vault_yakala(vault, "liste")["count"] == 0
+
+    # CLI smoke for new v2 commands
+    assert main(["--vault", str(vault), "note-create", "Projeler/Demo/cli.md", "--content", "Başlangıç"]) == 0
+    cli_created = json.loads(capsys.readouterr().out)
+    assert main(["--vault", str(vault), "note-read", "Projeler/Demo/cli.md"]) == 0
+    cli_read = json.loads(capsys.readouterr().out)
+    assert cli_read["sha256"] == cli_created["sha256"]
+    assert (
+        main(
+            [
+                "--vault",
+                str(vault),
+                "note-edit",
+                "Projeler/Demo/cli.md",
+                "--expected-hash",
+                cli_read["sha256"],
+                "--append",
+                "CLI satırı",
+            ]
+        )
+        == 0
+    )
+    capsys.readouterr()
+    assert main(["--vault", str(vault), "learn", "CLI Öğrenim", "Kısa not"]) == 0
+    capsys.readouterr()
+    assert main(["--vault", str(vault), "recap", "--days", "7", "--json"]) == 0
+    cli_recap = json.loads(capsys.readouterr().out)
+    assert cli_recap["count"] == 1
+
+
+def test_stage3_counterexample_fixes(tmp_path, monkeypatch, capsys):
+    vault = tmp_path / "kasa"
+    init_vault(vault)
+
+    # 1. CRLF replace_old and empty replace_old rejection and conflicting flags
+    crlf_path = vault / "Bilgi" / "Kavramlar" / "crlf.md"
+    crlf_path.write_bytes(b"# Baslik\r\nsatir1\r\nsatir2\r\n")
+    r_crlf = note_read(vault, "Bilgi/Kavramlar/crlf.md")
+    edited = note_edit(
+        vault,
+        "Bilgi/Kavramlar/crlf.md",
+        expected_hash=r_crlf["sha256"],
+        replace_old="satir1\r\nsatir2",
+        replace_new="satir1\nyeni",
+    )
+    assert edited["status"] == "UPDATED"
+    r_crlf2 = note_read(vault, "Bilgi/Kavramlar/crlf.md")
+    with pytest.raises(ValueError):
+        note_edit(vault, "Bilgi/Kavramlar/crlf.md", expected_hash=r_crlf2["sha256"], replace_old="", replace_new="x")
+    with pytest.raises(ValueError):
+        note_edit(vault, "Bilgi/Kavramlar/crlf.md", expected_hash=r_crlf2["sha256"], content="a", append="b")
+
+    # 2. Frontmatter block scalar indicator value "|" does not swallow visibility/revision
+    note_create(
+        vault,
+        "Bilgi/Kavramlar/pipe.md",
+        "govde",
+        frontmatter={"sym": "|", "visibility": "private", "revision": 1},
+    )
+    pipe_read = note_read(vault, "Bilgi/Kavramlar/pipe.md")
+    assert pipe_read["frontmatter"]["sym"] == "|"
+    assert pipe_read["frontmatter"]["visibility"] == "private"
+    assert pipe_read["frontmatter"]["revision"] == 1
+
+    # 3. task_update body containing "---" does not break frontmatter
+    t = task_create(vault, "Ayırıcı Görev")
+    t_upd = task_update(
+        vault,
+        f"görevler/{Path(t['path']).name}",
+        expected_revision=1,
+        body="---\nstatus: sahte\n---\nGerçek gövde",
+    )
+    assert t_upd["revision"] == 2
+    t_read = note_read(vault, t["path"])
+    assert t_read["frontmatter"]["id"] == t["id"]
+    assert "Gerçek gövde" in t_read["body"]
+
+    # 4. Receipt rejects traversal, env vars, malformed http:///, and https://user:pass@
+    for bad_src in (
+        "../../../etc/passwd",
+        "./~/secret.txt",
+        "$HOME/.ssh/id_rsa",
+        "http:///etc/passwd",
+        "https://admin:s3cr3tpass@example.com/repo",
+    ):
+        with pytest.raises(ValueError):
+            write_receipt(vault, "Kötü kaynak engeli", sources=[bad_src])
+
+    # 5. Yakala catches secrets in UTF-16LE files and leaves no orphaned attachments
+    utf16_secret = tmp_path / "secret16.txt"
+    utf16_secret.write_bytes("api_key=super_secret_token_12345".encode("utf-16"))
+    with pytest.raises(VaultSafetyError):
+        vault_yakala(vault, "ekle", str(utf16_secret))
+    assert list((vault / "Gelen" / "Ekler").iterdir()) == []
+
+    # 6. Failed replace cleans up .b11tmp-* and intent so vault is never bricked
+    target_edit = note_create(vault, "Companion/failclean.md", "# Clean\n")
+    orig_replace = Path.replace
+
+    def boom_replace(self, dst):
+        if Path(dst).name == "failclean.md":
+            raise PermissionError("simulated read-only target")
+        return orig_replace(self, dst)
+
+    monkeypatch.setattr(Path, "replace", boom_replace)
+    with pytest.raises(PermissionError):
+        note_edit(vault, "Companion/failclean.md", expected_hash=target_edit["sha256"], append="ek")
+    monkeypatch.undo()
+    assert list((vault / "Companion").glob(".b11tmp-*")) == []
+    assert list((state_dir_for_vault(vault) / "intents").glob("*.json")) == []
+    assert note_read(vault, "Companion/failclean.md")["sha256"] == target_edit["sha256"]
+
+    # 7. Illegal Windows path chars / reserved names rejected
+    with pytest.raises(VaultPathError):
+        note_create(vault, "Bilgi/CON.md", "reserved")
+    with pytest.raises(VaultPathError):
+        note_create(vault, "Bilgi/bad?.md", "illegal")
+
+    # 8. CLI non-dict --frontmatter returns exit code 2 cleanly
+    assert main(["--vault", str(vault), "note-create", "Bilgi/badfm.md", "--frontmatter", '["x"]']) == 2
+    err_out = json.loads(capsys.readouterr().out)
+    assert err_out["status"] == "FAILED"

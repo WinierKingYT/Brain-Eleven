@@ -5,6 +5,12 @@ satırlar silinir. Kontrat, rapor ya da inceleme dosyası açılmaz.
 
 ## Şu an (2026-12-02)
 
+- **v2 3. Aşama (Güvenli Yazım) tamamlandı:** `writer.py` (kasa dışı
+  `msvcrt`/`flock` kilit + sha256 çakışma kontrolü + niyet kurtarma), `tasks.py`,
+  `records.py` (`receipt` + `Günlük/`, `learn`, `recap`, `yakala`) ve CLI
+  eklendi; denetçi bulguları (kilit sızıntısı, case/NFC çakışması, kesinti
+  temizliği, UTF-16 sır taraması) giderildi. Ölçüm: Stage 2–3 + güvenlik 65/65
+  geçti (düzeltme öncesi tam paket 1370+4 atlandı; tam koşu CI'da).
 - **v2 2. Aşama (Kasa ve İndeks) tamamlandı:** `brain_eleven/vault/` paketi
   (yalnız Python standart kütüphanesi: numarasız klasör düzeni, YAML/JSON
   frontmatter, dış SQLite indeks, Türkçe normalizasyon/önek araması, gizlilik

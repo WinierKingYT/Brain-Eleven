@@ -227,7 +227,7 @@ def _format_scalar(value: Any) -> str:
         text == ""
         or any(ch in text for ch in (":", "#", "[", "]", "{", "}", "\n", '"'))
         or text.strip() != text
-        or text.startswith("'")
+        or text.startswith(("'", "|", ">", "&", "*", "!", "%", "@"))
         or text.lower() in ("true", "false", "null", "~")
         or bool(re.fullmatch(r"-?\d+(?:\.\d+)?", text))
     )

@@ -1,0 +1,492 @@
+"""Safe locked Markdown writer with hash verification and write-ahead intent recovery.
+
+Adapted from avenoxai/avenoxbeyin (MIT License, Copyright (c) 2026 Avenox):
+per-note hash-checked edits, cross-platform file locking, and intent-logged
+atomic writes, with locks/intents kept outside the vault.
+"""
+
+from __future__ import annotations
+
+from contextlib import contextmanager
+from datetime import datetime, timezone
+import errno
+import hashlib
+import json
+import os
+from pathlib import Path
+import tempfile
+import threading
+import time
+from typing import Any, Iterator
+import unicodedata
+import uuid
+
+from brain_eleven.runtime.capture_safety import contains_any_secret
+from brain_eleven.runtime.path_safety import is_reparse_or_symlink
+from brain_eleven.runtime.secret_check import contains_secret
+
+from .frontmatter import parse_note, render_note
+from .index import update_note_in_index
+from .paths import is_safe_vault_file, resolve_vault_note, state_dir_for_vault, validate_vault_root
+
+_PROCESS_LOCKS: dict[str, threading.Lock] = {}
+_PROCESS_LOCKS_GUARD = threading.Lock()
+_LOCK_RETRY_ERRNOS = {
+    errno.EACCES,
+    errno.EAGAIN,
+    getattr(errno, "EWOULDBLOCK", errno.EACCES),
+    getattr(errno, "EDEADLK", errno.EACCES),
+}
+
+
+class NoteConflictError(ValueError):
+    """Raised when a note changed on disk since it was read."""
+
+    def __init__(self, expected_hash: str, actual_hash: str, rel_path: str):
+        self.expected_hash = expected_hash
+        self.actual_hash = actual_hash
+        self.rel_path = rel_path
+        super().__init__(
+            f"Note conflict on {rel_path}: expected sha256 {expected_hash[:12]}, got {actual_hash[:12]}"
+        )
+
+
+class NoteExistsError(FileExistsError):
+    """Raised when note_create targets an already-existing note."""
+
+
+class NoteNotFoundError(FileNotFoundError):
+    """Raised when note_read or note_edit targets a missing note."""
+
+
+class VaultSafetyError(ValueError):
+    """Raised when note content contains a secret or credential."""
+
+
+class VaultLockTimeout(TimeoutError):
+    """Raised when a note lock cannot be acquired in time."""
+
+
+def sha256_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def validate_note_content_safe(text: str) -> None:
+    """Reject secrets and credentials before writing to any vault note."""
+    if contains_secret(text) or contains_any_secret(text):
+        raise VaultSafetyError("Secret or credential detected; write rejected")
+
+
+def _canonical_lock_rel(rel_path: str) -> str:
+    normalized = unicodedata.normalize("NFC", rel_path.replace("\\", "/")).strip()
+    return normalized.casefold()
+
+
+def _lock_path_for_note(vault: str | Path, clean_rel: str) -> Path:
+    digest = hashlib.sha256(_canonical_lock_rel(clean_rel).encode("utf-8")).hexdigest()[:24]
+    return state_dir_for_vault(vault) / "locks" / f"{digest}.lock"
+
+
+def _intents_dir(vault: str | Path) -> Path:
+    return state_dir_for_vault(vault) / "intents"
+
+
+@contextmanager
+def note_lock(
+    vault: str | Path,
+    clean_rel: str,
+    *,
+    timeout: float = 10.0,
+    poll_interval: float = 0.015,
+) -> Iterator[None]:
+    """Acquire process + OS file lock outside the vault for *clean_rel*."""
+    lock_path = _lock_path_for_note(vault, clean_rel)
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    key = os.path.normcase(os.path.normpath(str(lock_path.absolute())))
+    with _PROCESS_LOCKS_GUARD:
+        tlock = _PROCESS_LOCKS.setdefault(key, threading.Lock())
+
+    deadline = time.monotonic() + timeout
+    remaining = max(0.0, deadline - time.monotonic())
+    if not tlock.acquire(timeout=remaining):
+        raise VaultLockTimeout(f"Timed out acquiring thread lock for {clean_rel}")
+
+    fd: int | None = None
+    acquired = False
+    try:
+        fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+        while not acquired:
+            try:
+                if os.name == "nt":
+                    import msvcrt
+
+                    if os.fstat(fd).st_size == 0:
+                        os.lseek(fd, 0, os.SEEK_SET)
+                        os.write(fd, b" ")
+                    os.lseek(fd, 0, os.SEEK_SET)
+                    msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                acquired = True
+            except BlockingIOError:
+                pass
+            except OSError as exc:
+                win_err = getattr(exc, "winerror", None)
+                if exc.errno not in _LOCK_RETRY_ERRNOS and win_err not in (32, 33, 36):
+                    raise
+            if not acquired:
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    raise VaultLockTimeout(f"Timed out acquiring file lock for {clean_rel}")
+                time.sleep(min(poll_interval, left))
+        yield
+    finally:
+        try:
+            if fd is not None:
+                if acquired:
+                    try:
+                        if os.name == "nt":
+                            import msvcrt
+
+                            os.lseek(fd, 0, os.SEEK_SET)
+                            msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+                        else:
+                            import fcntl
+
+                            fcntl.flock(fd, fcntl.LOCK_UN)
+                    except OSError:
+                        pass
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+        finally:
+            tlock.release()
+
+
+def _write_temp_for_target(target_path: Path, payload_bytes: bytes) -> Path:
+    target_path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=".b11tmp-", suffix=".md", dir=target_path.parent)
+    try:
+        view = memoryview(payload_bytes)
+        written = 0
+        while written < len(view):
+            written += os.write(fd, view[written:])
+        os.fsync(fd)
+    except Exception:
+        os.close(fd)
+        Path(tmp_name).unlink(missing_ok=True)
+        raise
+    os.close(fd)
+    return Path(tmp_name)
+
+
+def _write_intent(
+    vault: str | Path,
+    clean_rel: str,
+    target_path: Path,
+    temp_path: Path,
+    expected_sha256: str | None,
+    new_sha256: str,
+) -> Path:
+    intents_dir = _intents_dir(vault)
+    intents_dir.mkdir(parents=True, exist_ok=True)
+    intent_name = f"{time.time_ns()}-{os.getpid()}-{uuid.uuid4().hex[:8]}.json"
+    intent_path = intents_dir / intent_name
+    tmp_intent = intents_dir / f".{intent_name}.tmp"
+    payload = {
+        "rel_path": clean_rel,
+        "target_path": str(target_path),
+        "temp_path": str(temp_path),
+        "expected_sha256": expected_sha256,
+        "new_sha256": new_sha256,
+        "created_at": _utc_now(),
+    }
+    try:
+        tmp_intent.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        tmp_intent.replace(intent_path)
+    except Exception:
+        tmp_intent.unlink(missing_ok=True)
+        raise
+    return intent_path
+
+
+def _publish_atomic(
+    vault_root: Path,
+    clean_rel: str,
+    target_path: Path,
+    payload_bytes: bytes,
+    expected_sha256: str | None,
+    new_hash: str,
+) -> None:
+    temp_path = _write_temp_for_target(target_path, payload_bytes)
+    intent_path: Path | None = None
+    try:
+        intent_path = _write_intent(vault_root, clean_rel, target_path, temp_path, expected_sha256, new_hash)
+        temp_path.replace(target_path)
+        intent_path.unlink(missing_ok=True)
+        intent_path = None
+    except Exception:
+        if intent_path is not None:
+            intent_path.unlink(missing_ok=True)
+        temp_path.unlink(missing_ok=True)
+        raise
+    update_note_in_index(vault_root, target_path, clean_rel, payload_bytes)
+
+
+def recover_intents(vault: str | Path) -> dict[str, int]:
+    """Complete valid interrupted writes or clean up aborted/corrupted ones."""
+    vault_root = validate_vault_root(vault)
+    intents_dir = _intents_dir(vault_root)
+    if not intents_dir.is_dir():
+        return {"recovered": 0, "cleaned": 0}
+
+    recovered = 0
+    cleaned = 0
+    for intent_path in sorted(intents_dir.glob("*.json")):
+        try:
+            data = json.loads(intent_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            intent_path.unlink(missing_ok=True)
+            cleaned += 1
+            continue
+
+        rel_path = data.get("rel_path") if isinstance(data, dict) else None
+        temp_raw = data.get("temp_path") if isinstance(data, dict) else None
+        expected_sha = data.get("expected_sha256") if isinstance(data, dict) else None
+        new_sha = data.get("new_sha256") if isinstance(data, dict) else None
+        if not isinstance(rel_path, str) or not isinstance(temp_raw, str) or not isinstance(new_sha, str):
+            intent_path.unlink(missing_ok=True)
+            cleaned += 1
+            continue
+
+        try:
+            target_path, clean_rel = resolve_vault_note(vault_root, rel_path)
+            temp_path = Path(temp_raw)
+            if (
+                not temp_path.name.startswith(".b11tmp-")
+                or temp_path.resolve(strict=False) == target_path.resolve(strict=False)
+                or temp_path.parent.resolve(strict=False) != target_path.parent.resolve(strict=False)
+                or not is_safe_vault_file(vault_root, temp_path)
+            ):
+                raise ValueError("Unsafe temp path in intent")
+        except ValueError:
+            intent_path.unlink(missing_ok=True)
+            cleaned += 1
+            continue
+
+        with note_lock(vault_root, clean_rel):
+            if not intent_path.exists():
+                continue
+            if not is_safe_vault_file(vault_root, target_path) or not is_safe_vault_file(vault_root, temp_path):
+                intent_path.unlink(missing_ok=True)
+                cleaned += 1
+                continue
+
+            temp_ok = False
+            temp_bytes = b""
+            try:
+                if temp_path.is_file() and not is_reparse_or_symlink(temp_path):
+                    temp_bytes = temp_path.read_bytes()
+                    temp_ok = sha256_bytes(temp_bytes) == new_sha
+            except OSError:
+                temp_ok = False
+
+            if temp_ok:
+                try:
+                    current_sha = sha256_bytes(target_path.read_bytes()) if target_path.is_file() else None
+                except OSError:
+                    current_sha = None
+                if current_sha == new_sha:
+                    temp_path.unlink(missing_ok=True)
+                    update_note_in_index(vault_root, target_path, clean_rel, temp_bytes)
+                    intent_path.unlink(missing_ok=True)
+                    cleaned += 1
+                elif current_sha == expected_sha:
+                    try:
+                        temp_path.replace(target_path)
+                        update_note_in_index(vault_root, target_path, clean_rel, temp_bytes)
+                        recovered += 1
+                    except OSError:
+                        temp_path.unlink(missing_ok=True)
+                        cleaned += 1
+                    intent_path.unlink(missing_ok=True)
+                else:
+                    temp_path.unlink(missing_ok=True)
+                    intent_path.unlink(missing_ok=True)
+                    cleaned += 1
+            else:
+                try:
+                    if temp_path.is_file() and not is_reparse_or_symlink(temp_path):
+                        temp_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
+                intent_path.unlink(missing_ok=True)
+                cleaned += 1
+
+    return {"recovered": recovered, "cleaned": cleaned}
+
+
+def note_read(vault: str | Path, rel_path: str | Path) -> dict[str, Any]:
+    """Read a vault note and return its content, parsed frontmatter, and sha256."""
+    vault_root = validate_vault_root(vault)
+    recover_intents(vault_root)
+    target_path, clean_rel = resolve_vault_note(vault_root, rel_path)
+    with note_lock(vault_root, clean_rel):
+        if not is_safe_vault_file(vault_root, target_path):
+            raise ValueError(f"Unsafe note path: {clean_rel}")
+        if not target_path.is_file():
+            raise NoteNotFoundError(f"Note not found: {clean_rel}")
+        raw_bytes = target_path.read_bytes()
+    content = raw_bytes.decode("utf-8-sig", errors="replace")
+    fm, body = parse_note(content)
+    return {
+        "status": "OK",
+        "path": clean_rel,
+        "sha256": sha256_bytes(raw_bytes),
+        "size": len(raw_bytes),
+        "frontmatter": fm,
+        "body": body,
+        "content": content,
+    }
+
+
+def _normalize_text(text: str) -> str:
+    clean = text.replace("\r\n", "\n").replace("\r", "\n")
+    if clean and not clean.endswith("\n"):
+        clean += "\n"
+    return clean
+
+
+def note_create(
+    vault: str | Path,
+    rel_path: str | Path,
+    content: str = "",
+    *,
+    frontmatter: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Atomically create a new note inside *vault* with lock, intent log, and secret check."""
+    vault_root = validate_vault_root(vault)
+    recover_intents(vault_root)
+    target_path, clean_rel = resolve_vault_note(vault_root, rel_path)
+    final_text = render_note(frontmatter, content) if frontmatter is not None else _normalize_text(content)
+    validate_note_content_safe(final_text)
+    payload_bytes = final_text.encode("utf-8")
+    new_hash = sha256_bytes(payload_bytes)
+
+    with note_lock(vault_root, clean_rel):
+        if not is_safe_vault_file(vault_root, target_path):
+            raise ValueError(f"Unsafe target path: {clean_rel}")
+        if target_path.exists():
+            raise NoteExistsError(f"Note already exists: {clean_rel}")
+        _publish_atomic(vault_root, clean_rel, target_path, payload_bytes, None, new_hash)
+
+    return {
+        "status": "CREATED",
+        "path": clean_rel,
+        "sha256": new_hash,
+        "size": len(payload_bytes),
+    }
+
+
+def note_edit(
+    vault: str | Path,
+    rel_path: str | Path,
+    *,
+    expected_hash: str,
+    content: str | None = None,
+    body: str | None = None,
+    append: str | None = None,
+    replace_old: str | None = None,
+    replace_new: str | None = None,
+    frontmatter_updates: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Atomically edit an existing note only if its current sha256 matches *expected_hash*."""
+    if not isinstance(expected_hash, str) or not expected_hash.strip():
+        raise ValueError("expected_hash is required for note_edit")
+    modes = sum(x is not None for x in (content, body, append, replace_old))
+    if modes > 1:
+        raise ValueError("Specify only one of content, body, append, or replace_old")
+    if modes == 0 and frontmatter_updates is None:
+        raise ValueError("Provide content, body, append, replace_old/replace_new, or frontmatter_updates")
+    if replace_old is not None:
+        if not replace_old:
+            raise ValueError("replace_old cannot be empty")
+        if replace_new is None:
+            raise ValueError("replace_new is required when replace_old is provided")
+
+    vault_root = validate_vault_root(vault)
+    recover_intents(vault_root)
+    target_path, clean_rel = resolve_vault_note(vault_root, rel_path)
+
+    with note_lock(vault_root, clean_rel):
+        if not is_safe_vault_file(vault_root, target_path):
+            raise ValueError(f"Unsafe target path: {clean_rel}")
+        if not target_path.is_file():
+            raise NoteNotFoundError(f"Note not found: {clean_rel}")
+
+        current_bytes = target_path.read_bytes()
+        actual_hash = sha256_bytes(current_bytes)
+        if actual_hash != expected_hash.strip():
+            raise NoteConflictError(expected_hash.strip(), actual_hash, clean_rel)
+
+        current_text = current_bytes.decode("utf-8-sig", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
+        orig_fm, orig_body = parse_note(current_text)
+
+        if body is not None:
+            merged_fm = dict(orig_fm)
+            if frontmatter_updates:
+                merged_fm.update(frontmatter_updates)
+            updated_text = render_note(merged_fm, body)
+        elif content is not None:
+            updated_text = _normalize_text(content)
+            if frontmatter_updates is not None:
+                fm, parsed_body = parse_note(updated_text)
+                merged = dict(fm if fm else orig_fm)
+                merged.update(frontmatter_updates)
+                updated_text = render_note(merged, parsed_body)
+        elif replace_old is not None:
+            norm_old = replace_old.replace("\r\n", "\n").replace("\r", "\n")
+            norm_new = (replace_new or "").replace("\r\n", "\n").replace("\r", "\n")
+            occurrences = current_text.count(norm_old)
+            if occurrences == 0:
+                raise ValueError("replace_old text was not found in note")
+            if occurrences > 1:
+                raise ValueError("replace_old matched multiple times; provide a more specific snippet")
+            updated_text = _normalize_text(current_text.replace(norm_old, norm_new, 1))
+            if frontmatter_updates is not None:
+                fm, parsed_body = parse_note(updated_text)
+                merged = dict(fm)
+                merged.update(frontmatter_updates)
+                updated_text = render_note(merged, parsed_body)
+        elif append is not None:
+            sep = "" if (not current_text or current_text.endswith("\n")) else "\n"
+            updated_text = _normalize_text(current_text + sep + append.replace("\r\n", "\n").lstrip("\n"))
+            if frontmatter_updates is not None:
+                fm, parsed_body = parse_note(updated_text)
+                merged = dict(fm)
+                merged.update(frontmatter_updates)
+                updated_text = render_note(merged, parsed_body)
+        else:
+            merged = dict(orig_fm)
+            merged.update(frontmatter_updates or {})
+            updated_text = render_note(merged, orig_body)
+
+        validate_note_content_safe(updated_text)
+        payload_bytes = updated_text.encode("utf-8")
+        new_hash = sha256_bytes(payload_bytes)
+        _publish_atomic(vault_root, clean_rel, target_path, payload_bytes, actual_hash, new_hash)
+
+    return {
+        "status": "UPDATED",
+        "path": clean_rel,
+        "sha256": new_hash,
+        "previous_sha256": actual_hash,
+        "size": len(payload_bytes),
+    }

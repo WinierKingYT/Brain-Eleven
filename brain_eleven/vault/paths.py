@@ -136,6 +136,14 @@ def is_safe_vault_file(vault_root: Path, candidate: Path) -> bool:
     return True
 
 
+_ILLEGAL_SEGMENT_CHARS = set('<>:"|?*')
+_WINDOWS_RESERVED = {
+    "CON", "PRN", "AUX", "NUL",
+    *(f"COM{i}" for i in range(1, 10)),
+    *(f"LPT{i}" for i in range(1, 10)),
+}
+
+
 def resolve_vault_note(vault: str | Path, rel_path: str | Path) -> tuple[Path, str]:
     """Resolve a vault-relative note path with fail-closed containment checks."""
     raw = os.fspath(rel_path)
@@ -147,6 +155,14 @@ def resolve_vault_note(vault: str | Path, rel_path: str | Path) -> tuple[Path, s
     parts = [part for part in posix_raw.split("/") if part not in ("", ".")]
     if not parts or any(part == ".." for part in parts):
         raise VaultPathError(f"Note path escapes vault: {rel_path}")
+    for part in parts:
+        if any(ord(ch) < 32 or ch in _ILLEGAL_SEGMENT_CHARS for ch in part):
+            raise VaultPathError(f"Note path contains illegal character: {part}")
+        if part.endswith((" ", ".")):
+            raise VaultPathError(f"Note path segment cannot end with space or dot: {part}")
+        stem = part.split(".", 1)[0].upper()
+        if stem in _WINDOWS_RESERVED:
+            raise VaultPathError(f"Note path uses reserved device name: {part}")
 
     vault_root = validate_vault_root(vault)
     target = vault_root.joinpath(*parts)
