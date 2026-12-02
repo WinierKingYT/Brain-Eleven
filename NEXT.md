@@ -3,7 +3,18 @@
 Tek durum dosyası. Her oturum sonunda en üste 2–3 satır eklenir; eskiyen
 satırlar silinir. Kontrat, rapor ya da inceleme dosyası açılmaz.
 
-## Şu an (2026-11-15)
+## Şu an (2026-12-02)
+
+- **v2 başladı: Markdown kasası (avenoxbeyin V3 mantığı).** Notlar ayrı, özel
+  `Brain-Eleven-Kasa` reposunda; notları ajan yazar, onay kuyruğu kalkar; ilk
+  aşamada kelime tabanlı SQLite arama, embedding v2.x'te isteğe bağlı döner.
+  v1.5'in son hali `arsiv/v1.5-final` dalında (`2403553`); rafa kalkan her parça
+  oradan geri alınabilir. Faz 0: `v2` dalı açıldı, lisans notu
+  `THIRD_PARTY_NOTICES.md`. Sıradaki: Faz 1, kasa ve indeks (`brain_eleven/vault/`).
+  v2 bitene kadar CLAUDE.md'deki MemoryStore ve onay kuralları yalnız `master`
+  için geçerli; `v2` dalında plan geçerli.
+
+## Önceki (2026-11-15)
 
 - **v1.5 kapandı (PR #109–#115): proje, ajanın bağlam penceresi olsun.** Oturum
   kartı sıkıştırma özetinden kalınan yeri tutuyor; sıkıştırmadan sonra bağlam
