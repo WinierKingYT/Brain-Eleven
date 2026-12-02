@@ -1,0 +1,65 @@
+"""Turkish-aware normalization and suffix-friendly prefix matching."""
+
+from __future__ import annotations
+
+import re
+import unicodedata
+
+_TR_FOLD = str.maketrans(
+    {
+        "İ": "i",
+        "I": "i",
+        "ı": "i",
+        "Ğ": "g",
+        "ğ": "g",
+        "Ü": "u",
+        "ü": "u",
+        "Ş": "s",
+        "ş": "s",
+        "Ö": "o",
+        "ö": "o",
+        "Ç": "c",
+        "ç": "c",
+    }
+)
+_TOKEN_RE = re.compile(r"[a-z0-9]{2,}|\d+")
+
+
+def normalize_turkish(text: str) -> str:
+    """Fold Turkish and Latin characters cleanly into lowercase ASCII-friendly form."""
+    if not text:
+        return ""
+    folded = text.translate(_TR_FOLD).lower()
+    decomposed = unicodedata.normalize("NFKD", folded)
+    stripped = "".join(ch for ch in decomposed if unicodedata.category(ch) != "Mn")
+    return unicodedata.normalize("NFKC", stripped)
+
+
+def tokenize(text: str) -> list[str]:
+    """Return normalized search tokens (words >= 2 chars or numeric tokens)."""
+    return _TOKEN_RE.findall(normalize_turkish(text))
+
+
+def _common_prefix_len(a: str, b: str) -> int:
+    limit = min(len(a), len(b))
+    idx = 0
+    while idx < limit and a[idx] == b[idx]:
+        idx += 1
+    return idx
+
+
+def token_matches(query_tok: str, doc_tok: str) -> float:
+    """Score match strength between a normalized query token and document token."""
+    if not query_tok or not doc_tok:
+        return 0.0
+    if query_tok == doc_tok:
+        return 1.0
+    shorter = min(len(query_tok), len(doc_tok))
+    if shorter >= 3 and (doc_tok.startswith(query_tok) or query_tok.startswith(doc_tok)):
+        return 0.75 if shorter >= 4 else 0.65
+    shared = _common_prefix_len(query_tok, doc_tok)
+    if shared >= 6:
+        return 0.55
+    if shorter >= 6 and shared >= 5 and abs(len(query_tok) - len(doc_tok)) <= 4:
+        return 0.55
+    return 0.0

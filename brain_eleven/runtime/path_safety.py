@@ -22,7 +22,7 @@ def _lexists(path: Path) -> bool:
     return os.path.lexists(os.fspath(path))
 
 
-def _is_reparse_or_symlink(path: Path) -> bool:
+def is_reparse_or_symlink(path: Path) -> bool:
     """Return whether *path* redirects through a link or reparse point."""
     info = os.lstat(path)
     if stat.S_ISLNK(info.st_mode):
@@ -30,6 +30,9 @@ def _is_reparse_or_symlink(path: Path) -> bool:
     # FILE_ATTRIBUTE_REPARSE_POINT.  Path.is_symlink() is false for many
     # Windows junctions, so the attribute check is intentional.
     return bool(getattr(info, "st_file_attributes", 0) & 0x400)
+
+
+_is_reparse_or_symlink = is_reparse_or_symlink
 
 
 def runtime_root_for_path(path: str | Path) -> Path | None:
@@ -249,6 +252,7 @@ __all__ = [
     "assert_runtime_snapshot",
     "ensure_runtime_directory",
     "guard_runtime_path",
+    "is_reparse_or_symlink",
     "runtime_root_for_path",
     "validate_vault_path",
 ]

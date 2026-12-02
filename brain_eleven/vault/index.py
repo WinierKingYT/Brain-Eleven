@@ -1,0 +1,528 @@
+"""SQLite keyword index, incremental vault sync, and query context builder."""
+
+from __future__ import annotations
+
+from collections import Counter
+from contextlib import closing
+from datetime import datetime, timezone
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import sqlite3
+from typing import Any
+import unicodedata
+
+from brain_eleven.runtime.secret_check import contains_secret
+
+from .frontmatter import extract_title, extract_wikilinks, parse_note
+from .paths import is_safe_vault_file, resolve_vault_note, state_dir_for_vault, validate_vault_root
+from .search_text import normalize_turkish, token_matches, tokenize
+
+SCHEMA_VERSION = "1"
+_SKIP_DIR_PREFIX = "."
+_SQL_CHUNK = 500
+_PEM_BEGIN = re.compile(r"-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----")
+_PEM_END = re.compile(r"-----END (?:[A-Z0-9 ]+ )?PRIVATE KEY-----")
+
+
+def index_db_path(vault: str | Path) -> Path:
+    """Return the SQLite index path outside the vault."""
+    return state_dir_for_vault(vault) / "index.sqlite"
+
+
+def _connect(db_path: Path) -> sqlite3.Connection:
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(os.fspath(db_path), timeout=5.0, isolation_level=None)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA busy_timeout=5000")
+    conn.execute("PRAGMA synchronous=NORMAL")
+    return conn
+
+
+def _ensure_schema(conn: sqlite3.Connection, vault_root: Path) -> None:
+    conn.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS meta (
+            key TEXT PRIMARY KEY,
+            value TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS notes (
+            rel_path TEXT PRIMARY KEY,
+            mtime_ns INTEGER NOT NULL,
+            size INTEGER NOT NULL,
+            sha256 TEXT NOT NULL,
+            title TEXT NOT NULL,
+            note_type TEXT NOT NULL,
+            project TEXT NOT NULL,
+            status TEXT NOT NULL,
+            validity TEXT NOT NULL,
+            visibility TEXT NOT NULL,
+            topic TEXT NOT NULL,
+            tags_json TEXT NOT NULL,
+            links_json TEXT NOT NULL,
+            frontmatter_json TEXT NOT NULL,
+            body TEXT NOT NULL,
+            norm_title TEXT NOT NULL,
+            norm_body TEXT NOT NULL,
+            norm_tokens_json TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS note_terms (
+            term TEXT NOT NULL,
+            rel_path TEXT NOT NULL,
+            field TEXT NOT NULL,
+            freq INTEGER NOT NULL,
+            PRIMARY KEY (term, rel_path, field)
+        );
+        CREATE INDEX IF NOT EXISTS idx_note_terms_term ON note_terms(term);
+        CREATE INDEX IF NOT EXISTS idx_note_terms_path ON note_terms(rel_path);
+        """
+    )
+    conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('schema_version', ?)", (SCHEMA_VERSION,))
+    conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('vault_path', ?)", (str(vault_root),))
+
+
+def _norm_rel_fold(rel_path: str) -> str:
+    return unicodedata.normalize("NFC", rel_path).casefold()
+
+
+def _infer_project(rel_path: str, frontmatter: dict[str, Any]) -> str:
+    proj = frontmatter.get("project")
+    if isinstance(proj, str) and proj.strip():
+        return proj.strip()
+    parts = unicodedata.normalize("NFC", rel_path).split("/")
+    if len(parts) >= 3 and parts[0].casefold() == "projeler":
+        return parts[1]
+    return ""
+
+
+def _scrub_secret_lines(text: str) -> list[str]:
+    """Return safe non-empty lines, stripping PEM private-key blocks and secret lines."""
+    safe_lines: list[str] = []
+    in_pem = False
+    for raw in (text or "").splitlines():
+        if _PEM_BEGIN.search(raw):
+            in_pem = True
+            continue
+        if in_pem:
+            if _PEM_END.search(raw):
+                in_pem = False
+            continue
+        stripped = raw.strip()
+        if not stripped or contains_secret(stripped):
+            continue
+        safe_lines.append(stripped)
+    return safe_lines
+
+
+def _safe_meta(value: str) -> str:
+    if not value:
+        return ""
+    return "[redacted]" if contains_secret(value) else value
+
+
+def _build_note_record(rel_path: str, mtime_ns: int, size: int, raw_bytes: bytes) -> tuple[tuple[Any, ...], list[tuple[str, str, str, int]]]:
+    sha = hashlib.sha256(raw_bytes).hexdigest()
+    text = raw_bytes.decode("utf-8-sig", errors="replace")
+    fm, body = parse_note(text)
+    title = extract_title(rel_path, fm, body)
+    links = extract_wikilinks(body)
+    tags_raw = fm.get("tags")
+    if isinstance(tags_raw, list):
+        tags = [str(item).strip() for item in tags_raw if str(item).strip()]
+    elif isinstance(tags_raw, str) and tags_raw.strip():
+        tags = [tags_raw.strip()]
+    else:
+        tags = []
+
+    note_type = str(fm.get("type") or "").strip().lower()
+    project = _infer_project(rel_path, fm)
+    status = str(fm.get("status") or "").strip().lower()
+    validity = str(fm.get("validity") or "valid").strip().lower()
+    visibility = str(fm.get("visibility") or "public").strip().lower()
+    topic = str(fm.get("topic") or "").strip()
+    updated_at = str(fm.get("updated_at") or "").strip()
+    if not updated_at:
+        updated_at = datetime.fromtimestamp(mtime_ns / 1_000_000_000, tz=timezone.utc).isoformat()
+
+    title_meta_text = " ".join([title, topic, project, " ".join(tags), rel_path.rsplit(".", 1)[0].replace("/", " ")])
+    title_tokens = tokenize(title_meta_text)
+    body_tokens = tokenize(body)
+    norm_title = normalize_turkish(title_meta_text)
+    norm_body = normalize_turkish(body)
+
+    title_counts = Counter(title_tokens)
+    body_counts = Counter(body_tokens)
+    all_tokens = {"title": dict(title_counts), "body": dict(body_counts)}
+
+    row = (
+        rel_path,
+        mtime_ns,
+        size,
+        sha,
+        title,
+        note_type,
+        project,
+        status,
+        validity,
+        visibility,
+        topic,
+        json.dumps(tags, ensure_ascii=False),
+        json.dumps(links, ensure_ascii=False),
+        json.dumps(fm, ensure_ascii=False),
+        body,
+        norm_title,
+        norm_body,
+        json.dumps(all_tokens, ensure_ascii=False),
+        updated_at,
+    )
+    term_rows: list[tuple[str, str, str, int]] = []
+    for term, freq in title_counts.items():
+        term_rows.append((term, rel_path, "title", freq))
+    for term, freq in body_counts.items():
+        term_rows.append((term, rel_path, "body", freq))
+    return row, term_rows
+
+
+def _upsert_note_tx(conn: sqlite3.Connection, row: tuple[Any, ...], term_rows: list[tuple[str, str, str, int]]) -> None:
+    rel_path = row[0]
+    conn.execute(
+        """
+        INSERT OR REPLACE INTO notes(
+            rel_path, mtime_ns, size, sha256, title, note_type, project, status,
+            validity, visibility, topic, tags_json, links_json, frontmatter_json,
+            body, norm_title, norm_body, norm_tokens_json, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        row,
+    )
+    conn.execute("DELETE FROM note_terms WHERE rel_path = ?", (rel_path,))
+    if term_rows:
+        conn.executemany(
+            "INSERT INTO note_terms(term, rel_path, field, freq) VALUES (?, ?, ?, ?)",
+            term_rows,
+        )
+
+
+def update_note_in_index(vault: str | Path, abs_path: Path, rel_path: str, raw_bytes: bytes | None = None) -> None:
+    """Update a single validated note inside the SQLite index immediately after a write."""
+    vault_root = validate_vault_root(vault)
+    expected_abs, clean_rel = resolve_vault_note(vault_root, rel_path)
+    candidate = Path(abs_path)
+    if candidate.resolve(strict=False) != expected_abs.resolve(strict=False) or not is_safe_vault_file(vault_root, candidate):
+        raise ValueError(f"Index update path mismatch or unsafe link: {rel_path}")
+    db_path = index_db_path(vault_root)
+    stat = os.lstat(expected_abs)
+    data = raw_bytes if raw_bytes is not None else expected_abs.read_bytes()
+    row, term_rows = _build_note_record(clean_rel, stat.st_mtime_ns, stat.st_size, data)
+    with closing(_connect(db_path)) as conn:
+        _ensure_schema(conn, vault_root)
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            _upsert_note_tx(conn, row, term_rows)
+            conn.execute("COMMIT")
+        except Exception:
+            conn.execute("ROLLBACK")
+            raise
+
+
+def _iter_vault_markdown(vault_root: Path) -> list[tuple[str, Path, os.stat_result]]:
+    found: list[tuple[str, Path, os.stat_result]] = []
+    if not vault_root.is_dir():
+        return found
+    for dirpath, dirnames, filenames in os.walk(vault_root, followlinks=False):
+        current_dir = Path(dirpath)
+        kept_dirs = []
+        for dname in dirnames:
+            if dname.startswith(_SKIP_DIR_PREFIX):
+                continue
+            sub = current_dir / dname
+            if is_safe_vault_file(vault_root, sub):
+                kept_dirs.append(dname)
+        dirnames[:] = sorted(kept_dirs)
+        for fname in sorted(filenames):
+            if not fname.lower().endswith(".md") or fname.startswith(_SKIP_DIR_PREFIX):
+                continue
+            candidate = current_dir / fname
+            if not is_safe_vault_file(vault_root, candidate):
+                continue
+            try:
+                st = os.lstat(candidate)
+            except OSError:
+                continue
+            rel = candidate.relative_to(vault_root).as_posix()
+            found.append((rel, candidate, st))
+    return found
+
+
+def sync_vault(vault: str | Path, *, force: bool = False) -> dict[str, Any]:
+    """Incrementally synchronize all Markdown notes in *vault* into index.sqlite."""
+    vault_root = validate_vault_root(vault)
+    db_path = index_db_path(vault_root)
+    disk_files = _iter_vault_markdown(vault_root)
+
+    added = updated = removed = unchanged = 0
+    with closing(_connect(db_path)) as conn:
+        _ensure_schema(conn, vault_root)
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            existing: dict[str, tuple[int, int, str]] = {}
+            for row in conn.execute("SELECT rel_path, mtime_ns, size, sha256 FROM notes"):
+                existing[row["rel_path"]] = (int(row["mtime_ns"]), int(row["size"]), str(row["sha256"]))
+
+            seen_paths: set[str] = set()
+            for rel_path, abs_path, st in disk_files:
+                seen_paths.add(rel_path)
+                prev = existing.get(rel_path)
+                if not force and prev is not None and prev[0] == st.st_mtime_ns and prev[1] == st.st_size:
+                    unchanged += 1
+                    continue
+                try:
+                    raw_bytes = abs_path.read_bytes()
+                except OSError:
+                    continue
+                row_data, term_rows = _build_note_record(rel_path, st.st_mtime_ns, st.st_size, raw_bytes)
+                _upsert_note_tx(conn, row_data, term_rows)
+                if prev is None:
+                    added += 1
+                else:
+                    updated += 1
+
+            stale = [path for path in existing if path not in seen_paths]
+            if stale:
+                conn.executemany("DELETE FROM note_terms WHERE rel_path = ?", [(p,) for p in stale])
+                conn.executemany("DELETE FROM notes WHERE rel_path = ?", [(p,) for p in stale])
+                removed = len(stale)
+
+            conn.execute("COMMIT")
+        except Exception:
+            conn.execute("ROLLBACK")
+            raise
+        total = conn.execute("SELECT COUNT(*) FROM notes").fetchone()[0]
+
+    return {
+        "status": "SYNCED",
+        "added": added,
+        "updated": updated,
+        "removed": removed,
+        "unchanged": unchanged,
+        "total": int(total),
+        "db_path": str(db_path),
+    }
+
+
+def _candidate_paths_for_tokens(conn: sqlite3.Connection, q_tokens: list[str]) -> set[str]:
+    paths: set[str] = set()
+    for q_tok in q_tokens:
+        if len(q_tok) >= 6:
+            stem = q_tok[:5]
+        elif len(q_tok) >= 3:
+            stem = q_tok[:3] if len(q_tok) == 3 else q_tok[:4]
+        else:
+            stem = q_tok
+
+        if len(q_tok) >= 3:
+            for row in conn.execute(
+                "SELECT DISTINCT rel_path FROM note_terms WHERE term >= ? AND term < ?",
+                (stem, stem + "\uffff"),
+            ):
+                paths.add(row[0])
+            # Also match shorter stems (e.g. query "kararlari" matching doc "karar").
+            max_prefix = min(len(q_tok) - 1, 64)
+            prefixes = [q_tok[:k] for k in range(3, max_prefix + 1)]
+            for start in range(0, len(prefixes), _SQL_CHUNK):
+                batch = prefixes[start : start + _SQL_CHUNK]
+                placeholders = ",".join("?" for _ in batch)
+                for row in conn.execute(
+                    f"SELECT DISTINCT rel_path FROM note_terms WHERE term IN ({placeholders})",
+                    batch,
+                ):
+                    paths.add(row[0])
+        else:
+            for row in conn.execute("SELECT DISTINCT rel_path FROM note_terms WHERE term = ?", (q_tok,)):
+                paths.add(row[0])
+    return paths
+
+
+def _make_snippet(body: str, q_tokens: list[str], max_chars: int = 240) -> str:
+    lines = _scrub_secret_lines(body)
+    if not lines:
+        return ""
+    best_line = lines[0]
+    best_hits = -1
+    for ln in lines:
+        ln_tokens = tokenize(ln)
+        hits = sum(1 for qt in q_tokens if any(token_matches(qt, dt) > 0 for dt in ln_tokens))
+        if hits > best_hits:
+            best_hits = hits
+            best_line = ln
+    if len(best_line) > max_chars:
+        return best_line[: max_chars - 1].rstrip() + "…"
+    return best_line
+
+
+def search_notes(
+    vault: str | Path,
+    query: str,
+    *,
+    project: str | None = None,
+    limit: int = 8,
+    include_archive: bool = False,
+    auto_sync: bool = True,
+) -> list[dict[str, Any]]:
+    """Search indexed vault notes with Turkish-aware prefix matching."""
+    if limit <= 0:
+        return []
+    vault_root = validate_vault_root(vault)
+    db_path = index_db_path(vault_root)
+    if auto_sync or not db_path.is_file():
+        sync_vault(vault_root)
+
+    q_tokens = list(dict.fromkeys(tokenize(query)))
+    if not q_tokens:
+        return []
+    norm_query = normalize_turkish(query).strip()
+
+    rows: list[sqlite3.Row] = []
+    with closing(_connect(db_path)) as conn:
+        _ensure_schema(conn, vault_root)
+        candidates = sorted(_candidate_paths_for_tokens(conn, q_tokens))
+        if not candidates:
+            return []
+
+        for start in range(0, len(candidates), _SQL_CHUNK):
+            batch = candidates[start : start + _SQL_CHUNK]
+            placeholders = ",".join("?" for _ in batch)
+            rows.extend(
+                conn.execute(
+                    f"""
+                    SELECT rel_path, sha256, title, note_type, project, status, validity,
+                           visibility, topic, body, norm_title, norm_body, norm_tokens_json, updated_at
+                    FROM notes
+                    WHERE rel_path IN ({placeholders})
+                    """,
+                    batch,
+                ).fetchall()
+            )
+
+    results: list[dict[str, Any]] = []
+    project_norm = normalize_turkish(project) if project else ""
+
+    for row in rows:
+        if row["visibility"] == "private" or row["validity"] == "rejected":
+            continue
+        rel_path = row["rel_path"]
+        rel_folded = _norm_rel_fold(rel_path)
+        if not include_archive and rel_folded.startswith("arşiv/"):
+            continue
+
+        tokens_blob = json.loads(row["norm_tokens_json"])
+        title_tokens = list(tokens_blob.get("title", {}).keys())
+        body_tokens = list(tokens_blob.get("body", {}).keys())
+
+        score = 0.0
+        matched_q = 0
+        for qt in q_tokens:
+            best_title = max((token_matches(qt, dt) for dt in title_tokens), default=0.0)
+            best_body = max((token_matches(qt, dt) for dt in body_tokens), default=0.0)
+            if best_title > 0 or best_body > 0:
+                matched_q += 1
+            score += best_title * 3.0 + best_body * 1.0
+
+        if score <= 0:
+            continue
+
+        if len(q_tokens) > 1 and matched_q == len(q_tokens):
+            score *= 1.35
+        if norm_query and (norm_query in row["norm_title"] or norm_query in row["norm_body"]):
+            score += 2.0
+
+        note_project = row["project"] or ""
+        if project_norm and normalize_turkish(note_project) == project_norm:
+            score *= 1.5
+        elif rel_folded.startswith("bilgi/"):
+            score *= 1.15
+
+        results.append(
+            {
+                "rel_path": rel_path,
+                "title": _safe_meta(row["title"]),
+                "score": round(score, 3),
+                "snippet": _make_snippet(row["body"], q_tokens),
+                "project": _safe_meta(note_project),
+                "note_type": row["note_type"],
+                "topic": _safe_meta(row["topic"]),
+                "sha256": row["sha256"],
+                "updated_at": row["updated_at"],
+                "body": row["body"],
+            }
+        )
+
+    results.sort(key=lambda item: (-item["score"], item["rel_path"]))
+    return results[:limit]
+
+
+def build_query_context(
+    vault: str | Path,
+    query: str,
+    *,
+    project: str | None = None,
+    limit: int = 6,
+    max_chars: int = 3500,
+) -> dict[str, Any]:
+    """Compile bounded, secret-filtered Markdown excerpts for *query*."""
+    hits = search_notes(vault, query, project=project, limit=limit)
+    lines: list[str] = []
+    used_chars = 0
+    selected: list[dict[str, Any]] = []
+
+    for hit in hits:
+        body_lines = _scrub_secret_lines(hit["body"])
+        excerpt = "\n".join(body_lines[:8])
+        if len(excerpt) > 700:
+            line_cut = excerpt[:700].rsplit("\n", 1)[0].rstrip()
+            if len(line_cut) >= 120:
+                excerpt = line_cut + "\n…"
+            else:
+                excerpt = excerpt[:699].rstrip() + "…"
+
+        link_target = re.sub(r"\.md$", "", hit["rel_path"], flags=re.IGNORECASE)
+        header = f"### [[{link_target}]] ({hit['title']})"
+        if contains_secret(header):
+            continue
+        block = f"{header}\n{excerpt}" if excerpt else header
+        separator = 2 if lines else 0
+        if used_chars + separator + len(block) > max_chars:
+            remaining = max_chars - used_chars - separator
+            if remaining < len(header) + 20:
+                break
+            prefix_cut = block[: remaining - 2].rsplit("\n", 1)[0].rstrip()
+            if len(prefix_cut) <= len(header):
+                block = block[: remaining - 1].rstrip() + "…"
+            else:
+                block = prefix_cut + "\n…"
+            if lines:
+                lines.append("")
+            lines.append(block)
+            selected.append({k: v for k, v in hit.items() if k != "body"})
+            break
+
+        if lines:
+            lines.append("")
+        lines.append(block)
+        used_chars += separator + len(block)
+        selected.append({k: v for k, v in hit.items() if k != "body"})
+
+    text = "\n".join(lines)
+    return {
+        "status": "OK",
+        "query": query,
+        "project": project,
+        "count": len(selected),
+        "chars": len(text),
+        "hits": selected,
+        "text": text,
+    }

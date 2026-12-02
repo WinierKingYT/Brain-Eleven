@@ -1,0 +1,289 @@
+"""Pure-stdlib YAML/JSON frontmatter parser, renderer, and wikilink extractor."""
+
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+from typing import Any
+
+_FENCED_CODE = re.compile(r"(```|~~~)[\s\S]*?\1", re.MULTILINE)
+_INLINE_CODE = re.compile(r"(`+)[^\n]*?\1")
+_WIKILINK = re.compile(r"\[\[([^\]\n]+)\]\]")
+_H1 = re.compile(r"^\s*#\s+(.+?)\s*$", re.MULTILINE)
+_YAML_KEY = re.compile(r"^([^\s:#][^:\n]*?)\s*:\s*(.*)$")
+_OPEN_FENCE = re.compile(r"^---(json)?[ \t]*\n")
+_CLOSE_FENCE = re.compile(r"\n---[ \t]*(?:\n|$)")
+
+
+def _strip_bom_and_crlf(text: str) -> str:
+    if text.startswith("\ufeff"):
+        text = text[1:]
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
+def _strip_inline_comment(raw: str) -> str:
+    quote: str | None = None
+    escaped = False
+    for idx, ch in enumerate(raw):
+        if escaped:
+            escaped = False
+            continue
+        if quote == '"' and ch == "\\":
+            escaped = True
+            continue
+        if quote:
+            if ch == quote:
+                quote = None
+            continue
+        if ch in ('"', "'"):
+            quote = ch
+        elif ch == "#" and (idx == 0 or raw[idx - 1].isspace()):
+            return raw[:idx].rstrip()
+    return raw.strip()
+
+
+def _unquote(raw: str) -> str:
+    if len(raw) >= 2 and raw[0] == raw[-1] and raw[0] in ("'", '"'):
+        inner = raw[1:-1]
+        if raw[0] == '"':
+            inner = inner.replace('\\"', '"').replace("\\\\", "\\")
+        else:
+            inner = inner.replace("''", "'")
+        return inner
+    return raw
+
+
+def _parse_scalar(raw: str) -> Any:
+    text = _strip_inline_comment(raw)
+    if text == "" or text in ("null", "Null", "NULL", "~"):
+        return None
+    if text in ("true", "True", "TRUE"):
+        return True
+    if text in ("false", "False", "FALSE"):
+        return False
+    if text.startswith("[") and text.endswith("]"):
+        inner = text[1:-1].strip()
+        if not inner:
+            return []
+        items: list[Any] = []
+        current: list[str] = []
+        quote: str | None = None
+        escaped = False
+        for ch in inner:
+            if escaped:
+                current.append(ch)
+                escaped = False
+            elif quote == '"' and ch == "\\":
+                current.append(ch)
+                escaped = True
+            elif quote:
+                current.append(ch)
+                if ch == quote:
+                    quote = None
+            elif ch in ("'", '"'):
+                quote = ch
+                current.append(ch)
+            elif ch == ",":
+                item_str = "".join(current).strip()
+                if item_str:
+                    items.append(_parse_scalar(item_str))
+                current = []
+            else:
+                current.append(ch)
+        tail = "".join(current).strip()
+        if tail:
+            items.append(_parse_scalar(tail))
+        return items
+    if (text.startswith('"') and text.endswith('"')) or (text.startswith("'") and text.endswith("'")):
+        return _unquote(text)
+    if re.fullmatch(r"-?(?:0|[1-9]\d*)", text):
+        try:
+            return int(text)
+        except ValueError:
+            return text
+    if re.fullmatch(r"-?(?:0|[1-9]\d*)\.\d+", text):
+        try:
+            return float(text)
+        except ValueError:
+            return text
+    return text
+
+
+def _parse_yaml_block(block: str) -> dict[str, Any]:
+    data: dict[str, Any] = {}
+    lines = block.split("\n")
+    idx = 0
+    while idx < len(lines):
+        raw_line = lines[idx]
+        stripped = raw_line.strip()
+        if not stripped or stripped.startswith("#"):
+            idx += 1
+            continue
+        match = _YAML_KEY.match(raw_line)
+        if not match or raw_line[0].isspace():
+            idx += 1
+            continue
+        key, val_raw = match.group(1).strip(), match.group(2).strip()
+        if val_raw in ("|", "|-", ">", ">-"):
+            block_lines: list[str] = []
+            idx += 1
+            while idx < len(lines) and (lines[idx].startswith((" ", "\t")) or lines[idx].strip() == ""):
+                block_lines.append(lines[idx].lstrip())
+                idx += 1
+            joiner = "\n" if val_raw.startswith("|") else " "
+            data[key] = joiner.join(block_lines).strip()
+            continue
+        if val_raw == "":
+            idx += 1
+            list_items: list[Any] = []
+            nested: dict[str, Any] = {}
+            while idx < len(lines):
+                nxt = lines[idx]
+                if not nxt.strip() or nxt.strip().startswith("#"):
+                    idx += 1
+                    continue
+                if re.match(r"^\s*-\s+", nxt):
+                    item_raw = re.sub(r"^\s*-\s+", "", nxt, count=1)
+                    list_items.append(_parse_scalar(item_raw))
+                    idx += 1
+                    continue
+                if nxt[0].isspace():
+                    sub_match = _YAML_KEY.match(nxt.lstrip())
+                    if sub_match:
+                        nested[sub_match.group(1).strip()] = _parse_scalar(sub_match.group(2))
+                    idx += 1
+                    continue
+                break
+            if list_items:
+                data[key] = list_items
+            elif nested:
+                data[key] = nested
+            else:
+                data[key] = None
+            continue
+        data[key] = _parse_scalar(val_raw)
+        idx += 1
+    return data
+
+
+def parse_note(text: str) -> tuple[dict[str, Any], str]:
+    """Parse YAML or JSON frontmatter and return ``(frontmatter, body)``."""
+    clean = _strip_bom_and_crlf(text)
+    open_match = _OPEN_FENCE.match(clean)
+    if not open_match:
+        return {}, clean
+
+    is_json_fence = bool(open_match.group(1))
+    start_idx = open_match.end()
+    search_pos = start_idx - 1
+    end_match = None
+    while True:
+        candidate = _CLOSE_FENCE.search(clean, search_pos)
+        if not candidate:
+            break
+        block_preview = clean[start_idx : candidate.start()].strip()
+        if is_json_fence or block_preview.startswith("{"):
+            try:
+                parsed_try = json.loads(block_preview)
+                if isinstance(parsed_try, dict):
+                    end_match = candidate
+                    break
+            except json.JSONDecodeError:
+                search_pos = candidate.start() + 1
+                continue
+        end_match = candidate
+        break
+
+    if not end_match:
+        return {}, clean
+
+    block = clean[start_idx : end_match.start()]
+    body = clean[end_match.end() :]
+    if body.startswith("\n"):
+        body = body[1:]
+
+    stripped_block = block.strip()
+    if is_json_fence or stripped_block.startswith("{"):
+        try:
+            parsed = json.loads(stripped_block)
+            if isinstance(parsed, dict):
+                return parsed, body
+        except json.JSONDecodeError:
+            if is_json_fence:
+                return {}, clean
+    return _parse_yaml_block(block), body
+
+
+def _format_scalar(value: Any) -> str:
+    if value is None:
+        return "null"
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (int, float)):
+        return str(value)
+    text = str(value).replace("\r\n", "\n").replace("\r", " ")
+    needs_quote = (
+        text == ""
+        or any(ch in text for ch in (":", "#", "[", "]", "{", "}", "\n", '"'))
+        or text.strip() != text
+        or text.startswith("'")
+        or text.lower() in ("true", "false", "null", "~")
+        or bool(re.fullmatch(r"-?\d+(?:\.\d+)?", text))
+    )
+    if needs_quote:
+        escaped = text.replace("\\", "\\\\").replace('"', '\\"').replace("\n", " ")
+        return f'"{escaped}"'
+    return text
+
+
+def render_note(frontmatter: dict[str, Any] | None, body: str) -> str:
+    """Render frontmatter + Markdown body with clean YAML properties."""
+    clean_body = _strip_bom_and_crlf(body).lstrip("\n")
+    if not frontmatter:
+        return clean_body.rstrip("\n") + "\n" if clean_body else ""
+    lines = ["---"]
+    for key, value in frontmatter.items():
+        if isinstance(value, list):
+            if not value:
+                lines.append(f"{key}: []")
+            else:
+                lines.append(f"{key}:")
+                for item in value:
+                    lines.append(f"  - {_format_scalar(item)}")
+        elif isinstance(value, dict):
+            lines.append(f"{key}:")
+            for sub_k, sub_v in value.items():
+                lines.append(f"  {sub_k}: {_format_scalar(sub_v)}")
+        else:
+            lines.append(f"{key}: {_format_scalar(value)}")
+    lines.append("---")
+    if clean_body:
+        return "\n".join(lines) + "\n\n" + clean_body.rstrip("\n") + "\n"
+    return "\n".join(lines) + "\n"
+
+
+def extract_wikilinks(text: str) -> list[str]:
+    """Extract Obsidian ``[[wikilink]]`` targets outside code blocks."""
+    cleaned = _FENCED_CODE.sub("", _strip_bom_and_crlf(text))
+    cleaned = _INLINE_CODE.sub("", cleaned)
+    seen: set[str] = set()
+    links: list[str] = []
+    for match in _WIKILINK.finditer(cleaned):
+        raw = match.group(1).split("|", 1)[0].split("#", 1)[0].strip()
+        if raw and raw not in seen:
+            seen.add(raw)
+            links.append(raw)
+    return links
+
+
+def extract_title(rel_path: str, frontmatter: dict[str, Any], body: str) -> str:
+    """Determine note title from frontmatter, first H1 heading, or filename."""
+    fm_title = frontmatter.get("title")
+    if isinstance(fm_title, str) and fm_title.strip():
+        return fm_title.strip()
+    cleaned_body = _FENCED_CODE.sub("", _strip_bom_and_crlf(body or ""))
+    h1 = _H1.search(cleaned_body)
+    if h1:
+        return h1.group(1).strip()
+    return Path(rel_path).stem

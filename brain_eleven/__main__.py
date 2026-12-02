@@ -18,6 +18,13 @@ def main(argv=None):
     context = sub.add_parser('context')
     context.add_argument('request')
     context.add_argument('--project-root', default='.')
+    context.add_argument('--project', default=None)
+    context.add_argument('--limit', type=int, default=6)
+    context.add_argument('--max-chars', type=int, default=3500)
+    init_vault_cmd = sub.add_parser('init-vault', help='initialize a v2 Obsidian vault directory layout and SQLite index')
+    init_vault_cmd.add_argument('path', nargs='?', default=None)
+    sync_cmd = sub.add_parser('sync', help='synchronize v2 vault Markdown notes into SQLite index')
+    sync_cmd.add_argument('--force', action='store_true')
     review = sub.add_parser('review')
     review.add_argument('--no-open', action='store_true')
     rollout = sub.add_parser('rollout')
@@ -131,9 +138,28 @@ def main(argv=None):
                 result = {'requeued': CaptureQueue(args.vault).requeue_dead_letters(codes), 'error_codes': codes}
             else:
                 result = Worker(args.vault).once()
+        elif args.command == 'init-vault':
+            from .vault import init_vault
+            target_vault = args.vault if args.path is None else args.path
+            result = init_vault(target_vault)
+        elif args.command == 'sync':
+            from .vault import is_v2_vault, sync_vault
+            if not is_v2_vault(args.vault):
+                raise ValueError('Not a v2 vault; pass --vault <v2_vault> or run init-vault first')
+            result = sync_vault(args.vault, force=args.force)
         elif args.command == 'context':
-            from .runtime.context import compile_context
-            result = compile_context(args.vault, args.project_root, args.request)
+            from .vault import build_query_context, is_v2_vault
+            if is_v2_vault(args.vault):
+                result = build_query_context(
+                    args.vault,
+                    args.request,
+                    project=args.project,
+                    limit=args.limit,
+                    max_chars=args.max_chars,
+                )
+            else:
+                from .runtime.context import compile_context
+                result = compile_context(args.vault, args.project_root, args.request)
         elif args.command == 'rollout':
             from .runtime.storage import RuntimeConfig
             result = RuntimeConfig(args.vault).set_mode(args.mode)
