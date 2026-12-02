@@ -5,6 +5,14 @@ satırlar silinir. Kontrat, rapor ya da inceleme dosyası açılmaz.
 
 ## Şu an (2026-12-02)
 
+- **v2 7. Aşama + 8. Aşama kasa temeli tamamlandı:** Windows `kur.ps1`
+  (`-Kasa`, `-Guncelle`, `-Dal`, `.pth` ve repo-içi kasa koruması) ve Obsidian Web
+  Clipper (`beyne-at.json`) v2'ye uyarlandı; `Bilgi/Standartlar/<slug>/` için
+  `standards.py` (`standard-init`/`list`/`record`), `beyin` skill eki ve 6 kabul
+  ölçütü uçtan uca testleri eklendi. Ölçüm: AST + temiz venv + tüm testler 69/69
+  geçti; `v2.0.0` etiketi öncesi canlı Windows kurulumu (`.\kur.ps1 -Kasa <yol>`),
+  2 projede gerçek Claude Code oturumu ve Obsidian doğrulaması bekliyor (8. Aşama
+  orkestrasyon döngüsü orkestrasyon adımına bırakıldı).
 - **v2 6. Aşama (Temizlik) tamamlandı:** Rafa kalkan v1.5 modülleri (`memory/`,
   `extraction/`, `retrieval/`, `search/`, `graph/`, `lifecycle/`, `state/`,
   `support/`, `scripts/`, eski kasa/UI/testler) çıkarıldı; `doctor.py` v2

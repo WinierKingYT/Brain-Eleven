@@ -18,6 +18,7 @@ brain_eleven/vault/          (Pure stdlib core)
   ├── tasks.py               Markdown tasks under Görevler/ with optimistic revision checks
   ├── records.py             Receipts (Sonuçlar/ + Günlük/), learning drafts, recap, inbox (yakala)
   ├── compact.py             Verbatim Companion/ archival into Arşiv/<Dosya>-YYYY-MM.md
+  ├── standards.py           Stage 8 reusable standards under Bilgi/Standartlar/<slug>/
   ├── hooks.py               Fail-open budgeted context delivery & session deduplication
   └── doctor.py              Layout, SQLite sync, wikilink/draft/topic quality, hook & skill checks
         │

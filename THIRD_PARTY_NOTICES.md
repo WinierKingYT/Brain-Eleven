@@ -35,10 +35,6 @@ SOFTWARE.
 
 | Brain-Eleven Module | Adapted Pattern | Intentionally Omitted / Notes |
 |---|---|---|
-| `brain_eleven/runtime/companion.py` | Companion notes (`Core.md`, `Kurallar.md`) and continuity prompt patterns | External runtime/panel adapters omitted |
-| `brain_eleven/runtime/receipts.py` | Immutable per-outcome receipts pattern | Adapted for Brain-Eleven project registry & safety checks |
-| `brain_eleven/runtime/session_cards.py` | Verbatim monthly archiving of session cards (`Arşiv/`) | Replaced by `compact.py` in v2 |
-| `brain_eleven/runtime/yakala.py` | Inbox capture (`Gelen/`) workflow | Windows Start Menu hotkey implemented natively without listener |
 | `brain_eleven/vault/records.py` | v2 Markdown receipts (`Sonuçlar/` + `Günlük/`), learnings, and `Gelen/` yakala inbox | Zero-dependency stdlib Markdown workflow |
 | `brain_eleven/vault/writer.py` | Hash-checked note edits, cross-platform locks, and write-ahead intent recovery | Locks/intents kept outside vault; Jev/web panel adapters omitted |
 | `brain_eleven/vault/tasks.py` | Markdown task notes under `Görevler/` with monotonic revision checks | Client-specific task bridges omitted |

@@ -130,6 +130,23 @@ def main(argv: list[str] | None = None) -> int:
     meas_cmd.add_argument("--home", default=None)
     meas_cmd.add_argument("--no-save", action="store_true")
 
+    si_cmd = sub.add_parser("standard-init", help="create a reusable standard card under Bilgi/Standartlar/")
+    si_cmd.add_argument("name")
+    si_cmd.add_argument("--domain", default="")
+    si_cmd.add_argument("--reference", default="")
+    si_cmd.add_argument("--summary", default="")
+
+    sub.add_parser("standard-list", help="list standards under Bilgi/Standartlar/")
+
+    sr_cmd = sub.add_parser("standard-record", help="record a standard evaluation into Denemeler.md (and Kart.md)")
+    sr_cmd.add_argument("slug")
+    sr_cmd.add_argument("--outcome", required=True)
+    sr_cmd.add_argument("--feedback", default="")
+    sr_cmd.add_argument("--mode", choices=["with_card", "without_card"], default="with_card")
+    sr_cmd.add_argument("--tokens", type=int, default=None)
+    sr_cmd.add_argument("--turns", type=int, default=None)
+    sr_cmd.add_argument("--diff-note", default="")
+
     args = parser.parse_args(argv)
     try:
         if args.command == "init-vault":
@@ -287,6 +304,29 @@ def main(argv: list[str] | None = None) -> int:
                 from .runtime.measure import measure
 
                 result = measure(vault, home=args.home, project_root=args.project_root, save=not args.no_save)
+            elif args.command == "standard-init":
+                from .vault import standard_init
+
+                result = standard_init(
+                    vault, args.name, domain=args.domain, reference=args.reference, summary=args.summary
+                )
+            elif args.command == "standard-list":
+                from .vault import standard_list
+
+                result = standard_list(vault)
+            elif args.command == "standard-record":
+                from .vault import standard_record
+
+                result = standard_record(
+                    vault,
+                    args.slug,
+                    outcome=args.outcome,
+                    feedback=args.feedback,
+                    mode=args.mode,
+                    tokens=args.tokens,
+                    turns=args.turns,
+                    diff_note=args.diff_note,
+                )
             else:
                 raise ValueError(f"Unknown command: {args.command}")
 

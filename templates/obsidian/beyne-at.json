@@ -4,12 +4,13 @@
   "behavior": "create",
   "noteContentFormat": "{{url}}\n\n{{selection|blockquote}}\n\n{{content}}",
   "properties": [
-    {"name": "tür", "value": "bağlantı", "type": "text"},
-    {"name": "kaynak", "value": "{{url}}", "type": "text"},
-    {"name": "yakalandı", "value": "{{date:YYYY-MM-DDTHH:mm:ssZ}}", "type": "text"},
-    {"name": "durum", "value": "bekliyor", "type": "text"}
+    {"name": "type", "value": "inbox", "type": "text"},
+    {"name": "kind", "value": "baglanti", "type": "text"},
+    {"name": "source", "value": "{{url}}", "type": "text"},
+    {"name": "captured_at", "value": "{{date:YYYY-MM-DDTHH:mm:ssZ}}", "type": "text"},
+    {"name": "status", "value": "bekliyor", "type": "text"}
   ],
   "triggers": [],
-  "noteNameFormat": "{{date:YYYY-MM-DD HHmmss}} {{title|safe_name}}",
-  "path": "📥 Gelen"
+  "noteNameFormat": "{{date:YYYY-MM-DD-HHmmss}}-{{title|safe_name}}",
+  "path": "Gelen"
 }
