@@ -3,7 +3,7 @@ name: Release
 # Bir v* etiketi itilince: testler, kaynak arşivi, SHA256 özeti, GitHub sürümü.
 on:
   push:
-    tags: ['v*']
+    tags: ['v*.*.*']
 
 permissions:
   contents: write
