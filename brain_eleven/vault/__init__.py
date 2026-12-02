@@ -12,10 +12,30 @@ from .paths import (
     set_default_vault,
     state_dir_for_vault,
 )
+from .records import vault_recap, vault_yakala, write_learning, write_receipt
 from .search_text import normalize_turkish, token_matches, tokenize
+from .tasks import TaskRevisionConflictError, list_tasks, task_create, task_update
+from .writer import (
+    NoteConflictError,
+    NoteExistsError,
+    NoteNotFoundError,
+    VaultLockTimeout,
+    VaultSafetyError,
+    note_create,
+    note_edit,
+    note_lock,
+    note_read,
+    recover_intents,
+)
 
 __all__ = [
+    "NoteConflictError",
+    "NoteExistsError",
+    "NoteNotFoundError",
+    "TaskRevisionConflictError",
     "VAULT_DIRS",
+    "VaultLockTimeout",
+    "VaultSafetyError",
     "build_query_context",
     "default_vault_config_path",
     "extract_title",
@@ -23,14 +43,26 @@ __all__ = [
     "get_default_vault",
     "init_vault",
     "is_v2_vault",
+    "list_tasks",
     "normalize_turkish",
+    "note_create",
+    "note_edit",
+    "note_lock",
+    "note_read",
     "parse_note",
+    "recover_intents",
     "render_note",
     "resolve_vault_note",
     "search_notes",
     "set_default_vault",
     "state_dir_for_vault",
     "sync_vault",
+    "task_create",
+    "task_update",
     "token_matches",
     "tokenize",
+    "vault_recap",
+    "vault_yakala",
+    "write_learning",
+    "write_receipt",
 ]

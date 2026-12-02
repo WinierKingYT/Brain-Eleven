@@ -38,5 +38,5 @@ SOFTWARE.
 | `brain_eleven/runtime/companion.py` | Companion notes (`Core.md`, `Kurallar.md`) and continuity prompt patterns | External runtime/panel adapters omitted |
 | `brain_eleven/runtime/receipts.py` | Immutable per-outcome receipts pattern | Adapted for Brain-Eleven project registry & safety checks |
 | `brain_eleven/runtime/yakala.py` | Inbox capture (`Gelen/`) workflow | Windows Start Menu hotkey implemented natively without listener |
-
-*(New v2 adapted modules will be added here as Stages 2–7 land.)*
+| `brain_eleven/vault/writer.py` | Hash-checked note edits, cross-platform locks, and write-ahead intent recovery | Locks/intents kept outside vault; Jev/web panel adapters omitted |
+| `brain_eleven/vault/tasks.py` | Markdown task notes under `Görevler/` with monotonic revision checks | Client-specific task bridges omitted |

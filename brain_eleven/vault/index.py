@@ -261,6 +261,11 @@ def _iter_vault_markdown(vault_root: Path) -> list[tuple[str, Path, os.stat_resu
 def sync_vault(vault: str | Path, *, force: bool = False) -> dict[str, Any]:
     """Incrementally synchronize all Markdown notes in *vault* into index.sqlite."""
     vault_root = validate_vault_root(vault)
+    intents_dir = state_dir_for_vault(vault_root) / "intents"
+    if intents_dir.is_dir() and any(intents_dir.glob("*.json")):
+        from .writer import recover_intents
+
+        recover_intents(vault_root)
     db_path = index_db_path(vault_root)
     disk_files = _iter_vault_markdown(vault_root)
 

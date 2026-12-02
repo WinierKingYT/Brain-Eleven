@@ -2,6 +2,7 @@
 import argparse
 import json
 from pathlib import Path
+import sqlite3
 
 
 def main(argv=None):
@@ -104,7 +105,42 @@ def main(argv=None):
     receipt_cmd.add_argument('--next', dest='next_step', help='the next step, if any')
     receipt_cmd.add_argument('--source', action='append', default=[], help='relative path, URL, commit id or #PR (repeatable)')
     receipt_cmd.add_argument('--project-root', default=None, help='default: current folder')
+    receipt_cmd.add_argument('--project', default=None, help='v2 project label override')
     receipt_cmd.add_argument('--client', default='manual', choices=['claude', 'codex', 'manual'])
+    note_read_cmd = sub.add_parser('note-read', help='read a v2 vault note with its sha256 hash')
+    note_read_cmd.add_argument('path')
+    note_create_cmd = sub.add_parser('note-create', help='create a v2 vault note safely')
+    note_create_cmd.add_argument('path')
+    note_create_cmd.add_argument('--content', default='')
+    note_create_cmd.add_argument('--frontmatter', default=None, help='optional JSON object string')
+    note_edit_cmd = sub.add_parser('note-edit', help='edit a v2 vault note with expected sha256 verification')
+    note_edit_cmd.add_argument('path')
+    note_edit_cmd.add_argument('--expected-hash', required=True)
+    note_edit_cmd.add_argument('--content', default=None)
+    note_edit_cmd.add_argument('--append', default=None)
+    note_edit_cmd.add_argument('--replace-old', default=None)
+    note_edit_cmd.add_argument('--replace-new', default=None)
+    note_edit_cmd.add_argument('--frontmatter', default=None, help='optional JSON object updates')
+    task_create_cmd = sub.add_parser('task-create', help='create a Markdown task under Görevler/')
+    task_create_cmd.add_argument('title')
+    task_create_cmd.add_argument('--project', default='')
+    task_create_cmd.add_argument('--priority', default='normal', choices=['low', 'normal', 'high'])
+    task_create_cmd.add_argument('--status', default='open', choices=['open', 'in_progress', 'blocked', 'done', 'cancelled'])
+    task_create_cmd.add_argument('--body', default='')
+    task_update_cmd = sub.add_parser('task-update', help='update a Markdown task with optimistic revision check')
+    task_update_cmd.add_argument('task_ref')
+    task_update_cmd.add_argument('--expected-revision', type=int, required=True)
+    task_update_cmd.add_argument('--status', default=None, choices=['open', 'in_progress', 'blocked', 'done', 'cancelled'])
+    task_update_cmd.add_argument('--priority', default=None, choices=['low', 'normal', 'high'])
+    task_update_cmd.add_argument('--title', default=None)
+    task_update_cmd.add_argument('--body', default=None)
+    task_update_cmd.add_argument('--append', default=None)
+    learn_cmd = sub.add_parser('learn', help='record an immature learning note under Bilgi/Kavramlar/')
+    learn_cmd.add_argument('title')
+    learn_cmd.add_argument('content')
+    learn_cmd.add_argument('--project', default='')
+    learn_cmd.add_argument('--tag', action='append', default=[])
+    learn_cmd.add_argument('--source', default='')
     yakala_cmd = sub.add_parser('yakala', help='inbox: capture a link, file or text; list, mark done, install the hotkey')
     yakala_cmd.add_argument('action', choices=['ekle', 'pano', 'liste', 'bitti', 'kur'])
     yakala_cmd.add_argument('value', nargs='?', help='ekle: URL, file path or text; bitti: inbox item file name')
@@ -241,26 +277,104 @@ def main(argv=None):
                     raise ValueError('study write needs --items <file>')
                 items = json.loads(Path(args.items).read_text(encoding='utf-8-sig'))
                 result = study_module.write(args.vault, args.target, items, commit=args.commit)
+        elif args.command == 'note-read':
+            from .vault import note_read
+            result = note_read(args.vault, args.path)
+        elif args.command == 'note-create':
+            from .vault import note_create
+            fm = json.loads(args.frontmatter) if args.frontmatter else None
+            if fm is not None and not isinstance(fm, dict):
+                raise ValueError('--frontmatter must be a JSON object')
+            result = note_create(args.vault, args.path, args.content, frontmatter=fm)
+        elif args.command == 'note-edit':
+            from .vault import note_edit
+            fm_updates = json.loads(args.frontmatter) if args.frontmatter else None
+            if fm_updates is not None and not isinstance(fm_updates, dict):
+                raise ValueError('--frontmatter must be a JSON object')
+            result = note_edit(
+                args.vault,
+                args.path,
+                expected_hash=args.expected_hash,
+                content=args.content,
+                append=args.append,
+                replace_old=args.replace_old,
+                replace_new=args.replace_new,
+                frontmatter_updates=fm_updates,
+            )
+        elif args.command == 'task-create':
+            from .vault import task_create
+            result = task_create(
+                args.vault,
+                args.title,
+                project=args.project,
+                priority=args.priority,
+                status=args.status,
+                body=args.body,
+            )
+        elif args.command == 'task-update':
+            from .vault import task_update
+            result = task_update(
+                args.vault,
+                args.task_ref,
+                expected_revision=args.expected_revision,
+                status=args.status,
+                priority=args.priority,
+                title=args.title,
+                body=args.body,
+                append=args.append,
+            )
+        elif args.command == 'learn':
+            from .vault import write_learning
+            result = write_learning(
+                args.vault,
+                args.title,
+                args.content,
+                project=args.project,
+                tags=args.tag,
+                source=args.source,
+            )
         elif args.command == 'receipt':
             import os
-            from .runtime.receipts import submit
-            result = submit(args.vault, args.project_root or os.getcwd(), args.summary, next_step=args.next_step,
-                            sources=args.source, client=args.client)
-        elif args.command == 'yakala':
-            from .runtime import yakala
-            if args.action == 'ekle':
-                result = yakala.add(args.vault, args.value or '')
-            elif args.action == 'pano':
-                result = yakala.clipboard(args.vault)
-            elif args.action == 'liste':
-                result = yakala.items(args.vault, status=None if args.hepsi else yakala.PENDING)
-                attempt = yakala.last_attempt(args.vault)
-                if attempt:
-                    result['son_deneme'] = attempt
-            elif args.action == 'bitti':
-                result = yakala.done(args.vault, args.value or '', args.note)
+            from .vault import is_v2_vault, write_receipt
+            if is_v2_vault(args.vault):
+                proj_name = args.project or Path(args.project_root or os.getcwd()).resolve().name
+                result = write_receipt(
+                    args.vault,
+                    args.summary,
+                    project=proj_name,
+                    next_step=args.next_step,
+                    sources=args.source,
+                    client=args.client,
+                )
             else:
-                result = yakala.install_shortcut(args.vault)
+                from .runtime.receipts import submit
+                result = submit(args.vault, args.project_root or os.getcwd(), args.summary, next_step=args.next_step,
+                                sources=args.source, client=args.client)
+        elif args.command == 'yakala':
+            from .vault import is_v2_vault, vault_yakala
+            if is_v2_vault(args.vault):
+                result = vault_yakala(
+                    args.vault,
+                    args.action,
+                    args.value,
+                    note=args.note,
+                    include_all=args.hepsi,
+                )
+            else:
+                from .runtime import yakala
+                if args.action == 'ekle':
+                    result = yakala.add(args.vault, args.value or '')
+                elif args.action == 'pano':
+                    result = yakala.clipboard(args.vault)
+                elif args.action == 'liste':
+                    result = yakala.items(args.vault, status=None if args.hepsi else yakala.PENDING)
+                    attempt = yakala.last_attempt(args.vault)
+                    if attempt:
+                        result['son_deneme'] = attempt
+                elif args.action == 'bitti':
+                    result = yakala.done(args.vault, args.value or '', args.note)
+                else:
+                    result = yakala.install_shortcut(args.vault)
         elif args.command == 'why':
             from .runtime.why import why
             result = why(args.vault, args.memory_id)
@@ -331,9 +445,20 @@ def main(argv=None):
                 except ValueError as exc:
                     result['failed'][memory_id] = str(exc)[:120]
         elif args.command == 'recap':
-            from .runtime.recap import recap
-            result = recap(args.vault, days=args.days, since=args.since, until=args.until,
-                           project=args.project, limit=args.limit)
+            from .vault import is_v2_vault, vault_recap
+            if is_v2_vault(args.vault):
+                result = vault_recap(
+                    args.vault,
+                    days=args.days,
+                    since=args.since,
+                    until=args.until,
+                    project=args.project,
+                    limit=args.limit,
+                )
+            else:
+                from .runtime.recap import recap
+                result = recap(args.vault, days=args.days, since=args.since, until=args.until,
+                               project=args.project, limit=args.limit)
             if not args.json:
                 print(result['text'], end='')
                 return 0
@@ -357,7 +482,7 @@ def main(argv=None):
         if args.command in {'retire', 'study', 'decide'} and result.get('failed'):
             return 1
         return 0
-    except (ValueError, OSError) as exc:
+    except (ValueError, OSError, sqlite3.Error) as exc:
         print(json.dumps({'status': 'FAILED', 'error': str(exc)}, ensure_ascii=False))
         return 2
 

@@ -1,0 +1,492 @@
+"""Markdown receipts, daily logs, draft learnings, recap, and v2 yakala inbox."""
+
+from __future__ import annotations
+
+from datetime import date, datetime, time, timedelta, timezone
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import sys
+from typing import Any
+
+from .frontmatter import parse_note
+from .paths import is_safe_vault_file, state_dir_for_vault, validate_vault_root
+from .search_text import normalize_turkish
+from .writer import (
+    NoteConflictError,
+    NoteExistsError,
+    note_create,
+    note_edit,
+    note_read,
+    validate_note_content_safe,
+)
+
+_SOURCE_RE = re.compile(
+    r"(?:https?://(?![/\\]|[A-Za-z]:)[^\s]{1,300}|[0-9a-f]{7,40}|#\d{1,7}|(?![A-Za-z]:)(?![/\\~$.%])[^\s:*?\"<>|]{1,200})"
+)
+_URL_RE = re.compile(r"^https?://\S+$")
+_TEXT_LIMIT = 100_000
+_FILE_LIMIT = 50 * 1024 * 1024
+_SCAN_BYTES_LIMIT = 1_048_576
+
+
+def _local_now() -> datetime:
+    return datetime.now().astimezone()
+
+
+def _slug(text: str, limit: int = 40) -> str:
+    folded = normalize_turkish(re.sub(r"https?://(?:www\.)?", "", text or ""))
+    cleaned = re.sub(r"[^a-z0-9]+", "-", folded).strip("-")
+    return cleaned[:limit].strip("-") or "not"
+
+
+def _clean_sources(sources: list[str] | None) -> list[str]:
+    cleaned: list[str] = []
+    for raw in sources or []:
+        item = (raw or "").strip()
+        if not item:
+            continue
+        validate_note_content_safe(item)
+        if not _URL_RE.match(item):
+            item = item.replace("\\", "/")
+            parts = [p for p in item.split("/") if p]
+            if any(p == ".." for p in parts) or item.startswith(("./", "~", "$", "%")):
+                raise ValueError(f"Invalid relative receipt source: {raw}")
+        if not _SOURCE_RE.fullmatch(item):
+            raise ValueError(
+                f"Invalid receipt source (must be relative path, URL, commit hash, or #PR; no absolute paths): {raw}"
+            )
+        if item not in cleaned:
+            cleaned.append(item)
+    return cleaned[:12]
+
+
+def _append_daily_line(vault_root: Path, day_str: str, line: str) -> None:
+    rel_daily = f"Günlük/{day_str}.md"
+    for _ in range(5):
+        try:
+            current = note_read(vault_root, rel_daily)
+            if line in current["content"]:
+                return
+            note_edit(vault_root, rel_daily, expected_hash=current["sha256"], append=line)
+            return
+        except FileNotFoundError:
+            try:
+                fm = {"title": f"Günlük {day_str}", "type": "daily", "date": day_str}
+                note_create(vault_root, rel_daily, f"# Günlük — {day_str}\n\n{line}\n", frontmatter=fm)
+                return
+            except NoteExistsError:
+                continue
+        except NoteConflictError:
+            continue
+    raise RuntimeError(f"Could not append daily line to {rel_daily} due to concurrent edits")
+
+
+def write_receipt(
+    vault: str | Path,
+    summary: str,
+    *,
+    project: str = "",
+    next_step: str | None = None,
+    sources: list[str] | None = None,
+    client: str = "claude",
+) -> dict[str, Any]:
+    """Create an idempotent Markdown receipt in ``Sonuçlar/`` and append to ``Günlük/``."""
+    vault_root = validate_vault_root(vault)
+    clean_summary = " ".join((summary or "").split()).strip()
+    if not clean_summary:
+        raise ValueError("Receipt summary cannot be empty")
+    validate_note_content_safe(clean_summary)
+
+    clean_next = " ".join((next_step or "").split()).strip()
+    if clean_next:
+        validate_note_content_safe(clean_next)
+    clean_sources = _clean_sources(sources)
+    clean_project = (project or "").strip()
+
+    key_blob = json.dumps([clean_project, clean_summary, sorted(clean_sources)], ensure_ascii=False, sort_keys=True)
+    short_id = hashlib.sha256(key_blob.encode("utf-8")).hexdigest()[:10]
+
+    now_local = _local_now()
+    day_str = now_local.strftime("%Y-%m-%d")
+    time_str = now_local.strftime("%H:%M")
+
+    results_dir = vault_root / "Sonuçlar"
+    if results_dir.is_dir() and is_safe_vault_file(vault_root, results_dir):
+        for existing in results_dir.glob(f"*-{short_id}.md"):
+            if is_safe_vault_file(vault_root, existing):
+                existing_rel = f"Sonuçlar/{existing.name}"
+                link_target = existing_rel.removesuffix(".md")
+                daily_entry = f"- {time_str} [{clean_project or 'Genel'}] {clean_summary} ([[{link_target}]])"
+                _append_daily_line(vault_root, day_str, daily_entry)
+                return {
+                    "status": "DUPLICATE",
+                    "id": short_id,
+                    "created": False,
+                    "path": existing_rel,
+                }
+
+    proj_slug = _slug(clean_project or "genel", limit=24)
+    rel_path = f"Sonuçlar/{day_str}-{proj_slug}-{short_id}.md"
+
+    fm: dict[str, Any] = {
+        "id": short_id,
+        "type": "receipt",
+        "project": clean_project,
+        "client": client,
+        "created_at": now_local.isoformat(timespec="seconds"),
+        "sources": clean_sources,
+    }
+    if clean_next:
+        fm["next"] = clean_next
+
+    body_lines = [f"# İş Sonucu ({clean_project or 'Genel'})", "", clean_summary]
+    if clean_next:
+        body_lines.extend(["", f"**Sıradaki adım:** {clean_next}"])
+    if clean_sources:
+        body_lines.extend(["", "**Kaynaklar:** " + ", ".join(clean_sources)])
+
+    try:
+        res = note_create(vault_root, rel_path, "\n".join(body_lines) + "\n", frontmatter=fm)
+    except NoteExistsError:
+        return {
+            "status": "DUPLICATE",
+            "id": short_id,
+            "created": False,
+            "path": rel_path,
+        }
+
+    link_target = rel_path.removesuffix(".md")
+    daily_entry = f"- {time_str} [{clean_project or 'Genel'}] {clean_summary} ([[{link_target}]])"
+    _append_daily_line(vault_root, day_str, daily_entry)
+
+    return {
+        "status": "CREATED",
+        "id": short_id,
+        "created": True,
+        "path": res["path"],
+        "sha256": res["sha256"],
+    }
+
+
+def write_learning(
+    vault: str | Path,
+    title: str,
+    content: str,
+    *,
+    project: str = "",
+    tags: list[str] | None = None,
+    source: str = "",
+) -> dict[str, Any]:
+    """Record an immature learning note under ``Bilgi/Kavramlar/``."""
+    vault_root = validate_vault_root(vault)
+    clean_title = (title or "").strip()
+    clean_content = (content or "").strip()
+    if not clean_title or not clean_content:
+        raise ValueError("Learning title and content are required")
+    validate_note_content_safe(clean_title)
+    validate_note_content_safe(clean_content)
+    if source:
+        validate_note_content_safe(source)
+
+    slug = _slug(clean_title, limit=48)
+    title_hash = hashlib.sha256(normalize_turkish(clean_title).encode("utf-8")).hexdigest()[:6]
+    rel_path = f"Bilgi/Kavramlar/{slug}.md"
+    now_iso = _local_now().isoformat(timespec="seconds")
+    clean_tags = [t.strip() for t in (tags or []) if t and t.strip()]
+
+    for _ in range(5):
+        try:
+            current = note_read(vault_root, rel_path)
+            existing_title = str(current["frontmatter"].get("title") or "")
+            if existing_title and normalize_turkish(existing_title) != normalize_turkish(clean_title):
+                rel_path = f"Bilgi/Kavramlar/{slug}-{title_hash}.md"
+                continue
+            section = f"## Öğrenim ({now_iso[:10]})\n\n{clean_content}\n"
+            if source:
+                section += f"\n- Kaynak: {source}\n"
+            updates: dict[str, Any] = {"updated_at": now_iso}
+            if clean_tags:
+                existing_raw = current["frontmatter"].get("tags")
+                if isinstance(existing_raw, list):
+                    existing_list = [str(x).strip() for x in existing_raw if str(x).strip()]
+                elif isinstance(existing_raw, str) and existing_raw.strip():
+                    existing_list = [existing_raw.strip()]
+                else:
+                    existing_list = []
+                updates["tags"] = list(dict.fromkeys([*existing_list, *clean_tags]))
+            res = note_edit(
+                vault_root,
+                rel_path,
+                expected_hash=current["sha256"],
+                append=section,
+                frontmatter_updates=updates,
+            )
+            return {"status": "UPDATED", "path": res["path"], "sha256": res["sha256"]}
+        except FileNotFoundError:
+            fm: dict[str, Any] = {
+                "title": clean_title,
+                "type": "learning",
+                "status": "draft",
+                "maturity": "learning",
+                "project": (project or "").strip(),
+                "tags": clean_tags,
+                "updated_at": now_iso,
+            }
+            if source:
+                fm["source"] = source
+            body = f"# {clean_title}\n\n{clean_content}\n"
+            if source:
+                body += f"\n- Kaynak: {source}\n"
+            try:
+                res = note_create(vault_root, rel_path, body, frontmatter=fm)
+                return {"status": "CREATED", "path": res["path"], "sha256": res["sha256"]}
+            except NoteExistsError:
+                continue
+        except NoteConflictError:
+            continue
+    raise RuntimeError(f"Could not write learning note {rel_path} due to concurrent edits")
+
+
+def _parse_iso(ts: str) -> datetime | None:
+    if not ts:
+        return None
+    try:
+        dt = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
+def _recap_window(*, days: int | None, since: str | None, until: str | None) -> tuple[datetime, datetime]:
+    local_tz = _local_now().tzinfo
+    today = _local_now().date()
+    if since or until:
+        if days is not None:
+            raise ValueError("--days cannot be combined with --since/--until")
+        start = datetime.min.replace(tzinfo=timezone.utc)
+        end = datetime.combine(today + timedelta(days=1), time(), local_tz)
+        if since:
+            parsed = date.fromisoformat(since) if len(since) == 10 else _parse_iso(since)
+            if parsed is None:
+                raise ValueError("Invalid --since date/timestamp")
+            start = datetime.combine(parsed, time(), local_tz) if isinstance(parsed, date) and not isinstance(parsed, datetime) else parsed
+        if until:
+            parsed = date.fromisoformat(until) if len(until) == 10 else _parse_iso(until)
+            if parsed is None:
+                raise ValueError("Invalid --until date/timestamp")
+            end = datetime.combine(parsed + timedelta(days=1), time(), local_tz) if isinstance(parsed, date) and not isinstance(parsed, datetime) else parsed
+        if start >= end:
+            raise ValueError("The start of the range must be before its end")
+        return start, end
+    eff_days = 7 if days is None else days
+    if eff_days < 1 or eff_days > 366:
+        raise ValueError("days must be between 1 and 366")
+    end = datetime.combine(today + timedelta(days=1), time(), local_tz)
+    return end - timedelta(days=eff_days), end
+
+
+def vault_recap(
+    vault: str | Path,
+    *,
+    days: int | None = None,
+    since: str | None = None,
+    until: str | None = None,
+    project: str | None = None,
+    limit: int = 50,
+) -> dict[str, Any]:
+    """Summarize recent Markdown receipts from ``Sonuçlar/`` without model calls."""
+    if limit <= 0:
+        return {"status": "OK", "days": days or 7, "count": 0, "receipts": [], "text": "# Son İşler\n\nKayıtlı iş sonucu bulunamadı.\n"}
+    vault_root = validate_vault_root(vault)
+    start, end = _recap_window(days=days, since=since, until=until)
+    proj_fold = normalize_turkish(project) if project else ""
+
+    receipts_dir = vault_root / "Sonuçlar"
+    collected: list[tuple[datetime, dict[str, Any]]] = []
+    if receipts_dir.is_dir() and is_safe_vault_file(vault_root, receipts_dir):
+        for path in receipts_dir.glob("*.md"):
+            if not is_safe_vault_file(vault_root, path):
+                continue
+            try:
+                fm, body = parse_note(path.read_text(encoding="utf-8-sig"))
+            except OSError:
+                continue
+            created = _parse_iso(str(fm.get("created_at") or ""))
+            if created is None or not (start <= created < end):
+                continue
+            item_proj = str(fm.get("project") or "")
+            if proj_fold and normalize_turkish(item_proj) != proj_fold:
+                continue
+            summary_lines = [
+                ln.strip()
+                for ln in body.splitlines()
+                if ln.strip() and not ln.startswith("#") and not ln.startswith("**Sıradaki") and not ln.startswith("**Kaynak")
+            ]
+            collected.append(
+                (
+                    created,
+                    {
+                        "path": f"Sonuçlar/{path.name}",
+                        "project": item_proj or "Genel",
+                        "created_at": str(fm.get("created_at") or ""),
+                        "summary": summary_lines[0] if summary_lines else path.stem,
+                        "next": str(fm.get("next") or ""),
+                    },
+                )
+            )
+
+    collected.sort(key=lambda pair: (pair[0], pair[1]["path"]), reverse=True)
+    items = [entry for _, entry in collected[:limit]]
+
+    lines = [f"# Son İşler ({start.astimezone().strftime('%Y-%m-%d')} – {(end - timedelta(seconds=1)).astimezone().strftime('%Y-%m-%d')})"]
+    if not items:
+        lines.append("\nKayıtlı iş sonucu bulunamadı.")
+    else:
+        for item in items:
+            nxt = f" → Sıradaki: {item['next']}" if item["next"] else ""
+            lines.append(f"- [{item['project']}] {item['summary']}{nxt} (`{item['path']}`)")
+    return {"status": "OK", "days": days or 7, "count": len(items), "receipts": items, "text": "\n".join(lines) + "\n"}
+
+
+def _decode_for_secret_scan(raw_bytes: bytes) -> str:
+    if raw_bytes.startswith((b"\xff\xfe", b"\xfe\xff")) or b"\x00" in raw_bytes[:512]:
+        return raw_bytes.decode("utf-16", errors="ignore")
+    return raw_bytes.decode("utf-8", errors="ignore")
+
+
+def vault_yakala(
+    vault: str | Path,
+    action: str,
+    value: str | None = None,
+    *,
+    note: str | None = None,
+    include_all: bool = False,
+) -> dict[str, Any]:
+    """Inbox workflow adapted to v2 ``Gelen/`` and ``Bilgi/`` folders (no emojis)."""
+    vault_root = validate_vault_root(vault)
+    if action == "ekle":
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError("Nothing to capture")
+        raw = value.strip()
+        candidate = Path(raw).expanduser()
+        now_local = _local_now()
+        copied_target: Path | None = None
+        if "\n" not in raw and len(raw) < 1000 and candidate.is_file():
+            if candidate.stat().st_size > _FILE_LIMIT:
+                raise ValueError("File is larger than 50 MB")
+            raw_bytes = candidate.read_bytes()[:_SCAN_BYTES_LIMIT]
+            validate_note_content_safe(_decode_for_secret_scan(raw_bytes))
+            validate_note_content_safe(candidate.name)
+
+            att_dir = vault_root / "Gelen" / "Ekler"
+            att_dir.mkdir(parents=True, exist_ok=True)
+            safe_stem = _slug(candidate.stem, limit=80)
+            safe_suffix = candidate.suffix[:16]
+            target = att_dir / f"{safe_stem}{safe_suffix}"
+            counter = 2
+            while target.exists():
+                target = att_dir / f"{safe_stem}-{counter}{safe_suffix}"
+                counter += 1
+            shutil.copy2(candidate, target)
+            copied_target = target
+            kind = "dosya"
+            source_label = target.name
+            body = f"![[{target.name}]]\n"
+        else:
+            if len(raw) > _TEXT_LIMIT:
+                raise ValueError("Text is longer than 100,000 characters")
+            validate_note_content_safe(raw)
+            kind = "baglanti" if _URL_RE.match(raw) else "metin"
+            source_label = raw if kind == "baglanti" else raw.splitlines()[0]
+            body = raw + "\n"
+
+        stem = f"{now_local.strftime('%Y-%m-%d-%H%M%S')}-{_slug(source_label)}"
+        fm = {
+            "type": "inbox",
+            "kind": kind,
+            "source": source_label.replace("\n", " ")[:300],
+            "captured_at": now_local.isoformat(timespec="seconds"),
+            "status": "bekliyor",
+        }
+        try:
+            for counter in range(1, 50):
+                suffix = "" if counter == 1 else f"-{counter}"
+                rel_path = f"Gelen/{stem}{suffix}.md"
+                try:
+                    res = note_create(vault_root, rel_path, body, frontmatter=fm)
+                    return {"status": "CAPTURED", "item": Path(res["path"]).name, "path": res["path"]}
+                except NoteExistsError:
+                    continue
+            raise RuntimeError("Could not allocate unique inbox filename")
+        except Exception:
+            if copied_target is not None:
+                copied_target.unlink(missing_ok=True)
+            raise
+
+    if action == "liste":
+        inbox_dir = vault_root / "Gelen"
+        items: list[dict[str, Any]] = []
+        if inbox_dir.is_dir() and is_safe_vault_file(vault_root, inbox_dir):
+            for path in sorted(inbox_dir.glob("*.md")):
+                if not is_safe_vault_file(vault_root, path):
+                    continue
+                try:
+                    fm, _ = parse_note(path.read_text(encoding="utf-8-sig"))
+                except OSError:
+                    continue
+                status = str(fm.get("status") or "bekliyor")
+                if not include_all and status != "bekliyor":
+                    continue
+                items.append(
+                    {
+                        "item": path.name,
+                        "kind": fm.get("kind"),
+                        "source": fm.get("source"),
+                        "captured_at": fm.get("captured_at"),
+                        "status": status,
+                    }
+                )
+        return {"status": "OK", "items": items, "count": len(items)}
+
+    if action == "bitti":
+        item_name = (value or "").strip()
+        if not item_name or "/" in item_name or "\\" in item_name:
+            raise ValueError("Provide the inbox item filename in Gelen/")
+        rel_path = f"Gelen/{item_name}"
+        current = note_read(vault_root, rel_path)
+        updates: dict[str, Any] = {
+            "status": "işlendi",
+            "processed_at": _local_now().isoformat(timespec="seconds"),
+        }
+        if note:
+            validate_note_content_safe(note)
+            clean_target = re.sub(r"\.md$", "", note.strip(), flags=re.IGNORECASE)
+            updates["note"] = f"[[{clean_target}]]"
+        note_edit(vault_root, rel_path, expected_hash=current["sha256"], frontmatter_updates=updates)
+        return {"status": "DONE", "item": item_name, "path": rel_path}
+
+    if action == "pano":
+        from brain_eleven.runtime.yakala import read_clipboard
+
+        try:
+            res = vault_yakala(vault_root, "ekle", read_clipboard())
+        except Exception as exc:
+            log_path = state_dir_for_vault(vault_root) / "last-yakala.json"
+            log_path.parent.mkdir(parents=True, exist_ok=True)
+            log_path.write_text(json.dumps({"status": "FAILED", "error": type(exc).__name__}), encoding="utf-8")
+            raise
+        return res
+
+    if action == "kur":
+        command = f'{sys.executable} -m brain_eleven --vault "{vault_root}" yakala pano'
+        if os.name != "nt":
+            return {"status": "MANUAL", "command": command}
+        from brain_eleven.runtime.yakala import install_shortcut
+
+        return install_shortcut(vault_root)
+
+    raise ValueError(f"Unsupported yakala action: {action}")
