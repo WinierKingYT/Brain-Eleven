@@ -1,117 +1,87 @@
-"""One-command real-use measurement (roadmap steps 1-9 evidence).
-
-Runs the read-only reports the roadmap relies on against this vault and
-keeps a dated snapshot, so each measurement day is one command and the
-results can be compared over time:
-
-- capture: the capture gap audit gate (steps 1-3) since ``since``
-- review_noise: review candidates created since ``since`` by reason (step 4)
-- staleness: the current stale_candidate scan (step 6)
-- bootstrap: old vs distinct SessionStart slots per project (step 9)
-
-Nothing canonical is written; the snapshot goes to
-``runtime/measurements/<timestamp>.json`` and holds counts and ids only.
-"""
+"""One-command v2 vault & hook metrics snapshot (saved outside the vault)."""
 
 from __future__ import annotations
 
 from collections import Counter
+from contextlib import closing
 from datetime import datetime, timezone
+import json
+import os
 from pathlib import Path
+import sqlite3
+from typing import Any
 
-from .storage import RuntimeConfig, read_json, write_json, now
-
-def default_since(vault):
-    """The last native install time: measurements start where the current code started."""
-    manifest = read_json(RuntimeConfig(vault).root / 'installation.json', {}) or {}
-    times = [c.get('installed_at') for c in (manifest.get('clients') or {}).values() if isinstance(c, dict)]
-    times = [t for t in times if isinstance(t, str) and t]
-    return max(times) if times else None
-
-
-def _review_since(vault, since):
-    from .review import ReviewStore
-    by_reason, by_status = Counter(), Counter()
-    for item in ReviewStore(vault)._items():
-        if not isinstance(item, dict) or (since and str(item.get('created_at', '')) < since):
-            continue
-        by_reason[str(item.get('reason'))] += 1
-        by_status[str(item.get('status'))] += 1
-    return {'created_since': dict(by_reason), 'status': dict(by_status), 'total': sum(by_reason.values())}
+from brain_eleven.runtime.token_estimate import ConservativeTokenEstimator
+from brain_eleven.vault.doctor import doctor as vault_doctor
+from brain_eleven.vault.hooks import handle_session_start
+from brain_eleven.vault.index import index_db_path, sync_vault
+from brain_eleven.vault.paths import state_dir_for_vault, validate_vault_root
 
 
-def provenance(vault, since=None):
-    """Where active memories came from: captured and accepted, backfill, /remember, other.
-
-    The 29-September test needs this split: a recalled decision only counts
-    for automatic capture when it came from a conversation, not from a hand
-    written /remember. Counts only, no memory text.
-    """
-    from brain_eleven.memory import MemoryStore
-    from .review import ReviewStore
-
-    reasons = {}
-    for item in ReviewStore(vault)._items():
-        if isinstance(item, dict) and item.get('status') == 'ACCEPTED':
-            candidate_id = item.get('candidate_id') or (item.get('candidate') or {}).get('candidate_id')
-            if candidate_id:
-                reasons[candidate_id] = item.get('reason')
-    active, recent = Counter(), Counter()
-    for memory in MemoryStore(vault).load()['validated_memory']:
-        if str(memory.get('status') or 'active') != 'active':
-            continue
-        source = str(memory.get('source') or '')
-        if source == 'remember':
-            kind = 'remember'
-        elif source == 'worker':
-            reason = reasons.get(str(memory.get('source_id') or '').removeprefix('truth:'))
-            kind = 'backfill_accepted' if reason == 'BACKFILL' else 'captured_accepted' if reason else 'captured_direct'
-        else:
-            kind = 'other'
-        active[kind] += 1
-        if since and str(memory.get('timestamp') or '') >= since:
-            recent[kind] += 1
-    return {'active': dict(active), 'since': dict(recent)}
+def _utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat()
 
 
-def _recall(vault):
-    from .recall_probe import probe
-    try:
-        result = probe(vault)
-    except Exception as exc:  # advisory: a probe failure never blocks a measurement
-        return {'status': 'DEGRADED', 'error': type(exc).__name__}
-    return {'score': result['score'], 'of': result['of'],
-            'in_memory_not_delivered': result['in_memory_not_delivered'],
-            'in_review_queue': result.get('in_review_queue', 0),
-            'by_question': {r['id']: r['status'] for r in result['results']}}
+def measure(
+    vault: str | Path,
+    *,
+    home: str | Path | None = None,
+    project_root: str | Path | None = None,
+    save: bool = True,
+) -> dict[str, Any]:
+    """Collect read-only size, token, quality, and hook latency metrics for a v2 vault."""
+    vault_root = validate_vault_root(vault)
+    state_dir = state_dir_for_vault(vault_root)
+    sync_vault(vault_root)
+    db_path = index_db_path(vault_root)
 
+    by_folder: Counter[str] = Counter()
+    by_type: Counter[str] = Counter()
+    total_notes = 0
+    if db_path.is_file():
+        with closing(sqlite3.connect(os.fspath(db_path), timeout=5.0)) as conn:
+            conn.row_factory = sqlite3.Row
+            for row in conn.execute("SELECT rel_path, note_type FROM notes"):
+                total_notes += 1
+                folder = str(row["rel_path"]).split("/", 1)[0]
+                by_folder[folder] += 1
+                by_type[str(row["note_type"] or "untyped")] += 1
 
-def measure(vault, *, since=None, claude_home=None, codex_home=None, save=True):
-    from .capture_gap_audit import _parse_since, audit, verdict
-    from .bootstrap_selectivity_report import compare
-    from .staleness import scan
+    companion_sizes: dict[str, int] = {}
+    for rel in ("Companion/Core.md", "Companion/Kurallar.md", "Companion/Last-Session.md", "Companion/Threads.md"):
+        p = vault_root / rel
+        companion_sizes[rel] = len(p.read_text(encoding="utf-8-sig")) if p.is_file() else 0
 
-    since = since or default_since(vault)
-    home = Path.home()
-    capture = audit(Path(vault), Path(claude_home or home / '.claude'), since=_parse_since(since),
-                    codex_home=Path(codex_home or home / '.codex'), clients=('claude', 'codex'))
-    capture['verdict'] = verdict(capture, min_projects=2, min_sessions=20,
-                                 require_clients=('claude', 'codex'), min_client_sessions=5)
-    stale = scan(vault)
-    result = {
-        'measured_at': now(), 'since': since,
-        'capture': {key: capture[key] for key in ('verdict', 'totals', 'clients', 'dead_letter_error_codes',
-                                                  'bootstrap_receipts', 'projects_with_sessions')},
-        'review_noise': _review_since(vault, since),
-        'staleness': {'references_checked': stale['references_checked'],
-                      'stale_candidates': len(stale['stale_candidates'])},
-        'bootstrap': compare(vault),
-        'recall_probe': _recall(vault),
-        'memory_provenance': provenance(vault, since),
+    ss = handle_session_start(vault_root, {"session_id": "measure-snapshot", "cwd": str(project_root or "")})
+    ss_text = (ss.get("hookSpecificOutput") or {}).get("additionalContext", "") or ""
+    ss_est = ConservativeTokenEstimator().estimate(ss_text)
+
+    doc = vault_doctor(vault_root, home=home)
+    last_hook = {}
+    lh_path = state_dir / "last-hook.json"
+    if lh_path.is_file():
+        try:
+            last_hook = json.loads(lh_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            last_hook = {}
+
+    result: dict[str, Any] = {
+        "measured_at": _utc_now(),
+        "vault": str(vault_root),
+        "doctor_status": doc["status"],
+        "notes": {"total": total_notes, "by_folder": dict(by_folder), "by_type": dict(by_type)},
+        "index_bytes": db_path.stat().st_size if db_path.is_file() else 0,
+        "companion_chars": companion_sizes,
+        "session_start": {"chars": len(ss_text), "tokens_estimate": ss_est.count},
+        "quality": doc["quality"],
+        "last_hook": last_hook,
     }
+
     if save:
-        stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')
-        path = RuntimeConfig(vault).root / 'measurements' / f'{stamp}.json'
-        write_json(path, result)
-        result['saved_to'] = str(path)
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        out_path = state_dir / "measurements" / f"{stamp}.json"
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        result["saved_to"] = str(out_path)
+
     return result

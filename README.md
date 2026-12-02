@@ -1,107 +1,64 @@
-# Brain-Eleven
+# Brain-Eleven v2
 
-Eleven'in yerel ikinci beyni. Claude Code ve Codex oturumlarını hook'larla
-yakalar, oturumlardan karar ve dersleri çıkarır, sahibin onayından geçenleri
-hafızaya yazar ve her yeni oturumda/istemde ilgili hafızayı bağlama ekler.
+Obsidian-first **Markdown second brain** for Claude Code, built strictly on the Python >=3.11 standard library with an out-of-vault SQLite inverted index, locked SHA-256 safe writes, and fail-open hooks.
 
-## Ne yapar
+> Legacy v1.5 (FastAPI service + `MemoryStore` + approval queue) is preserved under git tag `v1.5-final`.
 
-- **Yakalama:** `SessionStart`, `UserPromptSubmit`, `Stop`, `SessionEnd`
-  hook'ları oturum dökümlerini kuyruğa alır. Ana kaynak, oturum özetlerindeki
-  hata/çözüm maddeleri ve sahibin açık kararlarıdır. Yapıştırılan çıktı,
-  belge ve harness mesajları sahip sözü sayılmaz.
-- **Ayıklama:** Kurallar ve yerel model kuyruktaki çöpü eler; kalanlar
-  inceleme ekranına (`review`) ya da `digest` özetine düşer. Kişi onayı
-  olmadan yazılan kayıtlar 14 gün deneme süresinde izlenir.
-- **Hatırlama:** Her istemde uygun hafızalar yerel embedding ile kısa
-  listeye alınır, cross-encoder ile sıralanır (~1 sn). Başka projelerin en
-  ilgili 3 karar/dersi kaynak etiketiyle eklenebilir (`cross-project ON`).
-- **Seni tanıma:** `🔮 Companion/Core.md` (kim olduğun, nasıl çalışmak
-  istediğin) ve `Kurallar.md` (ajanı düzelttiğinde eklenen kurallar) her
-  oturumun başında bağlama girer.
-- **Proje çalışması:** `project add` bir klasörü yakalamaya kaydeder,
-  `study` bir projeyi ya da GitHub reposunu okuyup karar/ders önerir.
+## Core Principles
 
-## Kurulum
+- **Obsidian-first, Markdown is the single source of truth:** Every note, decision, concept, task, receipt, inbox item, and companion card lives in plain `.md` files with YAML frontmatter.
+- **Zero hidden files inside the vault:** SQLite `index.sqlite`, file locks, crash-recovery intents, hook session caches, fallback cards, installation manifests, and project mappings live outside the vault (`~/.brain-eleven/state/<digest>/` or `BRAIN_ELEVEN_STATE_DIR/<digest>/`, with `~/.brain-eleven/vault.json` storing the default vault path).
+- **Pure Python stdlib core:** No runtime `pip install` needed. Requires Python 3.11+.
+- **Locked + hash-checked writes:** Cross-process locks (`msvcrt.locking` on Windows, `fcntl.flock` on POSIX), expected SHA-256 verification before edits, crash intent logs, and secret rejection before writing.
+- **Fail-open hooks:** Hook events (`SessionStart`, `UserPromptSubmit`, `PreCompact`, `Stop`, `SessionEnd`, `SubagentStart`, `PostToolUse`, `UserPromptExpansion`) budget context and never crash or block a Claude Code session.
 
-Windows'ta tek komut (depoyu indirir, bağımlılıkları ve hook'ları kurar,
-`doctor` çalıştırır):
+## Vault Layout
+
+- `Companion/` — `Core.md`, `Kurallar.md`, `Last-Session.md`, `Threads.md`
+- `Projeler/` — Per-project rules, decisions, and notes (`Projeler/<proje>/...`)
+- `Bilgi/` — `index.md`, `Kavramlar/`, `Bağlantılar/`, `Standartlar/`
+- `Görevler/` — Active and completed Markdown task notes (`gorev-XXXX`)
+- `Sonuçlar/` — Work outcome receipts (`YYYY-MM-DD-HHMMSS-<slug>.md`)
+- `Günlük/` — Daily summary Markdown logs (`YYYY-MM-DD.md`)
+- `Gelen/` — Quick capture (`YYYY-MM-DD-HHMMSS-<slug>.md`) + attachments (`Ekler/`)
+- `Arşiv/` — Archived notes and compacted Companion sections (`Arşiv/Last-Session-YYYY-MM.md`, `Arşiv/Threads-YYYY-MM.md`)
+
+## Quick Start
 
 ```powershell
-git clone https://github.com/WinierKingYT/Brain-Eleven.git; powershell -ExecutionPolicy Bypass -File Brain-Eleven\kur.ps1
+# 1. Initialize a v2 vault (or upgrade an existing directory)
+python -m brain_eleven init-vault C:\path\to\Brain-Eleven-Kasa
+
+# 2. Enroll current repo (optional)
+python -m brain_eleven --vault C:\path\to\Brain-Eleven-Kasa project add .
+
+# 3. Install Claude Code hooks & Turkish v2 skills (additive, reversible)
+python -m brain_eleven --vault C:\path\to\Brain-Eleven-Kasa install
+
+# 4. Verify vault, index, note quality, and installation
+python -m brain_eleven --vault C:\path\to\Brain-Eleven-Kasa doctor
 ```
 
-Güncelleme de tek komut; yerel değişiklik varsa durur, hafıza ve ayarlara
-dokunmaz, eski servisi durdurur (sıradaki oturum yenisini başlatır), sonunda
-geri alma komutunu yazar:
+When running skills from outside the Brain-Eleven repo, install editable once (`pip install --no-build-isolation --no-deps -e .`) or add the repo path to user site-packages (Stage 7 `.\kur.ps1` automates Windows setup and `-Guncelle`).
+
+## CLI Highlights
+
+- **Vault & search:** `init-vault`, `sync [--force]`, `context <query>`, `karne`
+- **Safe note I/O:** `note-read <path>`, `note-create <path>`, `note-edit <path> --expected-hash <sha256>`
+- **Tasks & records:** `task-create`, `task-update --expected-revision <n>`, `receipt`, `learn`, `recap`, `yakala` (`ekle|pano|liste|bitti|kur`), `companion-compact`
+- **Installation & health:** `install`, `uninstall`, `doctor`, `recall-probe`, `measure`, `project add`
+
+## Skills Installed (`~/.claude/skills/`)
+
+- `beyin` — Search, read, write, link, task, receipt, learn, recap, and `companion-compact` via Brain-Eleven CLI
+- `beyin-doktor` — Run health diagnostics and resolve broken links, stale drafts, conflicts, or oversized Companion files
+- `beyin-guncelle` — Check, pull, and verify Brain-Eleven git repo updates (and roll back cleanly)
+- `beyin-yakala` — Quick capture text, links, clipboard, or files into `Gelen/YYYY-MM-DD-HHMMSS-<slug>.md`
+
+## Tests & Notices
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File kur.ps1 -Guncelle
-```
-
-Sonra her proje için bir kez:
-
-```bash
-python -m brain_eleven --vault <vault> project add <proje-klasörü>
-```
-
-Başka işletim sisteminde `kur.ps1`'in yaptığı üç adım elle çalıştırılır:
-
-```bash
-pip install -r requirements.txt
-python -m brain_eleven --vault <vault> install                  # hook'ları kurar
-python -m brain_eleven --vault <vault> doctor
-```
-
-Kararlı sürümler `v1.0.0` gibi etiketlenir. Her sürümün GitHub sayfasında
-kaynak arşivi ve `SHA256SUMS` dosyası bulunur; arşivi elle indirirsen
-`Get-FileHash <arşiv> -Algorithm SHA256` çıktısını o dosyayla karşılaştır.
-
-Yeni kurulum doğrudan `ACTIVE` modda başlar ve her yakalanan hafıza sahibin
-onayına düşer (`approval ON`). Eski kurulumlar `SHADOW`'dan şu komutla çıkar:
-
-```bash
-python -m brain_eleven --vault <vault> rollout ACTIVE
-```
-
-## Günlük kullanım
-
-`install` Claude Code'a üç skill de kurar (`~/.claude/skills/`): **beyin**
-("hatırla", "ne biliyoruz", "son işler"), **beyin-doktor** (bir şey
-çalışmıyorsa), **beyin-guncelle** ("beynimi güncelle", geri alma), **beyin-yakala** ("yakalananları işle"). İki komut
-da kurulur (`~/.claude/commands/`): `/remember` (tek bir kaydı elle yaz) ve `/study`. Komut
-ezberlemek yerine ajana söylemek yeterli. Değiştirdiğin bir skill ya da komut
-dosyasının üstüne yazılmaz.
-
-| Komut | Ne işe yarar |
-|---|---|
-| `doctor` | Kurulum ve hook sağlığı |
-| `review` | Onay bekleyen hafızalar (tarayıcıda) |
-| `digest` | Günün en değerli adayları |
-| `decide --accept <id> … --reject <id> …` | Sahibin sohbette söylediği kararı uygular (ajan çalıştırır; kayıt deneme süresinde kalır) |
-| `recap --days 7` | Son günlerin oturumları ve yeni hafızaları (model çağırmaz; `--since/--until YYYY-AA-GG`, `--project`) |
-| `receipt "<ne bitti>" --next … --source …` | İş sonucu kaydı (ajan yazar; recap ve oturum başında görünür) |
-| `yakala ekle <URL\|dosya\|metin>` / `liste` / `kur` | Gelen kutusuna at (`📥 Gelen/`); Windows'ta `kur` Ctrl+Alt+B kısayolunu ekler. İşlemek için ajana "yakalananları işle" de. |
-| `profile [normal\|economical\|manual\|map]` | Bağlam tüketimi: normal (oturum başı + her istem), ekonomik (yalnız oturum başı, en çok 2000 karakter), manuel (hiç), harita (`map`: oturum başında kayıt metni yerine konu notlarının listesi; istem anı aynen). Yakalama her modda sürer. |
-| `project add <klasör>` | Projeyi yakalamaya kaydet |
-| `study <klasör veya repo>` | Projeden karar/ders çıkar |
-| `notes` | Hafızanın okunur notlarını şimdi yeniden yaz (`🔮 Companion/Hafıza/`; servis değişince kendisi de yeniler). Konusu olan kayıtlar `Hafıza/<proje>/<konu>.md` notuna gider, proje notu konulara bağlantı verir |
-| `recall-probe` | 5 soruluk hatırlama testi. Varsayılan yalnız oturum başı bağlamını ölçer (12 yer); gerçek kullanım için `--mode prompt` (oturum başı + istem anı) |
-| `measure` | Gerçek kullanım ölçümü |
-| `why <id>` | Bu hafıza nereden geldi: kaynak rolü, onay, döküm hâlâ varsa asıl mesaj |
-| `karne` | Model karnesini yazdır (kendi iş emrini kuran araçlar için, ör. `/orchestrate`) |
-| `topic` / `topic "<konu>" <id> …` | Konuları ve konusuz kayıtları listele / kayıtlara konu adı ver (içerik değişmez). Adı `Model karnesi` ile başlayan konu (`Model karnesi - Opus 5.5`) model karnesidir: o modelin tekrarlayan hataları her projede, her oturumun ve alt ajanın başında verilir. `Skill - <skill adı>` konusu (`Skill - minecraft-armor`) o skill'in "neden" notudur: skill açıldığı anda ajana verilir (yalnız Claude) |
-| `retire <id>` | Bir hafızayı iptal et (silmeden) |
-| `close-milestone` | Projenin açık kilometre taşını tamamlandı say; oturum başındaki durum satırı onu göstermeyi bırakır |
-
-Tüm komutlar: `python -m brain_eleven --help`.
-
-## Geliştirme
-
-```bash
-pip install pytest
 python -m pytest tests -q
 ```
 
-Mimari: [ARCHITECTURE.md](ARCHITECTURE.md). Durum ve sıradaki işler:
-[NEXT.md](NEXT.md).
+Third-party attributions (including MIT-licensed patterns adapted from `avenoxai/avenoxbeyin`) are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
