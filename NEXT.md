@@ -3,7 +3,13 @@
 Tek durum dosyası. Her oturum sonunda en üste 2–3 satır eklenir; eskiyen
 satırlar silinir. Kontrat, rapor ya da inceleme dosyası açılmaz.
 
-## Şu an (2026-11-15)
+## Şu an (2026-12-02)
+
+- **v2 1. Aşama (Hazırlık) tamamlandı:** `master` (`2403553`) üzerine `v1.5-final`
+  etiketi atıldı, `v2` dalı açıldı, `THIRD_PARTY_NOTICES.md` (`avenoxbeyin` MIT)
+  ve `v2` CI iş akışları eklendi. Ölçüm: `pytest tests -q` → 1357 geçti, 4 atlandı.
+
+## Önceki (2026-11-15)
 
 - **v1.5 kapandı (PR #109–#115): proje, ajanın bağlam penceresi olsun.** Oturum
   kartı sıkıştırma özetinden kalınan yeri tutuyor; sıkıştırmadan sonra bağlam
