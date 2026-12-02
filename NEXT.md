@@ -5,6 +5,12 @@ satırlar silinir. Kontrat, rapor ya da inceleme dosyası açılmaz.
 
 ## Şu an (2026-12-02)
 
+- **v2 2. Aşama (Kasa ve İndeks) tamamlandı:** `brain_eleven/vault/` paketi
+  (yalnız Python standart kütüphanesi: numarasız klasör düzeni, YAML/JSON
+  frontmatter, dış SQLite indeks, Türkçe normalizasyon/önek araması, gizlilik
+  ve sır süzgeci) ve `init-vault`/`sync`/v2 `context` CLI eklendi. Ölçüm:
+  `test_v2_vault_index.py` + yol güvenliği 30/30 geçti (tam paket 1364+4 atlandı
+  düzeltme öncesi; CI tam koşu PR'da).
 - **v2 1. Aşama (Hazırlık) tamamlandı:** `master` (`2403553`) üzerine `v1.5-final`
   etiketi atıldı, `v2` dalı açıldı, `THIRD_PARTY_NOTICES.md` (`avenoxbeyin` MIT)
   ve `v2` CI iş akışları eklendi. Ölçüm: `pytest tests -q` → 1357 geçti, 4 atlandı.
