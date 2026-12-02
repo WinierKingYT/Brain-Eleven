@@ -265,3 +265,81 @@ def test_launcher_fail_open_on_invalid_vault_and_stdin(monkeypatch, capsys):
     assert launcher_main(["--vault", "", "--event", "SessionStart"]) == 0
     assert json.loads(capsys.readouterr().out) == {}
 
+
+def test_install_migrates_unmodified_v15_hooks_skills_and_commands_while_preserving_user_edits(isolated_env):
+    import hashlib
+
+    vault, home, tmp = isolated_env
+    settings = home / ".claude" / "settings.json"
+    settings.parent.mkdir(parents=True, exist_ok=True)
+    codex_hooks = home / ".codex" / "hooks.json"
+    codex_hooks.parent.mkdir(parents=True, exist_ok=True)
+    commands_dir = home / ".claude" / "commands"
+    commands_dir.mkdir(parents=True, exist_ok=True)
+    skills_dir = home / ".claude" / "skills"
+
+    def _sha(text: str) -> str:
+        return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+    v15_ss = {"hooks": [{"type": "command", "command": "pythonw", "args": ["--vault", "old", "--event", "SessionStart"], "timeout": 3}]}
+    v15_codex = {"hooks": [{"command": "pythonw old --client codex --event SessionStart", "timeout": 3}]}
+    user_hook = {"hooks": [{"type": "command", "command": "echo orchestrate", "timeout": 10}]}
+    settings.write_text(json.dumps({"hooks": {"SessionStart": [user_hook, v15_ss]}}), encoding="utf-8")
+    codex_hooks.write_text(json.dumps({"hooks": {"SessionStart": [v15_codex]}}), encoding="utf-8")
+
+    skill_manifest: dict[str, dict[str, str]] = {}
+    for name in SKILLS:
+        old_text = f"# Legacy v1.5 {name}"
+        skill_path = skills_dir / name / "SKILL.md"
+        skill_path.parent.mkdir(parents=True, exist_ok=True)
+        if name == "beyin-doktor":
+            skill_path.write_text("kullanıcı özelleştirdi", encoding="utf-8")
+        else:
+            skill_path.write_text(old_text, encoding="utf-8")
+        skill_manifest[name] = {"path": str(skill_path), "sha256": _sha(old_text)}
+
+    rem_text = "legacy remember command"
+    rem_path = commands_dir / "remember.md"
+    rem_path.write_text(rem_text, encoding="utf-8")
+    study_orig = "legacy study command"
+    study_path = commands_dir / "study.md"
+    study_path.write_text("kullanıcı study düzenledi", encoding="utf-8")
+
+    legacy_manifest = tmp.parent / "legacy_install.json"
+    legacy_manifest.write_text(
+        json.dumps(
+            {
+                "clients": {
+                    "claude": {"entries": {"SessionStart": v15_ss}},
+                    "codex": {"path": str(codex_hooks), "entries": {"SessionStart": v15_codex}},
+                },
+                "skills": skill_manifest,
+                "commands": {
+                    "remember": {"path": str(rem_path), "sha256": _sha(rem_text)},
+                    "study": {"path": str(study_path), "sha256": _sha(study_orig)},
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    res = install(vault, home=home, set_default=False, legacy_manifest=legacy_manifest)
+    assert sorted(res["skills"]) == ["beyin", "beyin-guncelle", "beyin-yakala"]
+    assert res["skills_skipped_modified"] == ["beyin-doktor"]
+    assert res["legacy_v15_commands_removed"] == ["remember"]
+
+    assert (skills_dir / "beyin" / "SKILL.md").read_text(encoding="utf-8") != "# Legacy v1.5 beyin"
+    assert (skills_dir / "beyin-doktor" / "SKILL.md").read_text(encoding="utf-8") == "kullanıcı özelleştirdi"
+    assert not rem_path.exists()
+    assert study_path.read_text(encoding="utf-8") == "kullanıcı study düzenledi"
+
+    updated_settings = json.loads(settings.read_text(encoding="utf-8"))
+    ss_list = updated_settings["hooks"]["SessionStart"]
+    assert user_hook in ss_list
+    assert v15_ss not in ss_list
+    assert len(ss_list) == 2
+
+    updated_codex = json.loads(codex_hooks.read_text(encoding="utf-8"))
+    assert updated_codex["hooks"] == {}
+
+

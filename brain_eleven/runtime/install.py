@@ -114,12 +114,35 @@ def _write_owned(targets: dict[str, tuple[Path, str]], previous: dict[str, tuple
     return written, skipped
 
 
-def install_skills(vault: str | Path, home: str | Path | None, previous: dict[str, str | None]) -> tuple[dict[str, Any], list[str]]:
+def install_skills(
+    vault: str | Path,
+    home: str | Path | None,
+    previous: dict[str, str | tuple[str | None, ...] | None],
+) -> tuple[dict[str, Any], list[str]]:
     root = (Path(home) if home else Path.home()) / ".claude" / "skills"
+    normalized = {name: (value if isinstance(value, tuple) else (value,)) for name, value in previous.items()}
     return _write_owned(
         {name: (root / name / "SKILL.md", render_skill(name, vault)) for name in SKILLS},
-        {name: (value,) for name, value in previous.items()},
+        normalized,
     )
+
+
+def _load_legacy_v15_manifest(
+    home: str | Path | None,
+    legacy_manifest: str | Path | None = None,
+) -> dict[str, Any]:
+    """Load recorded hashes/entries from the previous v1.5 installation if present."""
+    if legacy_manifest is not None:
+        path = Path(legacy_manifest)
+    elif home is None:
+        path = Path(__file__).resolve().parents[2] / ".brain-eleven" / "runtime" / "installation.json"
+    else:
+        return {}
+    try:
+        data = _read_json(path, {})
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
 
 
 def uninstall_skills(recorded: dict[str, Any]) -> list[str]:
@@ -200,6 +223,7 @@ def install(
     home: str | Path | None = None,
     clients: tuple[str, ...] = ("claude",),
     set_default: bool = True,
+    legacy_manifest: str | Path | None = None,
 ) -> dict[str, Any]:
     """Initialize v2 vault & out-of-vault state, then install Claude Code hooks and v2 skills."""
     vault_root = validate_vault_root(vault)
@@ -214,6 +238,9 @@ def install(
         if not isinstance(before, dict):
             raise ValueError("Invalid client configuration")
         before_docs[client] = before
+
+    legacy = _load_legacy_v15_manifest(home, legacy_manifest)
+    legacy_clients = legacy.get("clients") if isinstance(legacy.get("clients"), dict) else {}
 
     init_vault(vault_root)
     if set_default:
@@ -254,6 +281,9 @@ def install(
             additions["PostToolUse"]["matcher"] = "Skill"
             old = manifest["clients"].get(client, {})
             cleaned = remove_owned(before, old)
+            legacy_client = legacy_clients.get(client)
+            if isinstance(legacy_client, dict):
+                cleaned = remove_owned(cleaned, legacy_client)
             plans.append((client, path, before, additions, merge_hooks(cleaned, additions)))
 
         for client, path, before, entries, after in plans:
@@ -277,13 +307,63 @@ def install(
             manifest["clients"][client]["owned_entries"] = [entries]
             _write_json(manifest_path, manifest)
 
+        legacy_codex = legacy_clients.get("codex")
+        if isinstance(legacy_codex, dict):
+            codex_path = (
+                (Path(home) / ".codex" / "hooks.json")
+                if home is not None
+                else (Path(legacy_codex["path"]) if isinstance(legacy_codex.get("path"), str) and legacy_codex["path"] else None)
+            )
+            if codex_path and codex_path.is_file():
+                with file_lock(codex_path):
+                    try:
+                        cur_codex = _read_json(codex_path, {})
+                    except (OSError, ValueError):
+                        cur_codex = {}
+                    if isinstance(cur_codex, dict):
+                        cleaned_codex = remove_owned(cur_codex, legacy_codex)
+                        if cleaned_codex != cur_codex:
+                            _write_json(codex_path, cleaned_codex)
+
         skills: dict[str, Any] = {}
         skipped: list[str] = []
+        removed_cmds: list[str] = []
         if "claude" in clients:
-            previous = {name: item.get("sha256") for name, item in (manifest.get("skills") or {}).items() if isinstance(item, dict)}
+            legacy_skills = legacy.get("skills") if isinstance(legacy.get("skills"), dict) else {}
+            previous: dict[str, tuple[str | None, ...]] = {}
+            for name in SKILLS:
+                hashes: list[str] = []
+                cur_item = (manifest.get("skills") or {}).get(name)
+                if isinstance(cur_item, dict) and isinstance(cur_item.get("sha256"), str):
+                    hashes.append(cur_item["sha256"])
+                leg_item = legacy_skills.get(name)
+                if isinstance(leg_item, dict) and isinstance(leg_item.get("sha256"), str):
+                    hashes.append(leg_item["sha256"])
+                if hashes:
+                    previous[name] = tuple(hashes)
             skills, skipped = install_skills(vault_root, home, previous)
             manifest["skills"] = {**(manifest.get("skills") or {}), **skills}
             _write_json(manifest_path, manifest)
+
+            legacy_cmds = legacy.get("commands") if isinstance(legacy.get("commands"), dict) else {}
+            for cmd_name, cmd_item in legacy_cmds.items():
+                if not isinstance(cmd_item, dict):
+                    continue
+                raw_cmd_path = cmd_item.get("path")
+                expected_sha = cmd_item.get("sha256")
+                if not isinstance(raw_cmd_path, str) or not isinstance(expected_sha, str) or not raw_cmd_path:
+                    continue
+                cmd_path = (
+                    (Path(home) / ".claude" / "commands" / Path(raw_cmd_path).name)
+                    if home is not None
+                    else Path(raw_cmd_path)
+                )
+                try:
+                    if cmd_path.is_file() and _sha(cmd_path.read_text(encoding="utf-8")) == expected_sha:
+                        cmd_path.unlink()
+                        removed_cmds.append(str(cmd_name))
+                except (OSError, UnicodeDecodeError):
+                    continue
 
     return {
         "status": "INSTALLED",
@@ -294,6 +374,7 @@ def install(
         "hook_trust": "CLIENT_REVIEW_REQUIRED",
         "skills": sorted(skills),
         "skills_skipped_modified": skipped,
+        "legacy_v15_commands_removed": sorted(removed_cmds),
     }
 
 
