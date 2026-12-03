@@ -26,7 +26,7 @@ from brain_eleven.runtime.secret_check import contains_secret
 
 from .compact import _split_sections, companion_compact
 from .frontmatter import parse_note
-from .index import search_notes, sync_vault
+from .index import build_match_excerpt, search_notes, sync_vault
 from .paths import is_safe_vault_file, state_dir_for_vault, validate_vault_root
 from .search_text import meaningful_tokens, normalize_turkish
 from .tasks import list_tasks
@@ -606,7 +606,8 @@ def handle_user_prompt(vault: str | Path, payload: dict[str, Any], *, client: st
     prompt = payload.get("prompt")
     if not isinstance(prompt, str) or not prompt.strip():
         return {}
-    if len(list(dict.fromkeys(meaningful_tokens(prompt)))) < 2:
+    m_tokens = list(dict.fromkeys(meaningful_tokens(prompt)))
+    if len(m_tokens) < 2:
         return {}
     vault_root = validate_vault_root(vault)
     cwd = payload.get("cwd") if isinstance(payload.get("cwd"), str) else None
@@ -636,15 +637,14 @@ def handle_user_prompt(vault: str | Path, payload: dict[str, Any], *, client: st
         sha = hit["sha256"]
         if injected.get(rel_path) == sha:
             continue
-        cleaned_body = _scrub_text(hit["body"])
-        if not cleaned_body:
+        excerpt = build_match_excerpt(hit["body"], m_tokens, max_chars=700)
+        if not excerpt:
             continue
         link_target = re.sub(r"\.md$", "", rel_path, flags=re.IGNORECASE)
         if _is_secret_line(link_target):
             continue
         safe_title = "[redacted]" if _is_secret_line(hit["title"]) else hit["title"]
         header_line = f"### [[{link_target}]] ({safe_title})"
-        excerpt = _fit_text("\n".join(cleaned_body.splitlines()[:10]), 700)
         block = f"{header_line}\n{excerpt}"
 
         sep = 2 if blocks else 0

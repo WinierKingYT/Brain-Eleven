@@ -5,6 +5,7 @@ satırlar silinir. Kontrat, rapor ya da inceleme dosyası açılmaz.
 
 ## Şu an (2026-12-03)
 
+- **G4 — Eşleşen satır odaklı bağlam özetleri (birleşti):** `build_match_excerpt` (`index.py` + `hooks.py`) en iyi eşleşen satırların çevresindeki ±3 satırlık pencereleri birleştirip ilk başlıkla sunar (kısa notlar değişmeden kalır); test 75/75 geçti.
 - **G3 — Stop-word ve gürültü süzgeci (birleşti):** `STOP_WORDS` + `meaningful_tokens` (`search_text.py`), güçlü eşleşme ve min skor (`1.5`) eşiği ile `UserPromptSubmit` istem başı en çok 3 not sınırına çekildi; `recall-probe` 5/5 korunup toplam bağlam 2421 → 1302 karaktere düştü, test 74/74 geçti.
 - **G2 — Proje kapsamı izolasyonu (PR #128 birleşti):** `search_notes` / `build_query_context` artık proje belirtildiğinde yalnız o proje + genel (`Bilgi/`/`Companion/`) + `scope: shared` notlarını döndürür; proje yoksa yalnız genel + `scope: shared` döner; CLI `context --all-projects` ve `write_learning` `scope: shared` eklendi. Ölçüm: G2 1/1, tüm paket 73/73 geçti.
 - **G1 — Proje bazlı devir kartı ve otomatik sıkıştırma (PR #127 birleşti):** `Projeler/<proje>/Last-Session.md` ve `Threads.md` eklendi; `SessionStart` artık en yeni bölümleri sondan okur, 3.000 kar. üstünü `Arşiv/`'e otomatik taşır, `PreCompact` ve `beyin` skill'i proje yoluna uyarlandı. Ölçüm: G1 2/2, tüm paket 72/72 geçti.

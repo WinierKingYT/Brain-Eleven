@@ -501,6 +501,87 @@ def search_notes(
     return results[:limit]
 
 
+def build_match_excerpt(
+    body: str,
+    query_tokens: list[str],
+    *,
+    max_chars: int = 700,
+    window: int = 3,
+    max_windows: int = 2,
+) -> str:
+    """Return secret-scrubbed excerpt centered around the best query-matching lines."""
+    lines = _scrub_secret_lines(body)
+    if not lines or max_chars <= 0:
+        return ""
+    full = "\n".join(lines)
+    if len(full) <= max_chars:
+        return full
+
+    has_heading = lines[0].startswith("# ")
+    start_idx = 1 if has_heading else 0
+    scored: list[tuple[float, int]] = []
+    if query_tokens:
+        for idx in range(start_idx, len(lines)):
+            ln_tokens = tokenize(lines[idx])
+            if not ln_tokens:
+                continue
+            line_score = sum(max((token_matches(qt, dt) for dt in ln_tokens), default=0.0) for qt in query_tokens)
+            if line_score > 0:
+                scored.append((line_score, idx))
+
+    if not scored:
+        excerpt = "\n".join(lines[:8])
+        if len(excerpt) <= max_chars:
+            return excerpt
+        cut = excerpt[: max_chars - 2].rsplit("\n", 1)[0].rstrip()
+        return (cut + "\n…") if len(cut) >= 80 else (excerpt[: max_chars - 1].rstrip() + "…")
+
+    scored.sort(key=lambda pair: (-pair[0], pair[1]))
+    chosen_anchors: list[int] = []
+    for _, idx in scored:
+        if any(abs(idx - anchor) <= window * 2 for anchor in chosen_anchors):
+            continue
+        chosen_anchors.append(idx)
+        if len(chosen_anchors) >= max_windows:
+            break
+
+    def _render_ranges(sel_ranges: list[tuple[int, int]]) -> str:
+        out: list[str] = [lines[0]] if has_heading else []
+        cursor = start_idx
+        for r_start, r_end in sel_ranges:
+            if r_start > cursor:
+                out.append("…")
+            out.extend(lines[r_start:r_end])
+            cursor = r_end
+        if cursor < len(lines):
+            out.append("…")
+        return "\n".join(out)
+
+    best_anchor = chosen_anchors[0]
+    ranges: list[tuple[int, int]] = []
+    for anchor in sorted(chosen_anchors):
+        r_start = max(start_idx, anchor - window)
+        r_end = min(len(lines), anchor + window + 1)
+        if ranges and r_start <= ranges[-1][1] + 1:
+            ranges[-1] = (ranges[-1][0], max(ranges[-1][1], r_end))
+        else:
+            ranges.append((r_start, r_end))
+
+    excerpt = _render_ranges(ranges)
+    if len(excerpt) <= max_chars:
+        return excerpt
+
+    # Keep highest-scoring anchor first by shrinking down to single best window if needed.
+    for w in range(window, -1, -1):
+        single = _render_ranges([(max(start_idx, best_anchor - w), min(len(lines), best_anchor + w + 1))])
+        if len(single) <= max_chars:
+            return single
+    single = _render_ranges([(best_anchor, best_anchor + 1)])
+    if len(single) <= max_chars:
+        return single
+    return lines[best_anchor][: max(0, max_chars - 1)].rstrip() + "…"
+
+
 def build_query_context(
     vault: str | Path,
     query: str,
@@ -512,19 +593,13 @@ def build_query_context(
 ) -> dict[str, Any]:
     """Compile bounded, secret-filtered Markdown excerpts for *query*."""
     hits = search_notes(vault, query, project=project, limit=limit, all_projects=all_projects)
+    q_tokens = list(dict.fromkeys(tokenize(query)))
     lines: list[str] = []
     used_chars = 0
     selected: list[dict[str, Any]] = []
 
     for hit in hits:
-        body_lines = _scrub_secret_lines(hit["body"])
-        excerpt = "\n".join(body_lines[:8])
-        if len(excerpt) > 700:
-            line_cut = excerpt[:700].rsplit("\n", 1)[0].rstrip()
-            if len(line_cut) >= 120:
-                excerpt = line_cut + "\n…"
-            else:
-                excerpt = excerpt[:699].rstrip() + "…"
+        excerpt = build_match_excerpt(hit["body"], q_tokens, max_chars=700)
 
         link_target = re.sub(r"\.md$", "", hit["rel_path"], flags=re.IGNORECASE)
         header = f"### [[{link_target}]] ({hit['title']})"

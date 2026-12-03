@@ -12,7 +12,7 @@ from .hooks import (
     get_model_cards_text,
     resolve_project_label,
 )
-from .index import build_query_context, search_notes, sync_vault
+from .index import build_match_excerpt, build_query_context, search_notes, sync_vault
 from .init_vault import ensure_project_companion_files, init_vault
 from .paths import (
     VAULT_DIRS,
@@ -53,6 +53,7 @@ __all__ = [
     "VAULT_DIRS",
     "VaultLockTimeout",
     "VaultSafetyError",
+    "build_match_excerpt",
     "build_query_context",
     "companion_compact",
     "default_vault_config_path",
