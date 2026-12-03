@@ -137,8 +137,8 @@ def test_agent_protocol_e2e_session_following_beyin_skill(tmp_path, capsys):
     assert main(["--vault", str(vault), "project", "add", str(proj2), "--label", "ProjeIki"]) == 0
     capsys.readouterr()
 
-    # 1. Agent reads Last-Session.md and writes handoff card via CLI
-    assert main(["--vault", str(vault), "note-read", "Companion/Last-Session.md"]) == 0
+    # 1. Agent reads Projeler/<proje>/Last-Session.md and writes handoff card via CLI
+    assert main(["--vault", str(vault), "note-read", "Projeler/ProjeBir/Last-Session.md"]) == 0
     ls_sha = json.loads(capsys.readouterr().out)["sha256"]
     assert (
         main(
@@ -146,7 +146,7 @@ def test_agent_protocol_e2e_session_following_beyin_skill(tmp_path, capsys):
                 "--vault",
                 str(vault),
                 "note-edit",
-                "Companion/Last-Session.md",
+                "Projeler/ProjeBir/Last-Session.md",
                 "--expected-hash",
                 ls_sha,
                 "--append",

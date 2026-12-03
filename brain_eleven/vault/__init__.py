@@ -13,7 +13,7 @@ from .hooks import (
     resolve_project_label,
 )
 from .index import build_query_context, search_notes, sync_vault
-from .init_vault import init_vault
+from .init_vault import ensure_project_companion_files, init_vault
 from .paths import (
     VAULT_DIRS,
     default_vault_config_path,
@@ -57,6 +57,7 @@ __all__ = [
     "default_vault_config_path",
     "dispatch_hook",
     "doctor",
+    "ensure_project_companion_files",
     "extract_title",
     "extract_wikilinks",
     "get_default_vault",

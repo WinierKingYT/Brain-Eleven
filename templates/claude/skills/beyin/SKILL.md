@@ -31,13 +31,17 @@ her zaman aşağıdaki kilitli ve hash kontrollü CLI komutlarını kullan:
 ## Ajan Yazım Protokolü
 
 1. **Oturum sonu ve sıkıştırma öncesi (`PreCompact`) devir kartı:**
-   `note-read Companion/Last-Session.md` ile hash'i al, ardından `note-edit`
-   ile en alta tarihli kısa bir devir kartı ekle:
+   Aktif bir projedeysen `Projeler/<proje>/Last-Session.md`, proje dışı bir
+   oturumdaysan `Companion/Last-Session.md` dosyasını `note-read` ile okuyup
+   hash'ini al (dosya yoksa `note-create` ile aç), ardından `note-edit --append`
+   ile en alta tarihli kısa bir devir kartı ekle (`SessionStart` sondan okuyup
+   gerekirse otomatik `Arşiv/`'e sıkıştırır):
    - `## YYYY-MM-DD · <Proje>`
    - Nerede kalındı, ne yapıldı, açık risk/engel, sıradaki adım.
-2. **Açık konular (`Companion/Threads.md`):**
-   Yeni takip maddelerini sona ekle; kapanan konuyu sil veya `Arşiv/`'e taşı.
-   Dosyalar 3.000 karakteri aşarsa `companion-compact` çalıştır.
+2. **Açık konular (`Threads.md`):**
+   Proje özelindeki takipleri `Projeler/<proje>/Threads.md`, projeler arası
+   konuları `Companion/Threads.md` sonuna ekle; kapanan konuyu sil veya `Arşiv/`'e taşı.
+   Dosyalar 3.000 karakteri aşarsa `SessionStart` otomatik ya da elle `companion-compact` çalıştırır.
 3. **Seni tanıma ve kurallar (`Companion/Core.md`, `Companion/Kurallar.md`, `Projeler/<proje>/Kurallar.md`):**
    - Sahip seni düzelttiğinde (`"böyle değil, şöyle yap"`) ilgili `Kurallar.md`
      dosyasına `- **kural:** … **neden:** …` satırını `note-read` + `note-edit`

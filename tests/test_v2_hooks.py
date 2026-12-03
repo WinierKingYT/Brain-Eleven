@@ -69,10 +69,10 @@ def test_session_start_ordering_budget_and_privacy(tmp_path):
     note_create(vault, "Projeler/ProjeAlpha/gizli.md", "GIZLI_SATIR_LEAK_ETME", frontmatter={"visibility": "private"})
     note_create(vault, "Projeler/ProjeAlpha/red.md", "REDDEDILEN_SATIR_LEAK_ETME", frontmatter={"validity": "rejected"})
 
-    ls = note_read(vault, "Companion/Last-Session.md")
-    note_edit(vault, "Companion/Last-Session.md", expected_hash=ls["sha256"], append="## 2026-12-02\nÖdeme kilidi düzeltildi.")
-    th = note_read(vault, "Companion/Threads.md")
-    note_edit(vault, "Companion/Threads.md", expected_hash=th["sha256"], append="- Webhook retry bekliyor.")
+    ls = note_read(vault, "Projeler/ProjeAlpha/Last-Session.md")
+    note_edit(vault, "Projeler/ProjeAlpha/Last-Session.md", expected_hash=ls["sha256"], append="## 2026-12-02\nÖdeme kilidi düzeltildi.")
+    th = note_read(vault, "Projeler/ProjeAlpha/Threads.md")
+    note_edit(vault, "Projeler/ProjeAlpha/Threads.md", expected_hash=th["sha256"], append="- Webhook retry bekliyor.")
     task_create(vault, "Webhook retry ekle", project="ProjeAlpha")
     write_receipt(vault, "Alpha kurulumu bitti.", project="ProjeAlpha", next_step="Retry yaz")
 
@@ -92,8 +92,8 @@ def test_session_start_ordering_budget_and_privacy(tmp_path):
     # Budget cap test with oversized notes
     big_core = note_read(vault, "Companion/Core.md")
     note_edit(vault, "Companion/Core.md", expected_hash=big_core["sha256"], append=("uzun satir " * 400))
-    big_ls = note_read(vault, "Companion/Last-Session.md")
-    note_edit(vault, "Companion/Last-Session.md", expected_hash=big_ls["sha256"], append=("devir " * 600))
+    big_ls = note_read(vault, "Projeler/ProjeAlpha/Last-Session.md")
+    note_edit(vault, "Projeler/ProjeAlpha/Last-Session.md", expected_hash=big_ls["sha256"], append=("devir " * 600))
     out2 = launcher.hook(vault, "claude", "SessionStart", {"session_id": "s2", "cwd": str(proj_dir)})
     assert len(out2["hookSpecificOutput"]["additionalContext"]) <= MAX_SESSION_START_CHARS
 
@@ -180,12 +180,12 @@ def test_precompact_fallback_and_stop_one_time_reminder(tmp_path):
     assert "Ödeme servisi refactor edildi." in ctx1
     assert "sk_live_" not in ctx1
 
-    # Once agent updates Last-Session.md later, fallback card is superseded and hidden
+    # Once agent updates Projeler/<proj>/Last-Session.md later, fallback card is superseded and hidden
     time.sleep(0.03)
-    ls = note_read(vault, "Companion/Last-Session.md")
+    ls = note_read(vault, "Projeler/ProjeGamma/Last-Session.md")
     note_edit(
         vault,
-        "Companion/Last-Session.md",
+        "Projeler/ProjeGamma/Last-Session.md",
         expected_hash=ls["sha256"],
         append="## 2026-12-02\nAjanın kendi temiz devir kartı.",
     )
@@ -372,8 +372,8 @@ def test_stage4_counterexample_fixes(tmp_path):
 
     # CE-04: Zero-sleep same-tick Last-Session.md update supersedes PreCompact fallback card
     dispatch_hook(vault, "claude", "PreCompact", {"session_id": "s-tick", "cwd": str(proj_b), "compact_summary": "Eski yedek"})
-    ls = note_read(vault, "Companion/Last-Session.md")
-    note_edit(vault, "Companion/Last-Session.md", expected_hash=ls["sha256"], append="## Yeni\nHemen güncellendi.")
+    ls = note_read(vault, "Projeler/ProjeB/Last-Session.md")
+    note_edit(vault, "Projeler/ProjeB/Last-Session.md", expected_hash=ls["sha256"], append="## Yeni\nHemen güncellendi.")
     ss_b = dispatch_hook(vault, "claude", "SessionStart", {"session_id": "s-tick2", "cwd": str(proj_b)})
     assert "Otomatik Yedek Kart" not in ss_b["hookSpecificOutput"]["additionalContext"]
 
@@ -396,5 +396,124 @@ def test_stage4_counterexample_fixes(tmp_path):
     # CE-09: Corrupt index.sqlite does not break SessionStart
     db_path = state_dir_for_vault(vault) / "index.sqlite"
     db_path.write_bytes(b"corrupted sqlite header")
-    ss_corrupt = dispatch_hook(vault, "claude", "SessionStart", {"session_id": "s-corrupt", "cwd": str(proj_a)})
+    ss_corrupt = dispatch_hook(vault, "claude", "SessionStart", {"session_id": "s-corrupt", "cwd": str(proj_b)})
     assert "Hemen güncellendi." in ss_corrupt["hookSpecificOutput"]["additionalContext"]
+
+
+def test_g1_six_cards_keeps_newest_and_auto_compacts_verbatim(tmp_path):
+    vault = tmp_path / "kasa"
+    assert main(["init-vault", str(vault)]) == 0
+    proj_a = _make_git_project(tmp_path / "ProjeA")
+    proj_b = _make_git_project(tmp_path / "ProjeB")
+    assert main(["--vault", str(vault), "project", "add", str(proj_a), "--label", "ProjeA"]) == 0
+    assert main(["--vault", str(vault), "project", "add", str(proj_b), "--label", "ProjeB"]) == 0
+
+    exact_card_1 = "## 2026-10-01 · ProjeA\nEXACT_CARD_1_TEXT\nSatır iki.\n" + ("detay " * 110)
+    proj_a_cards = [
+        exact_card_1,
+        "## 2026-10-15 · ProjeA\nİkinci eski kart.\n" + ("uzunluk " * 110),
+        "## 2026-11-01 · ProjeA\nÜçüncü eski kart.\n" + ("notlar " * 110),
+        "## 2026-11-15 · ProjeA\nDördüncü kart.\n" + ("kayit " * 110),
+        "## 2026-12-01 · ProjeA\nBeşinci kart.\n" + ("sonuc " * 80),
+        "## 2026-12-03 · ProjeA\nCARD_6_PROJE_A En güncel devir kartı burada.",
+    ]
+    ls_a = note_read(vault, "Projeler/ProjeA/Last-Session.md")
+    note_edit(vault, "Projeler/ProjeA/Last-Session.md", expected_hash=ls_a["sha256"], append="\n\n".join(proj_a_cards))
+
+    proj_a_threads = [
+        "## 2026-10-01 · Eski konu 1\n" + ("takip " * 140),
+        "## 2026-10-15 · Eski konu 2\n" + ("takip " * 140),
+        "## 2026-11-01 · Eski konu 3\n" + ("takip " * 140),
+        "## 2026-12-01 · Konu 4\n" + ("takip " * 60),
+        "## 2026-12-03 · Konu 5\nTHREAD_5_PROJE_A Güncel açık konu.",
+    ]
+    th_a = note_read(vault, "Projeler/ProjeA/Threads.md")
+    note_edit(vault, "Projeler/ProjeA/Threads.md", expected_hash=th_a["sha256"], append="\n\n".join(proj_a_threads))
+
+    exact_global_1 = "## 2026-10-02 · Genel\nEXACT_GLOBAL_1_TEXT\n" + ("global " * 120)
+    global_cards = [
+        exact_global_1,
+        "## 2026-10-18 · Genel\nGlobal iki.\n" + ("genel " * 120),
+        "## 2026-11-03 · Genel\nGlobal üç.\n" + ("genel " * 120),
+        "## 2026-11-20 · Genel\nGlobal dört.\n" + ("genel " * 120),
+        "## 2026-12-01 · Genel\nGlobal beş.\n" + ("genel " * 80),
+        "## 2026-12-03 · Genel\nCARD_6_GLOBAL Genel son devir kartı.",
+    ]
+    ls_g = note_read(vault, "Companion/Last-Session.md")
+    note_edit(vault, "Companion/Last-Session.md", expected_hash=ls_g["sha256"], append="\n\n".join(global_cards))
+
+    th_g = note_read(vault, "Companion/Threads.md")
+    note_edit(
+        vault,
+        "Companion/Threads.md",
+        expected_hash=th_g["sha256"],
+        append="## 2026-12-03 · Ortak\nGLOBAL_THREAD_ITEM Ortak takip.",
+    )
+
+    ss_a = dispatch_hook(vault, "claude", "SessionStart", {"session_id": "s-g1-a", "cwd": str(proj_a)})
+    ctx_a = ss_a["hookSpecificOutput"]["additionalContext"]
+    assert len(ctx_a) <= MAX_SESSION_START_CHARS
+    assert "CARD_6_PROJE_A" in ctx_a
+    assert "THREAD_5_PROJE_A" in ctx_a
+    assert "GLOBAL_THREAD_ITEM" in ctx_a
+    assert "CARD_6_GLOBAL" not in ctx_a
+
+    # Auto-compacted Projeler/ProjeA/Last-Session.md and byte-for-byte archive
+    assert len(note_read(vault, "Projeler/ProjeA/Last-Session.md")["body"]) <= 3000
+    assert len(note_read(vault, "Projeler/ProjeA/Threads.md")["body"]) <= 3000
+    arch_a = note_read(vault, "Arşiv/ProjeA-Last-Session-2026-10.md")["body"]
+    assert exact_card_1.strip() in arch_a
+
+    # Project B never sees ProjeA's handoff or threads, only global threads
+    ss_b = dispatch_hook(vault, "claude", "SessionStart", {"session_id": "s-g1-b", "cwd": str(proj_b)})
+    ctx_b = ss_b["hookSpecificOutput"]["additionalContext"]
+    assert "CARD_6_PROJE_A" not in ctx_b
+    assert "THREAD_5_PROJE_A" not in ctx_b
+    assert "GLOBAL_THREAD_ITEM" in ctx_b
+
+    # No-project session reads global Companion/Last-Session.md newest card and auto-compacts it
+    ss_none = dispatch_hook(vault, "claude", "SessionStart", {"session_id": "s-g1-none", "cwd": ""})
+    ctx_none = ss_none["hookSpecificOutput"]["additionalContext"]
+    assert "CARD_6_GLOBAL" in ctx_none
+    assert "CARD_6_PROJE_A" not in ctx_none
+    assert len(note_read(vault, "Companion/Last-Session.md")["body"]) <= 3000
+    arch_g = note_read(vault, "Arşiv/Last-Session-2026-10.md")["body"]
+    assert exact_global_1.strip() in arch_g
+
+
+def test_g1_precompact_tracks_per_project_handoff(tmp_path):
+    vault = tmp_path / "kasa"
+    init_vault(vault)
+    proj_a = _make_git_project(tmp_path / "ProjeA")
+    proj_b = _make_git_project(tmp_path / "ProjeB")
+    assert main(["--vault", str(vault), "project", "add", str(proj_a), "--label", "ProjeA"]) == 0
+    assert main(["--vault", str(vault), "project", "add", str(proj_b), "--label", "ProjeB"]) == 0
+
+    pc = dispatch_hook(
+        vault,
+        "claude",
+        "PreCompact",
+        {"session_id": "s-pc-a", "cwd": str(proj_a), "compact_summary": "ProjeA yarım kaldı"},
+    )
+    msg = pc["systemMessage"]
+    assert "Projeler/ProjeA/Last-Session.md" in msg
+    assert "Projeler/ProjeA/Threads.md" in msg
+
+    ss_a1 = dispatch_hook(vault, "claude", "SessionStart", {"session_id": "s-pc-a1", "cwd": str(proj_a)})
+    assert "ProjeA yarım kaldı" in ss_a1["hookSpecificOutput"]["additionalContext"]
+
+    ss_b1 = dispatch_hook(vault, "claude", "SessionStart", {"session_id": "s-pc-b1", "cwd": str(proj_b)})
+    assert "ProjeA yarım kaldı" not in (ss_b1.get("hookSpecificOutput") or {}).get("additionalContext", "")
+
+    ls_a = note_read(vault, "Projeler/ProjeA/Last-Session.md")
+    note_edit(
+        vault,
+        "Projeler/ProjeA/Last-Session.md",
+        expected_hash=ls_a["sha256"],
+        append="## 2026-12-03 · ProjeA\nTemiz kart yazıldı.",
+    )
+    ss_a2 = dispatch_hook(vault, "claude", "SessionStart", {"session_id": "s-pc-a2", "cwd": str(proj_a)})
+    ctx_a2 = ss_a2["hookSpecificOutput"]["additionalContext"]
+    assert "Temiz kart yazıldı." in ctx_a2
+    assert "Otomatik Yedek Kart" not in ctx_a2
+

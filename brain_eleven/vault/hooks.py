@@ -24,6 +24,7 @@ from brain_eleven.projects.registry import ProjectRegistry
 from brain_eleven.runtime.capture_safety import contains_any_secret
 from brain_eleven.runtime.secret_check import contains_secret
 
+from .compact import _split_sections, companion_compact
 from .frontmatter import parse_note
 from .index import search_notes, sync_vault
 from .paths import is_safe_vault_file, state_dir_for_vault, validate_vault_root
@@ -34,6 +35,7 @@ MAX_SESSION_START_CHARS = 9500
 MAX_PROMPT_CHARS = 3500
 MAX_SUBAGENT_CHARS = 2500
 MAX_SKILL_CHARS = 800
+_AUTO_COMPACT_MAX_CHARS = 3000
 
 _HTML_COMMENT = re.compile(r"<!--[\s\S]*?-->")
 _PEM_BEGIN = re.compile(r"-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----")
@@ -245,7 +247,7 @@ def _find_project_main_note(vault_root: Path, project: str | None) -> dict[str, 
         if note is not None:
             return note
     for md in sorted(proj_dir.glob("*.md")):
-        if md.name.casefold() == "kurallar.md":
+        if md.name.casefold() in {"kurallar.md", "last-session.md", "threads.md"}:
             continue
         note = _read_public_note(vault_root, f"Projeler/{clean_proj}/{md.name}")
         if note is not None:
@@ -360,12 +362,92 @@ def _fallback_card_path(vault_root: Path, project: str | None) -> Path:
     return state_dir_for_vault(vault_root) / "fallback-cards" / f"{digest}.json"
 
 
+def _project_companion_paths(project: str | None) -> tuple[str, str, str, str]:
+    clean = _safe_project_name(project)
+    if clean:
+        return (
+            f"Projeler/{clean}/Last-Session.md",
+            f"{clean}-Last-Session",
+            f"Projeler/{clean}/Threads.md",
+            f"{clean}-Threads",
+        )
+    return ("Companion/Last-Session.md", "Last-Session", "Companion/Threads.md", "Threads")
+
+
+def _auto_compact_if_oversized(vault_root: Path, rel_path: str, archive_stem: str) -> None:
+    """Compact an oversized handoff/threads note on SessionStart (fail-open, verbatim archive)."""
+    try:
+        note = _read_public_note(vault_root, rel_path)
+        if note and len(note["body"]) > _AUTO_COMPACT_MAX_CHARS:
+            companion_compact(
+                vault_root,
+                max_chars=_AUTO_COMPACT_MAX_CHARS,
+                keep_sections=2,
+                targets=[(rel_path, archive_stem)],
+            )
+    except Exception:
+        pass
+
+
 def _build_section(title: str, content: str, cap: int, note_ref: tuple[str, str] | None = None) -> tuple[str, tuple[str, str] | None] | None:
     cleaned = _scrub_text(content)
     if not cleaned:
         return None
     block = f"## {title}\n{cleaned}" if not cleaned.startswith("## ") else cleaned
     return _fit_text(block, cap), note_ref
+
+
+def _build_tail_section(
+    title: str,
+    content: str,
+    cap: int,
+    note_ref: tuple[str, str] | None = None,
+) -> tuple[str, tuple[str, str] | None] | None:
+    """Build a section keeping newest ``## `` / ``### `` sections (or tail lines) first."""
+    cleaned = _scrub_text(content)
+    if not cleaned:
+        return None
+    header = f"## {title}\n"
+    avail = cap - len(header)
+    if avail <= 20:
+        return None
+
+    _, sections = _split_sections(cleaned)
+    if sections:
+        chosen: list[str] = []
+        used = 0
+        for sec in reversed(sections):
+            sep = 2 if chosen else 0
+            if used + sep + len(sec) <= avail:
+                chosen.append(sec)
+                used += sep + len(sec)
+            else:
+                if not chosen:
+                    chosen.append(_fit_text(sec, avail))
+                break
+        body_text = "\n\n".join(chosen)
+        return _fit_text(header + body_text, cap), note_ref
+
+    full = header + cleaned
+    if len(full) <= cap:
+        return full, note_ref
+
+    kept_lines: list[str] = []
+    used = 0
+    for ln in reversed(cleaned.splitlines()):
+        stripped = ln.rstrip()
+        if not stripped:
+            continue
+        sep = 1 if kept_lines else 0
+        if used + sep + len(stripped) <= avail:
+            kept_lines.append(stripped)
+            used += sep + len(stripped)
+        else:
+            if not kept_lines:
+                kept_lines.append(_fit_text(stripped, avail))
+            break
+    body_text = "\n".join(reversed(kept_lines))
+    return _fit_text(header + body_text, cap), note_ref
 
 
 def handle_session_start(vault: str | Path, payload: dict[str, Any], *, client: str = "claude") -> dict[str, Any]:
@@ -416,11 +498,15 @@ def handle_session_start(vault: str | Path, payload: dict[str, Any], *, client: 
             if sec:
                 candidates.append((sec[0], {proj_rules["rel_path"]: proj_rules["sha256"]}))
 
-    # 5. Companion/Last-Session.md + PreCompact fallback card if Last-Session wasn't updated
-    last_sess = _read_public_note(vault_root, "Companion/Last-Session.md")
+    # 5. Per-project or global Last-Session.md (auto-compact if oversized, newest sections first) + PreCompact fallback card
+    clean_proj = _safe_project_name(project)
+    handoff_rel, handoff_stem, proj_threads_rel, proj_threads_stem = _project_companion_paths(clean_proj)
+    _auto_compact_if_oversized(vault_root, handoff_rel, handoff_stem)
+    last_sess = _read_public_note(vault_root, handoff_rel)
     last_sess_real = bool(last_sess and _has_real_markdown_content(last_sess["body"]))
     if last_sess_real and last_sess is not None:
-        sec = _build_section("Son Oturum Devir Kartı", last_sess["body"], 1800)
+        handoff_title = f"Son Oturum Devir Kartı ({clean_proj})" if clean_proj else "Son Oturum Devir Kartı"
+        sec = _build_tail_section(handoff_title, last_sess["body"], 1800)
         if sec:
             candidates.append((sec[0], {last_sess["rel_path"]: last_sess["sha256"]}))
 
@@ -441,12 +527,28 @@ def handle_session_start(vault: str | Path, payload: dict[str, Any], *, client: 
                 if sec:
                     candidates.append((sec[0], {}))
 
-    # 6. Companion/Threads.md
-    threads = _read_public_note(vault_root, "Companion/Threads.md")
-    if threads and _has_real_markdown_content(threads["body"]):
-        sec = _build_section("Açık Konular (Threads)", threads["body"], 1200)
-        if sec:
-            candidates.append((sec[0], {threads["rel_path"]: threads["sha256"]}))
+    # 6. Per-project Threads.md (when project resolved) + global Companion/Threads.md
+    if clean_proj:
+        _auto_compact_if_oversized(vault_root, proj_threads_rel, proj_threads_stem)
+        proj_threads = _read_public_note(vault_root, proj_threads_rel)
+        if proj_threads and _has_real_markdown_content(proj_threads["body"]):
+            sec = _build_tail_section(f"Açık Konular ({clean_proj})", proj_threads["body"], 900)
+            if sec:
+                candidates.append((sec[0], {proj_threads["rel_path"]: proj_threads["sha256"]}))
+
+        _auto_compact_if_oversized(vault_root, "Companion/Threads.md", "Threads")
+        global_threads = _read_public_note(vault_root, "Companion/Threads.md")
+        if global_threads and _has_real_markdown_content(global_threads["body"]):
+            sec = _build_tail_section("Genel Açık Konular (Threads)", global_threads["body"], 600)
+            if sec:
+                candidates.append((sec[0], {global_threads["rel_path"]: global_threads["sha256"]}))
+    else:
+        _auto_compact_if_oversized(vault_root, "Companion/Threads.md", "Threads")
+        threads = _read_public_note(vault_root, "Companion/Threads.md")
+        if threads and _has_real_markdown_content(threads["body"]):
+            sec = _build_tail_section("Açık Konular (Threads)", threads["body"], 1200)
+            if sec:
+                candidates.append((sec[0], {threads["rel_path"]: threads["sha256"]}))
 
     # 7. Project main note
     proj_note = _find_project_main_note(vault_root, clean_proj)
@@ -566,12 +668,14 @@ def handle_pre_compact(vault: str | Path, payload: dict[str, Any]) -> dict[str, 
     safe_summary = _fit_text(" ".join(_scrub_text(str(raw_summary)).split()), 600)
     safe_prompt = _fit_text(" ".join(_scrub_text(str(raw_prompt)).split()), 240)
 
-    last_sess = _read_public_note(vault_root, "Companion/Last-Session.md")
+    handoff_rel, _, threads_rel, _ = _project_companion_paths(project)
+    last_sess = _read_public_note(vault_root, handoff_rel)
     fb_path = _fallback_card_path(vault_root, project)
     _atomic_write_json(
         fb_path,
         {
             "project": project or "",
+            "handoff_path": handoff_rel,
             "created_at": _utc_now(),
             "created_ns": time.time_ns(),
             "last_session_sha256": last_sess["sha256"] if last_sess else None,
@@ -581,8 +685,8 @@ def handle_pre_compact(vault: str | Path, payload: dict[str, Any]) -> dict[str, 
     )
     return {
         "systemMessage": (
-            "Brain-Eleven (PreCompact): Sıkıştırma öncesi lütfen Companion/Last-Session.md "
-            "devir kartını, Companion/Threads.md açık konularını ve öğrendiğin Bilgi/ notlarını güncelle."
+            f"Brain-Eleven (PreCompact): Sıkıştırma öncesi lütfen {handoff_rel} "
+            f"devir kartını, {threads_rel} açık konularını ve öğrendiğin Bilgi/ notlarını güncelle."
         )
     }
 

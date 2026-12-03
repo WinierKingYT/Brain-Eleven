@@ -153,9 +153,21 @@ def doctor(vault: str | Path, *, home: str | Path | None = None) -> dict[str, An
     if quality["conflicts"]:
         advice.append(f"{len(quality['conflicts'])} topic(s) have multiple active notes; merge or mark obsolete ones validity: rejected.")
 
+    oversized_targets: list[Path] = [
+        vault_root / "Companion" / "Last-Session.md",
+        vault_root / "Companion" / "Threads.md",
+    ]
+    proj_root = vault_root / "Projeler"
+    if proj_root.is_dir():
+        for sub in sorted(proj_root.iterdir(), key=lambda p: p.name.casefold()):
+            if sub.name.startswith(".") or not sub.is_dir():
+                continue
+            oversized_targets.append(sub / "Last-Session.md")
+            oversized_targets.append(sub / "Threads.md")
+
     oversized_companion: list[str] = []
-    for rel in ("Companion/Last-Session.md", "Companion/Threads.md"):
-        p = vault_root / rel
+    for p in oversized_targets:
+        rel = p.relative_to(vault_root).as_posix()
         if p.is_file():
             try:
                 raw_text = p.read_text(encoding="utf-8-sig")
