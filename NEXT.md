@@ -5,6 +5,7 @@ satırlar silinir. Kontrat, rapor ya da inceleme dosyası açılmaz.
 
 ## Şu an (2026-12-03)
 
+- **G9 — 2.000 notta arama hızı (birleşti):** İki aşamalı `note_terms` puanlama ve top-K gövde okumayla 2.005 notta ortanca arama **547.9 ms → 30.0 ms**'ye indi (`< 300 ms`); test 81/81 geçti.
 - **G8 — Stop kancası ajana ulaşıyor (birleşti):** `Stop` kancası oturum başı en çok 1 kez `{"decision": "block", "reason": ...}` döndürür (ve `stop_hook_active: true` gelirse hemen `{}` döner), `Projeler/<proje>/Last-Session.md` yolunu adlandırır; test 80/80 geçti.
 - **G7 — Standart kartı yönlendirmesi (birleşti):** `beyin` skill'i iş öncesi `standard-list` + `note-read` ile `Kart.md` yüklemeyi tanımlar; `SessionStart` ve `SubagentStart` proje/etiketle eşleşen standartlar için `<= 300` kar. yönlendirme satırı ekler; test 79/79 geçti.
 - **G6 — Orkestrasyon CLI sözleşmesi (birleşti):** `BRAIN_ELEVEN_MODE=orchestra` tüm kancaları dosya yazmadan `{}` ile susturur; `contract --json`, `context --type/--tag`, `receipt --client orchestra --event-id`, `standard-init --project/--tag`, `standard-list --json` eklendi; test 78/78 geçti.
