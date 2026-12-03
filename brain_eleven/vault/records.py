@@ -98,6 +98,7 @@ def write_receipt(
     next_step: str | None = None,
     sources: list[str] | None = None,
     client: str = "claude",
+    event_id: str | None = None,
 ) -> dict[str, Any]:
     """Create an idempotent Markdown receipt in ``Sonuçlar/`` and append to ``Günlük/``."""
     vault_root = validate_vault_root(vault)
@@ -109,10 +110,17 @@ def write_receipt(
     clean_next = " ".join((next_step or "").split()).strip()
     if clean_next:
         validate_note_content_safe(clean_next)
+    clean_event_id = " ".join((event_id or "").split()).strip()
+    if clean_event_id:
+        validate_note_content_safe(clean_event_id)
     clean_sources = _clean_sources(sources)
     clean_project = (project or "").strip()
 
-    key_blob = json.dumps([clean_project, clean_summary, sorted(clean_sources)], ensure_ascii=False, sort_keys=True)
+    key_blob = (
+        json.dumps(["event", clean_event_id], ensure_ascii=False)
+        if clean_event_id
+        else json.dumps([clean_project, clean_summary, sorted(clean_sources)], ensure_ascii=False, sort_keys=True)
+    )
     short_id = hashlib.sha256(key_blob.encode("utf-8")).hexdigest()[:10]
 
     now_local = _local_now()
@@ -121,6 +129,22 @@ def write_receipt(
 
     results_dir = vault_root / "Sonuçlar"
     if results_dir.is_dir() and is_safe_vault_file(vault_root, results_dir):
+        if clean_event_id:
+            for existing in results_dir.glob("*.md"):
+                if not is_safe_vault_file(vault_root, existing):
+                    continue
+                try:
+                    ex_fm, _ = parse_note(existing.read_text(encoding="utf-8-sig", errors="replace"))
+                except OSError:
+                    continue
+                if str(ex_fm.get("event_id") or "").strip() == clean_event_id:
+                    return {
+                        "status": "DUPLICATE",
+                        "id": str(ex_fm.get("id") or short_id),
+                        "created": False,
+                        "path": f"Sonuçlar/{existing.name}",
+                        "event_id": clean_event_id,
+                    }
         for existing in results_dir.glob(f"*-{short_id}.md"):
             if is_safe_vault_file(vault_root, existing):
                 existing_rel = f"Sonuçlar/{existing.name}"
@@ -145,6 +169,8 @@ def write_receipt(
         "created_at": now_local.isoformat(timespec="seconds"),
         "sources": clean_sources,
     }
+    if clean_event_id:
+        fm["event_id"] = clean_event_id
     if clean_next:
         fm["next"] = clean_next
 
@@ -157,24 +183,30 @@ def write_receipt(
     try:
         res = note_create(vault_root, rel_path, "\n".join(body_lines) + "\n", frontmatter=fm)
     except NoteExistsError:
-        return {
+        dup: dict[str, Any] = {
             "status": "DUPLICATE",
             "id": short_id,
             "created": False,
             "path": rel_path,
         }
+        if clean_event_id:
+            dup["event_id"] = clean_event_id
+        return dup
 
     link_target = rel_path.removesuffix(".md")
     daily_entry = f"- {time_str} [{clean_project or 'Genel'}] {clean_summary} ([[{link_target}]])"
     _append_daily_line(vault_root, day_str, daily_entry)
 
-    return {
+    out: dict[str, Any] = {
         "status": "CREATED",
         "id": short_id,
         "created": True,
         "path": res["path"],
         "sha256": res["sha256"],
     }
+    if clean_event_id:
+        out["event_id"] = clean_event_id
+    return out
 
 
 def write_learning(

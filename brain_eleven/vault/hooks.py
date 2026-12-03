@@ -885,6 +885,8 @@ def handle_skill_opened(vault: str | Path, event: str, payload: dict[str, Any]) 
 
 def dispatch_hook(vault: str | Path, client: str, event: str, payload: dict[str, Any]) -> dict[str, Any]:
     """Fail-open hook dispatcher for v2 vaults."""
+    if os.environ.get("BRAIN_ELEVEN_MODE", "").strip().lower() == "orchestra":
+        return {}
     started = time.perf_counter()
     status = "OK"
     error_name: str | None = None

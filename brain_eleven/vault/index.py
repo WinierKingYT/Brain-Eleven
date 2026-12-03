@@ -383,6 +383,8 @@ def search_notes(
     filter_stop_words: bool = False,
     min_score: float = 0.0,
     require_strong_match: bool = False,
+    note_types: list[str] | None = None,
+    tags: list[str] | None = None,
     auto_sync: bool = True,
 ) -> list[dict[str, Any]]:
     """Search indexed vault notes with Turkish-aware prefix matching and project scoping."""
@@ -414,8 +416,8 @@ def search_notes(
                 conn.execute(
                     f"""
                     SELECT rel_path, sha256, title, note_type, project, status, validity,
-                           visibility, topic, frontmatter_json, body, norm_title, norm_body,
-                           norm_tokens_json, updated_at
+                           visibility, topic, tags_json, frontmatter_json, body, norm_title,
+                           norm_body, norm_tokens_json, updated_at
                     FROM notes
                     WHERE rel_path IN ({placeholders})
                     """,
@@ -425,6 +427,8 @@ def search_notes(
 
     results: list[dict[str, Any]] = []
     project_norm = normalize_turkish(project) if project else ""
+    wanted_types = {str(t).strip().lower() for t in (note_types or []) if str(t).strip()}
+    wanted_tags = {normalize_turkish(str(t)) for t in (tags or []) if str(t).strip()}
 
     for row in rows:
         if row["visibility"] == "private" or row["validity"] == "rejected":
@@ -433,6 +437,16 @@ def search_notes(
         rel_folded = _norm_rel_fold(rel_path)
         if not include_archive and rel_folded.startswith("arşiv/"):
             continue
+        if wanted_types and str(row["note_type"] or "").strip().lower() not in wanted_types:
+            continue
+        if wanted_tags:
+            try:
+                raw_tags = json.loads(row["tags_json"] or "[]")
+                note_tags = {normalize_turkish(str(t)) for t in raw_tags if str(t).strip()}
+            except json.JSONDecodeError:
+                note_tags = set()
+            if not wanted_tags.issubset(note_tags):
+                continue
 
         note_project = (row["project"] or "").strip()
         try:
@@ -593,9 +607,19 @@ def build_query_context(
     limit: int = 6,
     max_chars: int = 3500,
     all_projects: bool = False,
+    note_types: list[str] | None = None,
+    tags: list[str] | None = None,
 ) -> dict[str, Any]:
     """Compile bounded, secret-filtered Markdown excerpts for *query*."""
-    hits = search_notes(vault, query, project=project, limit=limit, all_projects=all_projects)
+    hits = search_notes(
+        vault,
+        query,
+        project=project,
+        limit=limit,
+        all_projects=all_projects,
+        note_types=note_types,
+        tags=tags,
+    )
     q_tokens = list(dict.fromkeys(tokenize(query)))
     lines: list[str] = []
     used_chars = 0
