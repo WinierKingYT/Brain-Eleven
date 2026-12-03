@@ -614,4 +614,37 @@ def test_g7_standards_hint_in_session_and_subagent_start(tmp_path):
         assert "Bilgi/Standartlar/" not in ctx_bos
 
 
+def test_g8_stop_hook_blocks_once_and_respects_stop_hook_active(tmp_path):
+    vault = tmp_path / "kasa"
+    init_vault(vault)
+    proj = _make_git_project(tmp_path / "ProjeStop")
+    assert main(["--vault", str(vault), "project", "add", str(proj), "--label", "ProjeStop"]) == 0
+
+    (proj / "app.py").write_text("print('dirty')\n", encoding="utf-8")
+
+    # Session 1: first Stop blocks once with reason naming receipt & per-project Last-Session.md
+    dispatch_hook(vault, "claude", "SessionStart", {"session_id": "s-g8-1", "cwd": str(proj)})
+    s1 = dispatch_hook(vault, "claude", "Stop", {"session_id": "s-g8-1", "cwd": str(proj)})
+    assert s1.get("decision") == "block"
+    assert "receipt" in s1.get("reason", "")
+    assert "Projeler/ProjeStop/Last-Session.md" in s1.get("reason", "")
+
+    # Second Stop or SessionEnd in same session stays silent (stop_reminded=True)
+    assert dispatch_hook(vault, "claude", "Stop", {"session_id": "s-g8-1", "cwd": str(proj)}) == {}
+    assert dispatch_hook(vault, "claude", "SessionEnd", {"session_id": "s-g8-1", "cwd": str(proj)}) == {}
+
+    # Fresh session with stop_hook_active=True stays silent (never infinite loops)
+    dispatch_hook(vault, "claude", "SessionStart", {"session_id": "s-g8-2", "cwd": str(proj)})
+    assert dispatch_hook(
+        vault, "claude", "Stop", {"session_id": "s-g8-2", "cwd": str(proj), "stop_hook_active": True}
+    ) == {}
+
+    # SessionEnd uses systemMessage (not block)
+    dispatch_hook(vault, "claude", "SessionStart", {"session_id": "s-g8-3", "cwd": str(proj)})
+    se = dispatch_hook(vault, "claude", "SessionEnd", {"session_id": "s-g8-3", "cwd": str(proj)})
+    assert "decision" not in se
+    assert "receipt" in se.get("systemMessage", "")
+
+
+
 

@@ -815,7 +815,9 @@ def _session_wrote_receipt(
 
 
 def handle_stop_or_end(vault: str | Path, event: str, payload: dict[str, Any], *, client: str = "claude") -> dict[str, Any]:
-    """Emit a one-time reminder if files changed in git but no receipt was written."""
+    """Block Stop once (with reason) or emit a SessionEnd reminder when files changed without receipt."""
+    if payload.get("stop_hook_active"):
+        return {}
     vault_root = validate_vault_root(vault)
     cwd = payload.get("cwd") if isinstance(payload.get("cwd"), str) else None
     session_id = str(payload.get("session_id") or "default")
@@ -831,14 +833,16 @@ def handle_stop_or_end(vault: str | Path, event: str, payload: dict[str, Any], *
     if not _git_has_changes(cwd):
         return {}
 
+    handoff_rel, _, _, _ = _project_companion_paths(project)
+    msg = (
+        "Brain-Eleven: Bu oturumda dosyalar değişti ancak iş sonucu (`receipt`) yazılmadı. "
+        f"Önemli bir iş bittiyse `receipt` ve `{handoff_rel}` notunu güncelle."
+    )
     sess["stop_reminded"] = True
     _atomic_write_json(state_path, sess)
-    return {
-        "systemMessage": (
-            "Brain-Eleven: Bu oturumda dosyalar değişti ancak iş sonucu (receipt) yazılmadı. "
-            "Önemli bir iş bittiyse `receipt` ve `Companion/Last-Session.md` notunu güncelle."
-        )
-    }
+    if event == "Stop":
+        return {"decision": "block", "reason": msg, "systemMessage": msg}
+    return {"systemMessage": msg}
 
 
 def handle_subagent_start(vault: str | Path, payload: dict[str, Any]) -> dict[str, Any]:

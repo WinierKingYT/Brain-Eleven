@@ -5,6 +5,7 @@ satırlar silinir. Kontrat, rapor ya da inceleme dosyası açılmaz.
 
 ## Şu an (2026-12-03)
 
+- **G8 — Stop kancası ajana ulaşıyor (birleşti):** `Stop` kancası oturum başı en çok 1 kez `{"decision": "block", "reason": ...}` döndürür (ve `stop_hook_active: true` gelirse hemen `{}` döner), `Projeler/<proje>/Last-Session.md` yolunu adlandırır; test 80/80 geçti.
 - **G7 — Standart kartı yönlendirmesi (birleşti):** `beyin` skill'i iş öncesi `standard-list` + `note-read` ile `Kart.md` yüklemeyi tanımlar; `SessionStart` ve `SubagentStart` proje/etiketle eşleşen standartlar için `<= 300` kar. yönlendirme satırı ekler; test 79/79 geçti.
 - **G6 — Orkestrasyon CLI sözleşmesi (birleşti):** `BRAIN_ELEVEN_MODE=orchestra` tüm kancaları dosya yazmadan `{}` ile susturur; `contract --json`, `context --type/--tag`, `receipt --client orchestra --event-id`, `standard-init --project/--tag`, `standard-list --json` eklendi; test 78/78 geçti.
 - **G5 — Kilitli indekste yazım dayanıklılığı (birleşti):** `_publish_atomic` dosya değişimini kesinleştirip indeks hatasını `index_stale: true` + `index-stale.marker` ile döner (sonraki arama onarır), `recover_intents` 1 saatten eski yetim `.b11tmp-*.md` dosyalarını temizler, `note_create` yalnız `.md` kabul eder; test 76/76 geçti.
