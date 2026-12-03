@@ -309,6 +309,8 @@ def sync_vault(vault: str | Path, *, force: bool = False) -> dict[str, Any]:
             raise
         total = conn.execute("SELECT COUNT(*) FROM notes").fetchone()[0]
 
+    (state_dir_for_vault(vault_root) / "index-stale.marker").unlink(missing_ok=True)
+
     return {
         "status": "SYNCED",
         "added": added,
@@ -388,7 +390,8 @@ def search_notes(
         return []
     vault_root = validate_vault_root(vault)
     db_path = index_db_path(vault_root)
-    if auto_sync or not db_path.is_file():
+    stale_marker = state_dir_for_vault(vault_root) / "index-stale.marker"
+    if auto_sync or not db_path.is_file() or stale_marker.is_file():
         sync_vault(vault_root)
 
     raw_tokens = meaningful_tokens(query) if filter_stop_words else tokenize(query)

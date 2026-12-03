@@ -5,6 +5,7 @@ satırlar silinir. Kontrat, rapor ya da inceleme dosyası açılmaz.
 
 ## Şu an (2026-12-03)
 
+- **G5 — Kilitli indekste yazım dayanıklılığı (birleşti):** `_publish_atomic` dosya değişimini kesinleştirip indeks hatasını `index_stale: true` + `index-stale.marker` ile döner (sonraki arama onarır), `recover_intents` 1 saatten eski yetim `.b11tmp-*.md` dosyalarını temizler, `note_create` yalnız `.md` kabul eder; test 76/76 geçti.
 - **G4 — Eşleşen satır odaklı bağlam özetleri (birleşti):** `build_match_excerpt` (`index.py` + `hooks.py`) en iyi eşleşen satırların çevresindeki ±3 satırlık pencereleri birleştirip ilk başlıkla sunar (kısa notlar değişmeden kalır); test 75/75 geçti.
 - **G3 — Stop-word ve gürültü süzgeci (birleşti):** `STOP_WORDS` + `meaningful_tokens` (`search_text.py`), güçlü eşleşme ve min skor (`1.5`) eşiği ile `UserPromptSubmit` istem başı en çok 3 not sınırına çekildi; `recall-probe` 5/5 korunup toplam bağlam 2421 → 1302 karaktere düştü, test 74/74 geçti.
 - **G2 — Proje kapsamı izolasyonu (PR #128 birleşti):** `search_notes` / `build_query_context` artık proje belirtildiğinde yalnız o proje + genel (`Bilgi/`/`Companion/`) + `scope: shared` notlarını döndürür; proje yoksa yalnız genel + `scope: shared` döner; CLI `context --all-projects` ve `write_learning` `scope: shared` eklendi. Ölçüm: G2 1/1, tüm paket 73/73 geçti.
