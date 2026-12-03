@@ -12,7 +12,7 @@ from pathlib import Path
 import re
 from typing import Any
 
-from .paths import validate_vault_root
+from .paths import is_safe_vault_file, validate_vault_root
 from .writer import NoteConflictError, NoteExistsError, NoteNotFoundError, note_create, note_edit, note_read
 
 COMPACT_TARGETS: tuple[tuple[str, str], ...] = (
@@ -143,13 +143,37 @@ def _append_archive_verbatim(
     raise RuntimeError(f"Could not write archive note {archive_rel} due to concurrent edits")
 
 
+def discover_compact_targets(vault_root: Path, project: str | None = None) -> list[tuple[str, str]]:
+    """Return ``(rel_path, archive_stem)`` targets for global and/or per-project companion files."""
+    if project:
+        clean = project.strip()
+        return [
+            (f"Projeler/{clean}/Last-Session.md", f"{clean}-Last-Session"),
+            (f"Projeler/{clean}/Threads.md", f"{clean}-Threads"),
+        ]
+
+    targets: list[tuple[str, str]] = list(COMPACT_TARGETS)
+    proj_root = vault_root / "Projeler"
+    if proj_root.is_dir() and is_safe_vault_file(vault_root, proj_root):
+        for sub in sorted(proj_root.iterdir(), key=lambda p: p.name.casefold()):
+            if sub.name.startswith(".") or not sub.is_dir() or not is_safe_vault_file(vault_root, sub):
+                continue
+            for fname, suffix in (("Last-Session.md", "Last-Session"), ("Threads.md", "Threads")):
+                cand = sub / fname
+                if cand.is_file() and is_safe_vault_file(vault_root, cand):
+                    targets.append((f"Projeler/{sub.name}/{fname}", f"{sub.name}-{suffix}"))
+    return targets
+
+
 def companion_compact(
     vault: str | Path,
     *,
     max_chars: int = 3000,
     keep_sections: int = 2,
+    targets: list[tuple[str, str]] | None = None,
+    project: str | None = None,
 ) -> dict[str, Any]:
-    """Move oldest sections verbatim from oversized Companion notes into ``Arşiv/``."""
+    """Move oldest sections verbatim from oversized Companion or project card notes into ``Arşiv/``."""
     if isinstance(max_chars, bool) or not isinstance(max_chars, int) or max_chars < 200:
         raise ValueError("max_chars must be an integer >= 200")
     if isinstance(keep_sections, bool) or not isinstance(keep_sections, int) or keep_sections < 1:
@@ -162,7 +186,8 @@ def companion_compact(
     total_moved = 0
     total_freed = 0
 
-    for rel_path, archive_stem in COMPACT_TARGETS:
+    active_targets = targets if targets is not None else discover_compact_targets(vault_root, project=project)
+    for rel_path, archive_stem in active_targets:
         completed = False
         for _ in range(4):
             try:

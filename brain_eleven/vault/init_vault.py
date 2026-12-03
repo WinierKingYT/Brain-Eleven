@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from .index import sync_vault
-from .paths import VAULT_DIRS, state_dir_for_vault, validate_vault_root
+from .paths import VAULT_DIRS, is_safe_vault_file, state_dir_for_vault, validate_vault_root
 
 STARTER_NOTES: dict[str, str] = {
     "Companion/Core.md": (
@@ -58,6 +58,38 @@ STARTER_NOTES: dict[str, str] = {
 }
 
 
+def ensure_project_companion_files(vault_path: str | Path, project: str) -> dict[str, Any]:
+    """Ensure ``Projeler/<project>/Last-Session.md`` and ``Threads.md`` exist from v2 templates."""
+    from .writer import NoteExistsError, note_create
+
+    clean = (project or "").strip()
+    if not clean or "/" in clean or "\\" in clean or ".." in clean or ":" in clean or any(ord(c) < 32 for c in clean):
+        raise ValueError(f"Invalid project name: {project}")
+
+    root = validate_vault_root(vault_path)
+    templates: dict[str, tuple[dict[str, Any], str]] = {
+        f"Projeler/{clean}/Last-Session.md": (
+            {"title": f"{clean} — Son Oturumlar", "type": "session_card", "project": clean, "visibility": "public"},
+            f"# {clean} — Son Oturumlar\n\n<!-- Ajanlar bu proje için devir kartını en alta ekler. -->\n",
+        ),
+        f"Projeler/{clean}/Threads.md": (
+            {"title": f"{clean} — Açık Konular", "type": "threads", "project": clean, "visibility": "public"},
+            f"# {clean} — Açık Konular\n\n<!-- Bu projeye özel aktif takipler ve açık işler. -->\n",
+        ),
+    }
+
+    created: list[str] = []
+    skipped: list[str] = []
+    for rel, (fm, body) in templates.items():
+        try:
+            note_create(root, rel, body, frontmatter=fm)
+            created.append(rel)
+        except NoteExistsError:
+            skipped.append(rel)
+
+    return {"status": "OK", "project": clean, "created": created, "skipped_existing": skipped}
+
+
 def init_vault(vault_path: str | Path) -> dict[str, Any]:
     """Create the v2 folder layout, missing starter notes, and initial SQLite index."""
     root = validate_vault_root(vault_path)
@@ -80,6 +112,14 @@ def init_vault(vault_path: str | Path) -> dict[str, Any]:
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(content, encoding="utf-8")
             created_notes.append(rel_note)
+
+    proj_root = root / "Projeler"
+    if proj_root.is_dir() and is_safe_vault_file(root, proj_root):
+        for sub in sorted(proj_root.iterdir()):
+            if not sub.name.startswith(".") and sub.is_dir() and is_safe_vault_file(root, sub):
+                res = ensure_project_companion_files(root, sub.name)
+                created_notes.extend(res["created"])
+                skipped_existing.extend(res["skipped_existing"])
 
     state_dir = state_dir_for_vault(root)
     state_dir.mkdir(parents=True, exist_ok=True)

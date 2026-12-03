@@ -258,6 +258,7 @@ def main(argv: list[str] | None = None) -> int:
                 result = companion_compact(vault, max_chars=args.max_chars, keep_sections=args.keep_sections)
             elif args.command == "project":
                 from .projects.registry import ProjectRegistry
+                from .vault import ensure_project_companion_files
 
                 if not Path(args.root).expanduser().is_dir():
                     raise ValueError(f"Project root is not a directory: {args.root}")
@@ -275,9 +276,13 @@ def main(argv: list[str] | None = None) -> int:
                 reg = ProjectRegistry(sd / "project-registry.json")
                 existing = reg.resolve(args.root)
                 if existing:
+                    proj_label = str(existing.get("project_label") or Path(args.root).resolve().name)
+                    ensure_project_companion_files(vault, proj_label)
                     result = {"status": "ALREADY_ENROLLED", **existing}
                 else:
                     entry = reg.register(args.root, project_label=args.label, proactive_capture=True)
+                    proj_label = str(entry.get("project_label") or Path(args.root).resolve().name)
+                    ensure_project_companion_files(vault, proj_label)
                     result = {"status": "ENROLLED", **entry}
             elif args.command == "karne":
                 from .vault import get_model_cards_text, resolve_project_label

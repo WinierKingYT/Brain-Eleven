@@ -20,6 +20,7 @@ from brain_eleven.vault import (
     companion_compact,
     dispatch_hook,
     doctor,
+    ensure_project_companion_files,
     init_vault,
     note_create,
     note_edit,
@@ -55,6 +56,8 @@ def v2_env(tmp_path, monkeypatch):
     reg = ProjectRegistry(sd / "project-registry.json")
     reg.register(proj_a, project_label="ProjeA", proactive_capture=True)
     reg.register(proj_b, project_label="ProjeB", proactive_capture=True)
+    ensure_project_companion_files(vault, "ProjeA")
+    ensure_project_companion_files(vault, "ProjeB")
     return vault, home, proj_a, proj_b, sd
 
 
@@ -91,14 +94,22 @@ def test_acceptance_criteria_two_project_continuity_compact_cross_project_and_ze
         sources=["src/scene.py"],
         client="claude",
     )
-    ls = note_read(vault, "Companion/Last-Session.md")
+    ls = note_read(vault, "Projeler/ProjeA/Last-Session.md")
     cards = [
         "## 2026-10-01 · ProjeA\nİlk kart eski.\n" + ("detay " * 300),
-        "## 2026-10-15 · ProjeB\nİkinci kart eski.\n" + ("satır " * 550),
+        "## 2026-10-15 · ProjeA\nİkinci kart eski.\n" + ("satır " * 550),
         "## 2026-12-02 · ProjeA\nAuth middleware bitti, sırada load test var.",
-        "## 2026-12-02 · ProjeB\nSahne yöneticisi bitti, sırada FPS profili var.",
+        "## 2026-12-02 · ProjeA\nLoad test hazırlığı tamamlandı.",
     ]
-    note_edit(vault, "Companion/Last-Session.md", expected_hash=ls["sha256"], append="\n\n".join(cards))
+    note_edit(vault, "Projeler/ProjeA/Last-Session.md", expected_hash=ls["sha256"], append="\n\n".join(cards))
+
+    ls_b = note_read(vault, "Projeler/ProjeB/Last-Session.md")
+    note_edit(
+        vault,
+        "Projeler/ProjeB/Last-Session.md",
+        expected_hash=ls_b["sha256"],
+        append="## 2026-12-02 · ProjeB\nSahne yöneticisi bitti, sırada FPS profili var.",
+    )
 
     # Private project note must never leak into UserPromptSubmit or cross-project queries
     note_create(
@@ -116,11 +127,12 @@ def test_acceptance_criteria_two_project_continuity_compact_cross_project_and_ze
     assert 0 < len(ctx_b) <= MAX_SESSION_START_CHARS
     assert "API rate limit iyileştirmesi" in ctx_a and "Load test çalıştırılacak" in ctx_a
     assert "Canvas zoom düzeltmesi" in ctx_b and "FPS profili alınacak" in ctx_b
+    assert "Auth middleware bitti" not in ctx_b
 
-    # 2. Compact & PreCompact recovery
+    # 2. Compact & PreCompact recovery (SessionStart already auto-compacted ProjeA or explicit companion_compact keeps it compacted)
+    assert (vault / "Arşiv" / "ProjeA-Last-Session-2026-10.md").is_file()
     comp = companion_compact(vault, max_chars=3000, keep_sections=2)
-    assert comp["status"] == "COMPACTED"
-    assert (vault / "Arşiv" / "Last-Session-2026-10.md").is_file()
+    assert comp["status"] in {"COMPACTED", "UNCHANGED"}
 
     pc = dispatch_hook(
         vault,
