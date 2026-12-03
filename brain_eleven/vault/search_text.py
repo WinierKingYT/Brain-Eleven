@@ -24,6 +24,31 @@ _TR_FOLD = str.maketrans(
 )
 _TOKEN_RE = re.compile(r"[a-z0-9]{2,}|\d+")
 
+STOP_WORDS: frozenset[str] = frozenset(
+    {
+        # Turkish filler, pronouns, conjunctions, generic prompt verbs/nouns
+        "acaba", "al", "ama", "ancak", "artik", "az", "bak", "bana", "bazi", "ben", "beni", "benim",
+        "bir", "biraz", "biri", "birkaç", "biz", "bize", "bizi", "bu", "buna", "bunu", "bunlar",
+        "burada", "cunku", "cok", "da", "daha", "dahi", "de", "degil", "di", "diye", "dosya", "dosyayi",
+        "duzelt", "duzeltme", "ekle", "en", "et", "fakat", "fonksiyon", "fonksiyonu", "gel", "gibi",
+        "gore", "goster", "hafta", "hangi", "hani", "hem", "hep", "hepsi", "her", "hic", "icin", "ile",
+        "ise", "iste", "kadar", "karsi", "kez", "ki", "kim", "kime", "kimi", "kod", "kodu", "lutfen",
+        "mi", "mu", "nasil", "ne", "neden", "nerede", "nereye", "niye", "ol", "olan", "olarak", "oldu",
+        "olsun", "on", "ona", "onlar", "onu", "orada", "oyle", "satir", "sen", "seni", "senin", "sey",
+        "simdi", "siz", "sonra", "su", "suna", "sunu", "sunlar", "tum", "var", "ve", "veya", "ver", "ya",
+        "yada", "yani", "yap", "yapilacak", "yapilir", "yaz", "yok", "zaman", "zaten",
+        # English filler & generic coding prompt words
+        "about", "add", "all", "an", "and", "any", "are", "as", "at", "be", "been", "but", "by",
+        "can", "change", "check", "code", "could", "did", "do", "does", "done", "file", "fix", "for",
+        "from", "function", "get", "had", "has", "have", "help", "here", "how", "in", "into", "is",
+        "it", "its", "just", "like", "line", "make", "may", "me", "more", "my", "need", "no", "not",
+        "now", "of", "on", "one", "or", "our", "out", "please", "put", "see", "she", "should", "show",
+        "so", "some", "such", "than", "that", "the", "their", "them", "then", "there", "these", "they",
+        "this", "those", "to", "too", "up", "update", "use", "very", "was", "we", "were", "what",
+        "when", "where", "which", "who", "why", "will", "with", "would", "you", "your",
+    }
+)
+
 
 def normalize_turkish(text: str) -> str:
     """Fold Turkish and Latin characters cleanly into lowercase ASCII-friendly form."""
@@ -38,6 +63,11 @@ def normalize_turkish(text: str) -> str:
 def tokenize(text: str) -> list[str]:
     """Return normalized search tokens (words >= 2 chars or numeric tokens)."""
     return _TOKEN_RE.findall(normalize_turkish(text))
+
+
+def meaningful_tokens(text: str) -> list[str]:
+    """Return normalized tokens excluding common Turkish/English stop and filler words."""
+    return [tok for tok in tokenize(text) if tok not in STOP_WORDS]
 
 
 def _common_prefix_len(a: str, b: str) -> int:

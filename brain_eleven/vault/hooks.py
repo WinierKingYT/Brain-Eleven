@@ -28,7 +28,7 @@ from .compact import _split_sections, companion_compact
 from .frontmatter import parse_note
 from .index import search_notes, sync_vault
 from .paths import is_safe_vault_file, state_dir_for_vault, validate_vault_root
-from .search_text import normalize_turkish
+from .search_text import meaningful_tokens, normalize_turkish
 from .tasks import list_tasks
 
 MAX_SESSION_START_CHARS = 9500
@@ -606,6 +606,8 @@ def handle_user_prompt(vault: str | Path, payload: dict[str, Any], *, client: st
     prompt = payload.get("prompt")
     if not isinstance(prompt, str) or not prompt.strip():
         return {}
+    if len(list(dict.fromkeys(meaningful_tokens(prompt)))) < 2:
+        return {}
     vault_root = validate_vault_root(vault)
     cwd = payload.get("cwd") if isinstance(payload.get("cwd"), str) else None
     session_id = str(payload.get("session_id") or "default")
@@ -613,12 +615,23 @@ def handle_user_prompt(vault: str | Path, payload: dict[str, Any], *, client: st
     state_path, sess = _load_session_state(vault_root, client, session_id, project)
     injected = dict(sess.get("injected", {}))
 
-    hits = search_notes(vault_root, prompt, project=project, limit=10, auto_sync=True)
+    hits = search_notes(
+        vault_root,
+        prompt,
+        project=project,
+        limit=8,
+        filter_stop_words=True,
+        min_score=1.5,
+        require_strong_match=True,
+        auto_sync=True,
+    )
     header_prefix = "## İlgili Kasa Notları\n\n"
     blocks: list[str] = []
     used = len(header_prefix)
 
     for hit in hits:
+        if len(blocks) >= 3:
+            break
         rel_path = hit["rel_path"]
         sha = hit["sha256"]
         if injected.get(rel_path) == sha:
