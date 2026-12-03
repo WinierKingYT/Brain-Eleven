@@ -60,6 +60,8 @@ def standard_init(
     domain: str = "",
     reference: str = "",
     summary: str = "",
+    project: str = "",
+    tags: list[str] | None = None,
 ) -> dict[str, Any]:
     """Create a standard folder (`Kart.md`, `Denemeler.md`, `Araçlar/`) under Bilgi/Standartlar/."""
     clean_name = _require_str(name, "name")
@@ -68,8 +70,10 @@ def standard_init(
     clean_domain = _require_str(domain, "domain")
     clean_ref = _require_str(reference, "reference")
     clean_summary = _require_str(summary, "summary")
+    clean_project = _require_str(project, "project")
+    clean_tags = [_single_line(_require_str(t, "tag")) for t in (tags or []) if isinstance(t, str) and t.strip()]
 
-    for piece in (clean_name, clean_domain, clean_ref, clean_summary):
+    for piece in (clean_name, clean_domain, clean_ref, clean_summary, clean_project, *clean_tags):
         if piece:
             validate_note_content_safe(piece)
 
@@ -117,6 +121,10 @@ def standard_init(
         card_fm["domain"] = clean_domain
     if clean_ref:
         card_fm["reference"] = clean_ref
+    if clean_project:
+        card_fm["project"] = clean_project
+    if clean_tags:
+        card_fm["tags"] = clean_tags
 
     trials_body = f"# Denemeler: {clean_name}\n\n"
     trials_fm: dict[str, Any] = {
@@ -184,14 +192,25 @@ def standard_list(vault: str | Path) -> dict[str, Any]:
                 if not item.name.startswith(".") and item.is_file() and is_safe_vault_file(vault_root, item)
             )
 
+        raw_tags = fm.get("tags")
+        if isinstance(raw_tags, list):
+            tag_list = [str(t).strip() for t in raw_tags if str(t).strip()]
+        elif isinstance(raw_tags, str) and raw_tags.strip():
+            tag_list = [raw_tags.strip()]
+        else:
+            tag_list = []
+
         standards.append(
             {
                 "slug": str(fm.get("standard") or entry.name),
                 "title": str(fm.get("title") or entry.name),
                 "domain": str(fm.get("domain") or ""),
+                "project": str(fm.get("project") or ""),
+                "tags": tag_list,
                 "reference": str(fm.get("reference") or ""),
                 "validity": str(fm.get("validity") or "valid"),
                 "card_path": f"Bilgi/Standartlar/{entry.name}/Kart.md",
+                "trials_path": f"Bilgi/Standartlar/{entry.name}/Denemeler.md",
                 "trials_count": trial_count,
                 "tools_count": tools_count,
             }

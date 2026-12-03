@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from pathlib import Path
 import sys
 
@@ -36,6 +37,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--client", default="claude", choices=["claude"])
     parser.add_argument("--event", required=True, choices=list(ALL_EVENTS))
     args = parser.parse_args(argv)
+
+    if os.environ.get("BRAIN_ELEVEN_MODE", "").strip().lower() == "orchestra":
+        print("{}", flush=True)
+        return 0
 
     try:
         raw = sys.stdin.buffer.read(65537)

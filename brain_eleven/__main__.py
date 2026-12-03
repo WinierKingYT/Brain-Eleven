@@ -8,8 +8,60 @@ import os
 from pathlib import Path
 import sqlite3
 
+from . import __version__
 from .runtime.cli_output import use_utf8_stdout
 from .vault import get_default_vault, state_dir_for_vault
+
+
+def _build_contract_payload() -> dict[str, object]:
+    return {
+        "contract": 1,
+        "version": __version__,
+        "mode_env": {"var": "BRAIN_ELEVEN_MODE", "silent_value": "orchestra"},
+        "commands": [
+            {"name": "contract", "flags": ["--json"], "vault_required": False},
+            {
+                "name": "context",
+                "args": ["<request>"],
+                "flags": ["--project", "--all-projects", "--type", "--tag", "--limit", "--max-chars"],
+                "hit_fields": ["rel_path", "title", "note_type", "project", "sha256", "score", "snippet"],
+            },
+            {
+                "name": "receipt",
+                "args": ["<summary>"],
+                "flags": ["--next", "--source", "--project-root", "--project", "--client", "--event-id"],
+                "clients": ["claude", "manual", "orchestra"],
+            },
+            {
+                "name": "standard-init",
+                "args": ["<name>"],
+                "flags": ["--domain", "--reference", "--summary", "--project", "--tag"],
+            },
+            {
+                "name": "standard-list",
+                "flags": ["--json"],
+                "fields": ["slug", "title", "domain", "project", "tags", "card_path", "trials_path"],
+            },
+            {
+                "name": "standard-record",
+                "args": ["<slug>"],
+                "flags": ["--outcome", "--feedback", "--mode", "--tokens", "--turns", "--diff-note"],
+            },
+            {"name": "note-read", "args": ["<path>"]},
+            {"name": "note-create", "args": ["<path>"], "flags": ["--content", "--frontmatter"]},
+            {
+                "name": "note-edit",
+                "args": ["<path>"],
+                "flags": ["--expected-hash", "--content", "--body", "--append", "--replace-old", "--replace-new", "--frontmatter"],
+            },
+            {"name": "task-create", "args": ["<title>"], "flags": ["--project", "--priority", "--status", "--body"]},
+            {"name": "task-update", "args": ["<task_ref>"], "flags": ["--expected-revision", "--status", "--priority", "--title", "--body", "--append"]},
+            {"name": "learn", "args": ["<title>", "<content>"], "flags": ["--project", "--tag", "--source"]},
+            {"name": "recap", "flags": ["--days", "--since", "--until", "--project", "--limit", "--json"]},
+            {"name": "sync", "flags": ["--force"]},
+            {"name": "doctor", "flags": ["--home"]},
+        ],
+    }
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -33,6 +85,8 @@ def main(argv: list[str] | None = None) -> int:
     ctx_cmd.add_argument("request")
     ctx_cmd.add_argument("--project", default=None)
     ctx_cmd.add_argument("--all-projects", action="store_true")
+    ctx_cmd.add_argument("--type", action="append", dest="note_types", default=[])
+    ctx_cmd.add_argument("--tag", action="append", dest="tags", default=[])
     ctx_cmd.add_argument("--limit", type=int, default=6)
     ctx_cmd.add_argument("--max-chars", type=int, default=3500)
 
@@ -76,7 +130,8 @@ def main(argv: list[str] | None = None) -> int:
     rcpt_cmd.add_argument("--source", action="append", default=[])
     rcpt_cmd.add_argument("--project-root", default=None)
     rcpt_cmd.add_argument("--project", default=None)
-    rcpt_cmd.add_argument("--client", default="manual", choices=["claude", "manual"])
+    rcpt_cmd.add_argument("--client", default="manual", choices=["claude", "manual", "orchestra"])
+    rcpt_cmd.add_argument("--event-id", default=None)
 
     learn_cmd = sub.add_parser("learn", help="record an immature learning note under Bilgi/Kavramlar/")
     learn_cmd.add_argument("title")
@@ -136,8 +191,14 @@ def main(argv: list[str] | None = None) -> int:
     si_cmd.add_argument("--domain", default="")
     si_cmd.add_argument("--reference", default="")
     si_cmd.add_argument("--summary", default="")
+    si_cmd.add_argument("--project", default="")
+    si_cmd.add_argument("--tag", action="append", dest="tags", default=[])
 
-    sub.add_parser("standard-list", help="list standards under Bilgi/Standartlar/")
+    sl_cmd = sub.add_parser("standard-list", help="list standards under Bilgi/Standartlar/")
+    sl_cmd.add_argument("--json", action="store_true")
+
+    c_cmd = sub.add_parser("contract", help="print stable JSON CLI contract for orchestration")
+    c_cmd.add_argument("--json", action="store_true")
 
     sr_cmd = sub.add_parser("standard-record", help="record a standard evaluation into Denemeler.md (and Kart.md)")
     sr_cmd.add_argument("slug")
@@ -150,7 +211,9 @@ def main(argv: list[str] | None = None) -> int:
 
     args = parser.parse_args(argv)
     try:
-        if args.command == "init-vault":
+        if args.command == "contract":
+            result = _build_contract_payload()
+        elif args.command == "init-vault":
             from .vault import init_vault
 
             target = args.vault if args.path is None else args.path
@@ -178,6 +241,8 @@ def main(argv: list[str] | None = None) -> int:
                     limit=args.limit,
                     max_chars=args.max_chars,
                     all_projects=args.all_projects,
+                    note_types=args.note_types or None,
+                    tags=args.tags or None,
                 )
             elif args.command == "note-read":
                 from .vault import note_read
@@ -238,6 +303,7 @@ def main(argv: list[str] | None = None) -> int:
                     next_step=args.next_step,
                     sources=args.source,
                     client=args.client,
+                    event_id=args.event_id,
                 )
             elif args.command == "learn":
                 from .vault import write_learning
@@ -319,7 +385,13 @@ def main(argv: list[str] | None = None) -> int:
                 from .vault import standard_init
 
                 result = standard_init(
-                    vault, args.name, domain=args.domain, reference=args.reference, summary=args.summary
+                    vault,
+                    args.name,
+                    domain=args.domain,
+                    reference=args.reference,
+                    summary=args.summary,
+                    project=args.project,
+                    tags=args.tags or None,
                 )
             elif args.command == "standard-list":
                 from .vault import standard_list
