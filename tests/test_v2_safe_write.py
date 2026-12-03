@@ -7,6 +7,8 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import time
+import unicodedata
 
 import pytest
 
@@ -16,11 +18,13 @@ from brain_eleven.vault import (
     NoteExistsError,
     NoteNotFoundError,
     TaskRevisionConflictError,
+    VaultLockTimeout,
     VaultSafetyError,
     init_vault,
     list_tasks,
     note_create,
     note_edit,
+    note_lock,
     note_read,
     recover_intents,
     search_notes,
@@ -33,7 +37,7 @@ from brain_eleven.vault import (
     write_receipt,
 )
 from brain_eleven.vault.paths import VaultPathError
-from brain_eleven.vault.writer import sha256_bytes
+from brain_eleven.vault.writer import _lock_digest, sha256_bytes
 
 
 @pytest.fixture(autouse=True)
@@ -455,4 +459,206 @@ def test_g5_busy_index_returns_stale_orphan_cleanup_and_md_only(tmp_path, capsys
     # Next search even with auto_sync=False notices index-stale marker and repairs index
     hits = search_notes(vault, "benzersiz_g5_metin", auto_sync=False)
     assert [h["rel_path"] for h in hits] == ["Bilgi/Kavramlar/kilit-test.md"]
+
+
+def _subproc_env() -> dict[str, str]:
+    env = os.environ.copy()
+    repo_root = str(Path(__file__).resolve().parents[1])
+    env["PYTHONPATH"] = repo_root + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
+    return env
+
+
+def test_g11_two_processes_50_appends_each_100_unique_lines(tmp_path):
+    vault = tmp_path / "kasa"
+    init_vault(vault)
+    note_create(vault, "Companion/g11-concurrent.md", "# Concurrent\n")
+
+    worker_code = (
+        "import sys, time\n"
+        "from brain_eleven.vault import note_read, note_edit, NoteConflictError\n"
+        "vault, rel, tag, count = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4])\n"
+        "for i in range(count):\n"
+        "    while True:\n"
+        "        cur = note_read(vault, rel)\n"
+        "        try:\n"
+        "            note_edit(vault, rel, expected_hash=cur['sha256'], append=f'{tag}-{i}')\n"
+        "            break\n"
+        "        except NoteConflictError:\n"
+        "            time.sleep(0.005)\n"
+    )
+    env = _subproc_env()
+
+    p1 = subprocess.Popen(
+        [sys.executable, "-c", worker_code, str(vault), "Companion/g11-concurrent.md", "W1", "50"],
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    p2 = subprocess.Popen(
+        [sys.executable, "-c", worker_code, str(vault), "Companion/g11-concurrent.md", "W2", "50"],
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    out1, err1 = p1.communicate(timeout=90)
+    out2, err2 = p2.communicate(timeout=90)
+    assert p1.returncode == 0, err1 or out1
+    assert p2.returncode == 0, err2 or out2
+
+    final = note_read(vault, "Companion/g11-concurrent.md")
+    worker_lines = [ln for ln in final["content"].splitlines() if ln.startswith(("W1-", "W2-"))]
+    assert len(worker_lines) == 100
+    line_set = set(worker_lines)
+    for i in range(50):
+        assert f"W1-{i}" in line_set
+        assert f"W2-{i}" in line_set
+
+
+def test_g11_crash_between_temp_and_intent_preserves_note_and_cleans_orphan(tmp_path):
+    vault = tmp_path / "kasa"
+    init_vault(vault)
+    created = note_create(vault, "Bilgi/Kavramlar/g11-temp-only.md", "# Temp Only\n\nOrijinal icerik.\n")
+    target = vault / "Bilgi" / "Kavramlar" / "g11-temp-only.md"
+
+    orphan = target.parent / ".b11tmp-crash-no-intent.md"
+    orphan.write_bytes(b"# Crash\n\nYarida kalan temp.\n")
+
+    current = note_read(vault, "Bilgi/Kavramlar/g11-temp-only.md")
+    assert current["sha256"] == created["sha256"]
+    assert "Orijinal icerik." in current["content"]
+
+    stale_epoch = time.time() - 7200
+    os.utime(orphan, (stale_epoch, stale_epoch))
+    rec = recover_intents(vault)
+    assert rec["cleaned"] >= 1
+    assert not orphan.exists()
+
+    after = note_read(vault, "Bilgi/Kavramlar/g11-temp-only.md")
+    assert after["sha256"] == created["sha256"]
+    assert "Orijinal icerik." in after["content"]
+
+
+def test_g11_crash_between_intent_and_replace_recovers_on_read(tmp_path):
+    vault = tmp_path / "kasa"
+    init_vault(vault)
+    rel = "Bilgi/Kavramlar/g11-intent-crash.md"
+    created = note_create(vault, rel, "# Intent\n\nIlk icerik.\n")
+    target = vault / "Bilgi" / "Kavramlar" / "g11-intent-crash.md"
+
+    new_bytes = b"# G11\n\nIntent sonrasi kurtarildi.\n"
+    temp_file = target.parent / ".b11tmp-intent-crash.md"
+    temp_file.write_bytes(new_bytes)
+
+    intents_dir = state_dir_for_vault(vault) / "intents"
+    intents_dir.mkdir(parents=True, exist_ok=True)
+    digest = _lock_digest(rel)
+    intent_file = intents_dir / f"{digest}--crash.json"
+    intent_file.write_text(
+        json.dumps(
+            {
+                "rel_path": rel,
+                "target_path": str(target),
+                "temp_path": str(temp_file),
+                "expected_sha256": created["sha256"],
+                "new_sha256": sha256_bytes(new_bytes),
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    recovered = note_read(vault, rel)
+    assert recovered["sha256"] == sha256_bytes(new_bytes)
+    assert recovered["content"] == new_bytes.decode("utf-8")
+    assert not temp_file.exists()
+    assert not intent_file.exists()
+
+
+def _spawn_lock_holder(vault: Path, rel_path: str) -> subprocess.Popen[str]:
+    holder_code = (
+        "import sys\n"
+        "from brain_eleven.vault import note_lock\n"
+        "vault, rel = sys.argv[1], sys.argv[2]\n"
+        "with note_lock(vault, rel):\n"
+        "    print('LOCKED', flush=True)\n"
+        "    sys.stdin.readline()\n"
+    )
+    proc = subprocess.Popen(
+        [sys.executable, "-c", holder_code, str(vault), rel_path],
+        env=_subproc_env(),
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    ready = proc.stdout.readline().strip() if proc.stdout else ""
+    if ready != "LOCKED":
+        stderr = proc.stderr.read() if proc.stderr else ""
+        proc.kill()
+        proc.wait(timeout=5)
+        raise AssertionError(f"Lock holder failed to signal ready: {ready!r} stderr={stderr!r}")
+    return proc
+
+
+def test_g11_stale_hash_rejected_and_lock_timeout_raised(tmp_path):
+    vault = tmp_path / "kasa"
+    init_vault(vault)
+    rel = "Bilgi/Kavramlar/g11-stale.md"
+    v1 = note_create(vault, rel, "# Stale\n\nv1\n")
+    v2 = note_edit(vault, rel, expected_hash=v1["sha256"], body="# Stale\n\nv2\n")
+
+    with pytest.raises(NoteConflictError):
+        note_edit(vault, rel, expected_hash=v1["sha256"], body="# Stale\n\nv3\n")
+
+    on_disk = note_read(vault, rel)
+    assert on_disk["sha256"] == v2["sha256"]
+    assert "v2" in on_disk["content"]
+
+    holder = _spawn_lock_holder(vault, rel)
+    try:
+        with pytest.raises(VaultLockTimeout):
+            with note_lock(vault, rel, timeout=0.25, poll_interval=0.02):
+                pass
+        if holder.stdin:
+            holder.stdin.write("\n")
+            holder.stdin.flush()
+            holder.stdin.close()
+        assert holder.wait(timeout=15) == 0
+    finally:
+        if holder.poll() is None:
+            holder.kill()
+            holder.wait(timeout=5)
+
+
+def test_g11_nfc_nfd_and_case_variants_share_lock(tmp_path):
+    vault = tmp_path / "kasa"
+    init_vault(vault)
+
+    nfc = unicodedata.normalize("NFC", "Bilgi/Örnek.md")
+    nfd = unicodedata.normalize("NFD", "Bilgi/Örnek.md")
+    lower = "bilgi/örnek.md"
+    upper = "BILGI/ÖRNEK.MD"
+    assert nfc != nfd
+    assert _lock_digest(nfc) == _lock_digest(nfd) == _lock_digest(lower) == _lock_digest(upper)
+
+    holder = _spawn_lock_holder(vault, nfc)
+    try:
+        with pytest.raises(VaultLockTimeout):
+            with note_lock(vault, nfd, timeout=0.25, poll_interval=0.02):
+                pass
+        with pytest.raises(VaultLockTimeout):
+            with note_lock(vault, lower, timeout=0.25, poll_interval=0.02):
+                pass
+        if holder.stdin:
+            holder.stdin.write("\n")
+            holder.stdin.flush()
+            holder.stdin.close()
+        assert holder.wait(timeout=15) == 0
+    finally:
+        if holder.poll() is None:
+            holder.kill()
+            holder.wait(timeout=5)
+
 
