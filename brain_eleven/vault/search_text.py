@@ -88,8 +88,6 @@ def token_matches(query_tok: str, doc_tok: str) -> float:
     if shorter >= 3 and (doc_tok.startswith(query_tok) or query_tok.startswith(doc_tok)):
         return 0.75 if shorter >= 4 else 0.65
     shared = _common_prefix_len(query_tok, doc_tok)
-    if shared >= 6:
-        return 0.55
-    if shorter >= 6 and shared >= 5 and abs(len(query_tok) - len(doc_tok)) <= 4:
+    if shorter >= 6 and shared >= 5 and (shared / shorter) >= 0.80:
         return 0.55
     return 0.0

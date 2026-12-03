@@ -483,3 +483,26 @@ def test_g4_match_centered_excerpt_in_context_and_hook(tmp_path):
     assert "ÖNEMLİ: zıpkın mekaniği kararı burada" in up_ctx
 
 
+@pytest.mark.parametrize(
+    ("a", "b", "should_match"),
+    [
+        ("karar", "kararlari", True),
+        ("kamera", "kameranin", True),
+        ("isik", "isiklandirma", True),
+        ("kararlar", "kararlarin", True),
+        ("telefonu", "telefonla", True),
+        ("projeksiyon", "projelerden", False),
+        ("programlama", "progresif", False),
+        ("istanbul", "istasyon", False),
+        ("bilgisayar", "bilgilendirme", False),
+    ],
+)
+def test_g10_prefix_matching_precision_table(a, b, should_match):
+    score = token_matches(a, b)
+    if should_match:
+        assert score > 0.0
+    else:
+        assert score == 0.0
+
+
+
