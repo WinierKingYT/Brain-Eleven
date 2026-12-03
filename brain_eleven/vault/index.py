@@ -377,9 +377,10 @@ def search_notes(
     project: str | None = None,
     limit: int = 8,
     include_archive: bool = False,
+    all_projects: bool = False,
     auto_sync: bool = True,
 ) -> list[dict[str, Any]]:
-    """Search indexed vault notes with Turkish-aware prefix matching."""
+    """Search indexed vault notes with Turkish-aware prefix matching and project scoping."""
     if limit <= 0:
         return []
     vault_root = validate_vault_root(vault)
@@ -406,7 +407,8 @@ def search_notes(
                 conn.execute(
                     f"""
                     SELECT rel_path, sha256, title, note_type, project, status, validity,
-                           visibility, topic, body, norm_title, norm_body, norm_tokens_json, updated_at
+                           visibility, topic, frontmatter_json, body, norm_title, norm_body,
+                           norm_tokens_json, updated_at
                     FROM notes
                     WHERE rel_path IN ({placeholders})
                     """,
@@ -424,6 +426,22 @@ def search_notes(
         rel_folded = _norm_rel_fold(rel_path)
         if not include_archive and rel_folded.startswith("arşiv/"):
             continue
+
+        note_project = (row["project"] or "").strip()
+        try:
+            fm = json.loads(row["frontmatter_json"] or "{}")
+            note_scope = str(fm.get("scope") or "").strip().lower() if isinstance(fm, dict) else ""
+        except json.JSONDecodeError:
+            note_scope = ""
+
+        if not all_projects:
+            is_shared = note_scope == "shared"
+            is_global = not note_project and not rel_folded.startswith("projeler/")
+            if project_norm:
+                if normalize_turkish(note_project) != project_norm and not is_global and not is_shared:
+                    continue
+            elif not is_global and not is_shared:
+                continue
 
         tokens_blob = json.loads(row["norm_tokens_json"])
         title_tokens = list(tokens_blob.get("title", {}).keys())
@@ -446,7 +464,6 @@ def search_notes(
         if norm_query and (norm_query in row["norm_title"] or norm_query in row["norm_body"]):
             score += 2.0
 
-        note_project = row["project"] or ""
         if project_norm and normalize_turkish(note_project) == project_norm:
             score *= 1.5
         elif rel_folded.startswith("bilgi/"):
@@ -478,9 +495,10 @@ def build_query_context(
     project: str | None = None,
     limit: int = 6,
     max_chars: int = 3500,
+    all_projects: bool = False,
 ) -> dict[str, Any]:
     """Compile bounded, secret-filtered Markdown excerpts for *query*."""
-    hits = search_notes(vault, query, project=project, limit=limit)
+    hits = search_notes(vault, query, project=project, limit=limit, all_projects=all_projects)
     lines: list[str] = []
     used_chars = 0
     selected: list[dict[str, Any]] = []

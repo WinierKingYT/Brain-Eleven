@@ -32,6 +32,7 @@ def main(argv: list[str] | None = None) -> int:
     ctx_cmd = sub.add_parser("context", help="search vault notes for a query")
     ctx_cmd.add_argument("request")
     ctx_cmd.add_argument("--project", default=None)
+    ctx_cmd.add_argument("--all-projects", action="store_true")
     ctx_cmd.add_argument("--limit", type=int, default=6)
     ctx_cmd.add_argument("--max-chars", type=int, default=3500)
 
@@ -171,7 +172,12 @@ def main(argv: list[str] | None = None) -> int:
                 from .vault import build_query_context
 
                 result = build_query_context(
-                    vault, args.request, project=args.project, limit=args.limit, max_chars=args.max_chars
+                    vault,
+                    args.request,
+                    project=args.project,
+                    limit=args.limit,
+                    max_chars=args.max_chars,
+                    all_projects=args.all_projects,
                 )
             elif args.command == "note-read":
                 from .vault import note_read
