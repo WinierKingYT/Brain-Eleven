@@ -5,6 +5,7 @@ satırlar silinir. Kontrat, rapor ya da inceleme dosyası açılmaz.
 
 ## Şu an (2026-12-03)
 
+- **G11 — Çakışma/kesinti/kilit test paketi ve G12 hazır (PR bekliyor):** `tests/test_v2_safe_write.py` içine 2×50=100 eşzamanlı alt-süreç ekleme, temp→intent ve intent→replace kesinti kurtarma, eski hash reddi (`NoteConflictError`), süreçler arası `VaultLockTimeout` ve NFC/NFD + büyük-küçük harf kilit paylaşımı testleri eklendi; `95 passed`, temiz stdlib venv doğrulaması (`CLEAN_VENV_OK 2.0.0-dev`) geçti.
 - **G10 — Önek eşleşmesi sıkılaştırıldı (birleşti):** `token_matches` (`search_text.py`) kısmi ortak önekte kısa sözcüğün en az `%80`'i eşleşme şartına bağlandı (`projeksiyon` ↔ `projelerden` elenir, Türkçe ekler korunur); test 90/90 geçti.
 - **G9 — 2.000 notta arama hızı (birleşti):** İki aşamalı `note_terms` puanlama ve top-K gövde okumayla 2.005 notta ortanca arama **547.9 ms → 30.0 ms**'ye indi (`< 300 ms`); test 81/81 geçti.
 - **G8 — Stop kancası ajana ulaşıyor (birleşti):** `Stop` kancası oturum başı en çok 1 kez `{"decision": "block", "reason": ...}` döndürür (ve `stop_hook_active: true` gelirse hemen `{}` döner), `Projeler/<proje>/Last-Session.md` yolunu adlandırır; test 80/80 geçti.
