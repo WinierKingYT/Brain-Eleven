@@ -15,6 +15,7 @@ import json
 import os
 from pathlib import Path
 import re
+import sqlite3
 import tempfile
 import threading
 import time
@@ -32,6 +33,7 @@ from .paths import is_safe_vault_file, resolve_vault_note, state_dir_for_vault, 
 
 _PROCESS_LOCKS: dict[str, threading.Lock] = {}
 _PROCESS_LOCKS_GUARD = threading.Lock()
+_ORPHAN_TEMP_MAX_AGE_SECONDS = 3600
 _LOCK_RETRY_ERRNOS = {
     errno.EACCES,
     errno.EAGAIN,
@@ -232,6 +234,15 @@ def _write_intent(
     return intent_path
 
 
+def _mark_index_stale(vault_root: Path) -> None:
+    try:
+        sd = state_dir_for_vault(vault_root)
+        sd.mkdir(parents=True, exist_ok=True)
+        (sd / "index-stale.marker").write_text(_utc_now(), encoding="utf-8")
+    except OSError:
+        pass
+
+
 def _publish_atomic(
     vault_root: Path,
     clean_rel: str,
@@ -239,7 +250,7 @@ def _publish_atomic(
     payload_bytes: bytes,
     expected_sha256: str | None,
     new_hash: str,
-) -> None:
+) -> bool:
     temp_path = _write_temp_for_target(target_path, payload_bytes)
     intent_path: Path | None = None
     try:
@@ -252,7 +263,12 @@ def _publish_atomic(
             intent_path.unlink(missing_ok=True)
         temp_path.unlink(missing_ok=True)
         raise
-    update_note_in_index(vault_root, target_path, clean_rel, payload_bytes)
+    try:
+        update_note_in_index(vault_root, target_path, clean_rel, payload_bytes)
+        return False
+    except (sqlite3.Error, OSError):
+        _mark_index_stale(vault_root)
+        return True
 
 
 def _process_intent_under_lock(vault_root: Path, intent_path: Path) -> tuple[int, int]:
@@ -334,12 +350,11 @@ def recover_intents(vault: str | Path, *, only_digest: str | None = None) -> dic
     """Complete valid interrupted writes or clean up aborted/corrupted ones."""
     vault_root = validate_vault_root(vault)
     intents_dir = _intents_dir(vault_root)
-    if not intents_dir.is_dir():
-        return {"recovered": 0, "cleaned": 0}
+    intent_files = sorted(intents_dir.glob("*.json")) if intents_dir.is_dir() else []
 
     recovered = 0
     cleaned = 0
-    for intent_path in sorted(intents_dir.glob("*.json")):
+    for intent_path in intent_files:
         match = _INTENT_PREFIX_RE.match(intent_path.name)
         if only_digest is not None:
             if match:
@@ -380,6 +395,37 @@ def recover_intents(vault: str | Path, *, only_digest: str | None = None) -> dic
                 rec, cln = _process_intent_under_lock(vault_root, intent_path)
             recovered += rec
             cleaned += cln
+
+    if only_digest is None and vault_root.is_dir():
+        active_temps: set[str] = set()
+        if intents_dir.is_dir():
+            for rem_intent in intents_dir.glob("*.json"):
+                try:
+                    rem_data = json.loads(rem_intent.read_text(encoding="utf-8"))
+                    if isinstance(rem_data, dict) and isinstance(rem_data.get("temp_path"), str):
+                        active_temps.add(os.path.normcase(os.path.normpath(rem_data["temp_path"])))
+                except (OSError, json.JSONDecodeError):
+                    continue
+        cutoff = time.time() - _ORPHAN_TEMP_MAX_AGE_SECONDS
+        for dirpath, dirnames, filenames in os.walk(vault_root, followlinks=False):
+            cur_dir = Path(dirpath)
+            dirnames[:] = [
+                d for d in dirnames if not d.startswith(".") and is_safe_vault_file(vault_root, cur_dir / d)
+            ]
+            for fname in filenames:
+                if not fname.startswith(".b11tmp-") or not fname.lower().endswith(".md"):
+                    continue
+                cand = cur_dir / fname
+                norm_cand = os.path.normcase(os.path.normpath(str(cand)))
+                if norm_cand in active_temps or is_reparse_or_symlink(cand) or not is_safe_vault_file(vault_root, cand):
+                    continue
+                try:
+                    st = os.lstat(cand)
+                    if st.st_mtime <= cutoff:
+                        cand.unlink(missing_ok=True)
+                        cleaned += 1
+                except OSError:
+                    continue
 
     return {"recovered": recovered, "cleaned": cleaned}
 
@@ -426,6 +472,8 @@ def note_create(
     """Atomically create a new note inside *vault* with lock, intent log, and secret check."""
     vault_root = validate_vault_root(vault)
     target_path, clean_rel = resolve_vault_note(vault_root, rel_path)
+    if not clean_rel.lower().endswith(".md"):
+        raise ValueError(f"Only .md notes are allowed: {clean_rel}")
     final_text = render_note(frontmatter, content) if frontmatter is not None else _normalize_text(content)
     validate_note_content_safe(final_text)
     payload_bytes = final_text.encode("utf-8")
@@ -438,14 +486,17 @@ def note_create(
             raise ValueError(f"Unsafe target path: {clean_rel}")
         if target_path.exists():
             raise NoteExistsError(f"Note already exists: {clean_rel}")
-        _publish_atomic(vault_root, clean_rel, target_path, payload_bytes, None, new_hash)
+        index_stale = _publish_atomic(vault_root, clean_rel, target_path, payload_bytes, None, new_hash)
 
-    return {
+    res: dict[str, Any] = {
         "status": "CREATED",
         "path": clean_rel,
         "sha256": new_hash,
         "size": len(payload_bytes),
     }
+    if index_stale:
+        res["index_stale"] = True
+    return res
 
 
 def note_edit(
@@ -535,12 +586,15 @@ def note_edit(
         validate_note_content_safe(updated_text)
         payload_bytes = updated_text.encode("utf-8")
         new_hash = sha256_bytes(payload_bytes)
-        _publish_atomic(vault_root, clean_rel, target_path, payload_bytes, actual_hash, new_hash)
+        index_stale = _publish_atomic(vault_root, clean_rel, target_path, payload_bytes, actual_hash, new_hash)
 
-    return {
+    res: dict[str, Any] = {
         "status": "UPDATED",
         "path": clean_rel,
         "sha256": new_hash,
         "previous_sha256": actual_hash,
         "size": len(payload_bytes),
     }
+    if index_stale:
+        res["index_stale"] = True
+    return res

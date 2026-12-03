@@ -400,3 +400,59 @@ def test_stage3_counterexample_fixes(tmp_path, monkeypatch, capsys):
     assert main(["--vault", str(vault), "note-create", "Bilgi/badfm.md", "--frontmatter", '["x"]']) == 2
     err_out = json.loads(capsys.readouterr().out)
     assert err_out["status"] == "FAILED"
+
+
+def test_g5_busy_index_returns_stale_orphan_cleanup_and_md_only(tmp_path, capsys):
+    import os
+    import sqlite3
+    import time
+    from brain_eleven.vault.index import index_db_path
+    from brain_eleven.vault.writer import recover_intents
+
+    vault = tmp_path / "kasa"
+    init_vault(vault)
+
+    # 1. Non-.md paths must be refused by note_create and CLI note-create
+    with pytest.raises(ValueError):
+        note_create(vault, "Projeler/a.txt", "yasak uzanti")
+    capsys.readouterr()
+    assert main(["--vault", str(vault), "note-create", "Projeler/a.txt", "--content", "yasak"]) == 2
+    assert json.loads(capsys.readouterr().out)["status"] == "FAILED"
+    assert not (vault / "Projeler" / "a.txt").exists()
+
+    # 2. Orphan .b11tmp-*.md older than 1 hour without intent is cleaned by recover_intents
+    orphan = vault / "Companion" / ".b11tmp-orphan.md"
+    orphan.write_text("eski artik", encoding="utf-8")
+    stale_epoch = time.time() - 7200
+    os.utime(orphan, (stale_epoch, stale_epoch))
+    fresh = vault / "Companion" / ".b11tmp-fresh.md"
+    fresh.write_text("yeni gecici", encoding="utf-8")
+    rec_res = recover_intents(vault)
+    assert rec_res["cleaned"] >= 1
+    assert not orphan.exists()
+    assert fresh.exists()
+
+    # 3. Busy index during note_edit: file replace succeeds with index_stale=True, next search repairs it
+    created = note_create(vault, "Bilgi/Kavramlar/kilit-test.md", "# Test\n\neski icerik\n")
+    db_path = index_db_path(vault)
+    blocker = sqlite3.connect(os.fspath(db_path), isolation_level=None)
+    blocker.execute("BEGIN EXCLUSIVE")
+    try:
+        edited = note_edit(
+            vault,
+            "Bilgi/Kavramlar/kilit-test.md",
+            expected_hash=created["sha256"],
+            body="# Test\n\nyeni guncel benzersiz_g5_metin\n",
+        )
+    finally:
+        blocker.rollback()
+        blocker.close()
+
+    assert edited["status"] == "UPDATED"
+    assert edited["index_stale"] is True
+    assert "benzersiz_g5_metin" in note_read(vault, "Bilgi/Kavramlar/kilit-test.md")["body"]
+
+    # Next search even with auto_sync=False notices index-stale marker and repairs index
+    hits = search_notes(vault, "benzersiz_g5_metin", auto_sync=False)
+    assert [h["rel_path"] for h in hits] == ["Bilgi/Kavramlar/kilit-test.md"]
+
