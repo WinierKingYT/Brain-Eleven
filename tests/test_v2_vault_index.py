@@ -445,3 +445,41 @@ def test_g2_project_scope_isolation_shared_and_all_projects(tmp_path, capsys):
     assert "Projeler/musteri-a/Fiyat" not in up_ctx
     assert "Projeler/ai-tv/Not" in up_ctx
 
+
+def test_g4_match_centered_excerpt_in_context_and_hook(tmp_path):
+    from brain_eleven.vault import dispatch_hook
+
+    vault = tmp_path / "kasa"
+    init_vault(vault)
+    ai_dir = tmp_path / "ai-tv"
+    ai_dir.mkdir()
+
+    lines = ["# AI-TV Oyun Tasarımı", ""]
+    for i in range(1, 38):
+        lines.append(f"Satır {i}: genel sahne yerleşimi, arka plan ve kamera açısı notları.")
+    lines.append("ÖNEMLİ: zıpkın mekaniği kararı burada")
+    for i in range(41, 46):
+        lines.append(f"Satır {i}: kapanış ve görsel cilalama maddesi.")
+
+    p = vault / "Projeler" / "ai-tv" / "mekanik.md"
+    p.parent.mkdir(parents=True)
+    p.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    short_p = vault / "Projeler" / "ai-tv" / "kisa.md"
+    short_p.write_text("# Kısa\n\nzıpkın kısa özet.\n", encoding="utf-8")
+    sync_vault(vault)
+
+    ctx = build_query_context(vault, "zıpkın mekaniği", project="ai-tv")
+    assert "ÖNEMLİ: zıpkın mekaniği kararı burada" in ctx["text"]
+    assert "zıpkın kısa özet." in ctx["text"]
+
+    up = dispatch_hook(
+        vault,
+        "claude",
+        "UserPromptSubmit",
+        {"session_id": "s-g4", "cwd": str(ai_dir), "prompt": "zıpkın mekaniği kararı nedir?"},
+    )
+    up_ctx = (up.get("hookSpecificOutput") or {}).get("additionalContext", "")
+    assert "ÖNEMLİ: zıpkın mekaniği kararı burada" in up_ctx
+
+
