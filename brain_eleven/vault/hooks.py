@@ -29,6 +29,7 @@ from .frontmatter import parse_note
 from .index import build_match_excerpt, search_notes, sync_vault
 from .paths import is_safe_vault_file, state_dir_for_vault, validate_vault_root
 from .search_text import meaningful_tokens, normalize_turkish
+from .standards import standard_list
 from .tasks import list_tasks
 
 MAX_SESSION_START_CHARS = 9500
@@ -357,6 +358,54 @@ def _recent_receipts_block(vault_root: Path, project: str | None, *, limit: int 
     return _fit_text("## Son İş Sonuçları\n" + "\n".join(ln for _, _, ln in collected[:limit]), max_chars)
 
 
+def _matching_standards_line(
+    vault_root: Path,
+    project: str | None,
+    proj_note: dict[str, Any] | None = None,
+    *,
+    max_chars: int = 300,
+) -> str:
+    """Return one short <= 300-char line naming active standards matching *project* or its tags."""
+    if not project:
+        return ""
+    try:
+        items = standard_list(vault_root).get("standards") or []
+    except Exception:
+        return ""
+    if not items:
+        return ""
+
+    proj_fold = normalize_turkish(project)
+    proj_tags: set[str] = {proj_fold}
+    if proj_note and isinstance(proj_note.get("fm"), dict):
+        raw_pt = proj_note["fm"].get("tags")
+        if isinstance(raw_pt, list):
+            proj_tags.update(normalize_turkish(str(t)) for t in raw_pt if str(t).strip())
+        elif isinstance(raw_pt, str) and raw_pt.strip():
+            proj_tags.add(normalize_turkish(raw_pt))
+
+    matched: list[dict[str, Any]] = []
+    for item in items:
+        if str(item.get("validity") or "valid").lower() == "rejected":
+            continue
+        std_proj = normalize_turkish(str(item.get("project") or ""))
+        std_tokens: set[str] = set()
+        for t in item.get("tags") or []:
+            if str(t).strip():
+                std_tokens.add(normalize_turkish(str(t)))
+        if str(item.get("domain") or "").strip():
+            std_tokens.add(normalize_turkish(str(item["domain"])))
+        if (std_proj and std_proj == proj_fold) or bool(proj_tags & std_tokens):
+            matched.append(item)
+
+    if not matched:
+        return ""
+    names = ", ".join(str(m["slug"]) for m in matched[:3])
+    first_card = str(matched[0].get("card_path") or f"Bilgi/Standartlar/{matched[0]['slug']}/Kart.md")
+    line = f"Standartlar ({names}): note-read {first_card}"
+    return _fit_text(line, max_chars)
+
+
 def _fallback_card_path(vault_root: Path, project: str | None) -> Path:
     digest = hashlib.sha256(normalize_turkish(project or "global").encode("utf-8")).hexdigest()[:16]
     return state_dir_for_vault(vault_root) / "fallback-cards" / f"{digest}.json"
@@ -556,6 +605,11 @@ def handle_session_start(vault: str | Path, payload: dict[str, Any], *, client: 
         sec = _build_section(f"Proje Notu ({clean_proj})", proj_note["body"], 800)
         if sec:
             candidates.append((sec[0], {proj_note["rel_path"]: proj_note["sha256"]}))
+
+    # 7b. Matching quality standards hint line (<= 300 chars, never full card)
+    std_line = _matching_standards_line(vault_root, clean_proj, proj_note, max_chars=300)
+    if std_line:
+        candidates.append((std_line, {}))
 
     # 8. Active tasks
     if clean_proj:
@@ -808,6 +862,9 @@ def handle_subagent_start(vault: str | Path, payload: dict[str, Any]) -> dict[st
             sec = _build_section(f"Proje Notu ({project})", proj_note["body"], 700)
             if sec:
                 sections.append(sec[0])
+        std_line = _matching_standards_line(vault_root, project, proj_note, max_chars=300)
+        if std_line:
+            sections.append(std_line)
         tasks = list_tasks(vault_root, project=project, active_only=True)
         if tasks:
             task_lines = [

@@ -562,3 +562,56 @@ def test_g3_noise_stopwords_threshold_and_max_three_notes(tmp_path):
     assert ctx_capped.count("### [[") == 3
 
 
+def test_g7_standards_hint_in_session_and_subagent_start(tmp_path):
+    from brain_eleven.vault import standard_init
+
+    vault = tmp_path / "kasa"
+    init_vault(vault)
+    proj_web = _make_git_project(tmp_path / "ProjeWeb")
+    proj_bos = _make_git_project(tmp_path / "ProjeBos")
+    assert main(["--vault", str(vault), "project", "add", str(proj_web), "--label", "ProjeWeb"]) == 0
+    assert main(["--vault", str(vault), "project", "add", str(proj_bos), "--label", "ProjeBos"]) == 0
+
+    note_create(
+        vault,
+        "Projeler/ProjeWeb/ProjeWeb.md",
+        "# ProjeWeb\n\nWeb arayüzü.",
+        frontmatter={"project": "ProjeWeb", "tags": ["frontend"]},
+    )
+    standard_init(
+        vault,
+        "React Kart",
+        domain="frontend",
+        project="ProjeWeb",
+        tags=["frontend", "ui"],
+        summary="8pt grid ve kontrast",
+    )
+    standard_init(
+        vault,
+        "Luau Sahne",
+        domain="roblox",
+        project="ProjeRoblox",
+        tags=["luau"],
+    )
+
+    ss_web = dispatch_hook(vault, "claude", "SessionStart", {"session_id": "s-g7-1", "cwd": str(proj_web)})
+    sub_web = dispatch_hook(vault, "claude", "SubagentStart", {"session_id": "s-g7-1", "cwd": str(proj_web)})
+    for ctx in (
+        ss_web["hookSpecificOutput"]["additionalContext"],
+        sub_web["hookSpecificOutput"]["additionalContext"],
+    ):
+        assert "Bilgi/Standartlar/react-kart/Kart.md" in ctx
+        assert "luau-sahne" not in ctx
+        assert "Kontrol Listesi" not in ctx  # only short hint line, never the full card
+        std_lines = [ln for ln in ctx.splitlines() if "Standart" in ln and "note-read" in ln]
+        assert len(std_lines) == 1
+        assert len(std_lines[0]) <= 300
+
+    ss_bos = dispatch_hook(vault, "claude", "SessionStart", {"session_id": "s-g7-2", "cwd": str(proj_bos)})
+    sub_bos = dispatch_hook(vault, "claude", "SubagentStart", {"session_id": "s-g7-2", "cwd": str(proj_bos)})
+    for out in (ss_bos, sub_bos):
+        ctx_bos = (out.get("hookSpecificOutput") or {}).get("additionalContext", "")
+        assert "Bilgi/Standartlar/" not in ctx_bos
+
+
+
