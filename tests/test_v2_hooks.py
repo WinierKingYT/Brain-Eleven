@@ -517,3 +517,48 @@ def test_g1_precompact_tracks_per_project_handoff(tmp_path):
     assert "Temiz kart yazıldı." in ctx_a2
     assert "Otomatik Yedek Kart" not in ctx_a2
 
+
+def test_g3_noise_stopwords_threshold_and_max_three_notes(tmp_path):
+    vault = tmp_path / "kasa"
+    init_vault(vault)
+
+    note_create(vault, "Bilgi/Kavramlar/Yemek.md", "# Yemek\n\nbu hafta düzeltme yapılacak tarif")
+    note_create(vault, "Bilgi/Kavramlar/Git.md", "# Git Rebase\n\ngit rebase kullanımı")
+    rules = note_read(vault, "Companion/Kurallar.md")
+    note_edit(vault, "Companion/Kurallar.md", expected_hash=rules["sha256"], append="- fonksiyon düzeltme kuralı")
+
+    # Generic prompt with only filler/stop words + single weak token -> zero injection
+    noisy = dispatch_hook(
+        vault,
+        "claude",
+        "UserPromptSubmit",
+        {"session_id": "s-g3-1", "prompt": "bu fonksiyonu düzelt lütfen"},
+    )
+    assert noisy == {}
+
+    # Real topic query still injects matching note
+    focused = dispatch_hook(
+        vault,
+        "claude",
+        "UserPromptSubmit",
+        {"session_id": "s-g3-2", "prompt": "git rebase kullanımı nasıl yapılır?"},
+    )
+    assert "Bilgi/Kavramlar/Git" in focused["hookSpecificOutput"]["additionalContext"]
+
+    # At most 3 notes injected per prompt
+    for idx in range(1, 6):
+        note_create(
+            vault,
+            f"Bilgi/Kavramlar/kuantum-{idx}.md",
+            f"# Kuantum {idx}\n\nkuantum algoritma optimizasyon notu {idx}",
+        )
+    capped = dispatch_hook(
+        vault,
+        "claude",
+        "UserPromptSubmit",
+        {"session_id": "s-g3-3", "prompt": "kuantum algoritma optimizasyon"},
+    )
+    ctx_capped = capped["hookSpecificOutput"]["additionalContext"]
+    assert ctx_capped.count("### [[") == 3
+
+

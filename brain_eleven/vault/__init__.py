@@ -24,7 +24,7 @@ from .paths import (
     state_dir_for_vault,
 )
 from .records import vault_recap, vault_yakala, write_learning, write_receipt
-from .search_text import normalize_turkish, token_matches, tokenize
+from .search_text import STOP_WORDS, meaningful_tokens, normalize_turkish, token_matches, tokenize
 from .standards import standard_init, standard_list, standard_record
 from .tasks import TaskRevisionConflictError, list_tasks, task_create, task_update
 from .writer import (
@@ -48,6 +48,7 @@ __all__ = [
     "NoteConflictError",
     "NoteExistsError",
     "NoteNotFoundError",
+    "STOP_WORDS",
     "TaskRevisionConflictError",
     "VAULT_DIRS",
     "VaultLockTimeout",
@@ -65,6 +66,7 @@ __all__ = [
     "init_vault",
     "is_v2_vault",
     "list_tasks",
+    "meaningful_tokens",
     "normalize_turkish",
     "note_create",
     "note_edit",

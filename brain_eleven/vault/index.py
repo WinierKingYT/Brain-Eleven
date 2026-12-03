@@ -19,7 +19,7 @@ from brain_eleven.runtime.secret_check import contains_secret
 
 from .frontmatter import extract_title, extract_wikilinks, parse_note
 from .paths import is_safe_vault_file, resolve_vault_note, state_dir_for_vault, validate_vault_root
-from .search_text import normalize_turkish, token_matches, tokenize
+from .search_text import meaningful_tokens, normalize_turkish, token_matches, tokenize
 
 SCHEMA_VERSION = "1"
 _SKIP_DIR_PREFIX = "."
@@ -378,6 +378,9 @@ def search_notes(
     limit: int = 8,
     include_archive: bool = False,
     all_projects: bool = False,
+    filter_stop_words: bool = False,
+    min_score: float = 0.0,
+    require_strong_match: bool = False,
     auto_sync: bool = True,
 ) -> list[dict[str, Any]]:
     """Search indexed vault notes with Turkish-aware prefix matching and project scoping."""
@@ -388,7 +391,8 @@ def search_notes(
     if auto_sync or not db_path.is_file():
         sync_vault(vault_root)
 
-    q_tokens = list(dict.fromkeys(tokenize(query)))
+    raw_tokens = meaningful_tokens(query) if filter_stop_words else tokenize(query)
+    q_tokens = list(dict.fromkeys(raw_tokens))
     if not q_tokens:
         return []
     norm_query = normalize_turkish(query).strip()
@@ -449,14 +453,20 @@ def search_notes(
 
         score = 0.0
         matched_q = 0
+        strong_match = False
         for qt in q_tokens:
             best_title = max((token_matches(qt, dt) for dt in title_tokens), default=0.0)
             best_body = max((token_matches(qt, dt) for dt in body_tokens), default=0.0)
-            if best_title > 0 or best_body > 0:
+            best = max(best_title, best_body)
+            if best > 0:
                 matched_q += 1
+            if best >= 0.75:
+                strong_match = True
             score += best_title * 3.0 + best_body * 1.0
 
         if score <= 0:
+            continue
+        if require_strong_match and not strong_match:
             continue
 
         if len(q_tokens) > 1 and matched_q == len(q_tokens):
@@ -468,6 +478,9 @@ def search_notes(
             score *= 1.5
         elif rel_folded.startswith("bilgi/"):
             score *= 1.15
+
+        if score < min_score:
+            continue
 
         results.append(
             {
