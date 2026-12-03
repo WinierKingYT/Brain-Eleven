@@ -180,13 +180,13 @@ def test_turkish_folding_and_suffix_prefix_search(tmp_path):
     )
     sync_vault(vault)
 
-    assert len(search_notes(vault, "istanbul", auto_sync=False)) == 1
-    assert len(search_notes(vault, "İSTANBUL", auto_sync=False)) == 1
-    assert len(search_notes(vault, "ışık", auto_sync=False)) == 1
-    assert len(search_notes(vault, "IŞIK", auto_sync=False)) == 1
-    assert len(search_notes(vault, "karar", auto_sync=False)) == 1
-    assert len(search_notes(vault, "kararlar", auto_sync=False)) == 1
-    assert len(search_notes(vault, "intelligence", auto_sync=False)) == 1
+    assert len(search_notes(vault, "istanbul", project="Alpha", auto_sync=False)) == 1
+    assert len(search_notes(vault, "İSTANBUL", project="Alpha", auto_sync=False)) == 1
+    assert len(search_notes(vault, "ışık", project="Alpha", auto_sync=False)) == 1
+    assert len(search_notes(vault, "IŞIK", project="Alpha", auto_sync=False)) == 1
+    assert len(search_notes(vault, "karar", project="Alpha", auto_sync=False)) == 1
+    assert len(search_notes(vault, "kararlar", project="Alpha", auto_sync=False)) == 1
+    assert len(search_notes(vault, "intelligence", project="Alpha", auto_sync=False)) == 1
 
 
 def test_privacy_rejected_and_archive_filtering(tmp_path):
@@ -360,3 +360,88 @@ def test_frontmatter_edge_cases_and_paths_hardening(tmp_path):
     outside.write_text("# Outside\n\nsecret_outside\n", encoding="utf-8")
     with pytest.raises((VaultPathError, ValueError)):
         update_note_in_index(vault, outside, "../outside.md")
+
+
+def test_g2_project_scope_isolation_shared_and_all_projects(tmp_path, capsys):
+    from brain_eleven.vault import dispatch_hook
+
+    # Exact 2-note reproduction without shared/global notes
+    v2 = tmp_path / "kasa_repro"
+    init_vault(v2)
+    (v2 / "Projeler" / "musteri-a").mkdir(parents=True)
+    (v2 / "Projeler" / "ai-tv").mkdir(parents=True)
+    (v2 / "Projeler" / "musteri-a" / "Fiyat.md").write_text(
+        "---\nproject: musteri-a\n---\n# Fiyat\n\nfiyat stratejisi indirim fiyat\n",
+        encoding="utf-8",
+    )
+    (v2 / "Projeler" / "ai-tv" / "Not.md").write_text(
+        "---\nproject: ai-tv\n---\n# Not\n\nfiyat\n",
+        encoding="utf-8",
+    )
+    sync_vault(v2)
+    repro = build_query_context(v2, "fiyat stratejisi", project="ai-tv")
+    assert [h["rel_path"] for h in repro["hits"]] == ["Projeler/ai-tv/Not.md"]
+
+    # Extended scope vault: global, scope: shared, private, rejected, CLI --all-projects, and hook
+    vault = tmp_path / "kasa_full"
+    init_vault(vault)
+    for rel, content in {
+        "Projeler/musteri-a/Fiyat.md": "---\nproject: musteri-a\n---\n# Müşteri A\n\nfiyat stratejisi indirim fiyat\n",
+        "Projeler/musteri-a/OrtakDers.md": "---\nproject: musteri-a\nscope: shared\n---\n# Ortak Ders\n\nfiyat stratejisi ortak ders\n",
+        "Projeler/ai-tv/Not.md": "---\nproject: ai-tv\n---\n# AI TV Not\n\nfiyat stratejisi\n",
+        "Projeler/ai-tv/GizliFiyat.md": "---\nproject: ai-tv\nvisibility: private\n---\n# Gizli\n\nfiyat gizli\n",
+        "Projeler/ai-tv/EskiFiyat.md": "---\nproject: ai-tv\nvalidity: rejected\n---\n# Eski\n\nfiyat reddedildi\n",
+        "Bilgi/Kavramlar/genel-fiyat.md": "# Genel Fiyat\n\ngenel fiyat stratejisi ilkesi\n",
+    }.items():
+        p = vault / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(content, encoding="utf-8")
+    sync_vault(vault)
+
+    scoped = build_query_context(vault, "fiyat stratejisi", project="ai-tv")
+    scoped_paths = {h["rel_path"] for h in scoped["hits"]}
+    assert scoped_paths == {
+        "Projeler/ai-tv/Not.md",
+        "Projeler/musteri-a/OrtakDers.md",
+        "Bilgi/Kavramlar/genel-fiyat.md",
+    }
+
+    # No-project search returns NO non-shared Projeler/* note
+    no_proj_hits = search_notes(vault, "fiyat stratejisi", auto_sync=False)
+    no_proj_ctx = build_query_context(vault, "fiyat stratejisi")
+    assert {h["rel_path"] for h in no_proj_hits} == {
+        "Projeler/musteri-a/OrtakDers.md",
+        "Bilgi/Kavramlar/genel-fiyat.md",
+    }
+    assert {h["rel_path"] for h in no_proj_ctx["hits"]} == {
+        "Projeler/musteri-a/OrtakDers.md",
+        "Bilgi/Kavramlar/genel-fiyat.md",
+    }
+
+    # CLI context --all-projects sees all projects except private/rejected
+    capsys.readouterr()
+    assert main(["--vault", str(vault), "context", "fiyat stratejisi", "--all-projects"]) == 0
+    cli_out = json.loads(capsys.readouterr().out)
+    cli_paths = {h["rel_path"] for h in cli_out["hits"]}
+    assert cli_paths == {
+        "Projeler/musteri-a/Fiyat.md",
+        "Projeler/musteri-a/OrtakDers.md",
+        "Projeler/ai-tv/Not.md",
+        "Bilgi/Kavramlar/genel-fiyat.md",
+    }
+    assert "Projeler/ai-tv/GizliFiyat.md" not in cli_paths
+    assert "Projeler/ai-tv/EskiFiyat.md" not in cli_paths
+
+    # UserPromptSubmit hook in ai-tv never leaks Projeler/musteri-a/Fiyat.md
+    ai_tv_dir = tmp_path / "ai-tv"
+    ai_tv_dir.mkdir()
+    up = dispatch_hook(
+        vault,
+        "claude",
+        "UserPromptSubmit",
+        {"session_id": "s-g2-hook", "cwd": str(ai_tv_dir), "prompt": "fiyat stratejisi indirim"},
+    )
+    up_ctx = (up.get("hookSpecificOutput") or {}).get("additionalContext", "")
+    assert "Projeler/musteri-a/Fiyat" not in up_ctx
+    assert "Projeler/ai-tv/Not" in up_ctx
+

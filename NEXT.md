@@ -5,7 +5,8 @@ satırlar silinir. Kontrat, rapor ya da inceleme dosyası açılmaz.
 
 ## Şu an (2026-12-03)
 
-- **G1 — Proje bazlı devir kartı ve otomatik sıkıştırma (PR bekliyor):** `Projeler/<proje>/Last-Session.md` ve `Threads.md` eklendi; `SessionStart` artık en yeni bölümleri sondan okur, 3.000 kar. üstünü `Arşiv/`'e otomatik taşır, `PreCompact` ve `beyin` skill'i proje yoluna uyarlandı. Ölçüm: G1 2/2, tüm paket 72/72 geçti.
+- **G2 — Proje kapsamı izolasyonu (PR bekliyor):** `search_notes` / `build_query_context` artık proje belirtildiğinde yalnız o proje + genel (`Bilgi/`/`Companion/`) + `scope: shared` notlarını döndürür; proje yoksa yalnız genel + `scope: shared` döner; CLI `context --all-projects` ve `write_learning` `scope: shared` eklendi. Ölçüm: G2 1/1, tüm paket 73/73 geçti.
+- **G1 — Proje bazlı devir kartı ve otomatik sıkıştırma (PR #127 birleşti):** `Projeler/<proje>/Last-Session.md` ve `Threads.md` eklendi; `SessionStart` artık en yeni bölümleri sondan okur, 3.000 kar. üstünü `Arşiv/`'e otomatik taşır, `PreCompact` ve `beyin` skill'i proje yoluna uyarlandı. Ölçüm: G1 2/2, tüm paket 72/72 geçti.
 - **v1.5 → v2 kurulum geçişi eklendi:** `install.py` eski
   `.brain-eleven/runtime/installation.json` hash kayıtlarını okuyup değişmemiş
   v1.5 hook'larını (`claude`/`codex`), 4 eski skill'i ve `/remember`/`/study`

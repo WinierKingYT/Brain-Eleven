@@ -213,7 +213,7 @@ def write_learning(
             section = f"## Öğrenim ({now_iso[:10]})\n\n{clean_content}\n"
             if source:
                 section += f"\n- Kaynak: {source}\n"
-            updates: dict[str, Any] = {"updated_at": now_iso}
+            updates: dict[str, Any] = {"updated_at": now_iso, "scope": "shared"}
             if clean_tags:
                 existing_raw = current["frontmatter"].get("tags")
                 if isinstance(existing_raw, list):
@@ -237,6 +237,7 @@ def write_learning(
                 "type": "learning",
                 "status": "draft",
                 "maturity": "learning",
+                "scope": "shared",
                 "project": (project or "").strip(),
                 "tags": clean_tags,
                 "updated_at": now_iso,

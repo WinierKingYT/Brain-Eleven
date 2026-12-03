@@ -52,7 +52,7 @@ def test_note_crud_hash_conflict_and_secret_rejection(tmp_path):
         frontmatter={"type": "decision", "project": "Demo"},
     )
     assert created["status"] == "CREATED"
-    assert len(search_notes(vault, "Mimari Karar", auto_sync=False)) == 1
+    assert len(search_notes(vault, "Mimari Karar", project="Demo", auto_sync=False)) == 1
 
     with pytest.raises(NoteExistsError):
         note_create(vault, "Projeler/Demo/karar.md", "tekrar")
