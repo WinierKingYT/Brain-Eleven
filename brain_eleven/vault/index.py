@@ -322,37 +322,83 @@ def sync_vault(vault: str | Path, *, force: bool = False) -> dict[str, Any]:
     }
 
 
-def _candidate_paths_for_tokens(conn: sqlite3.Connection, q_tokens: list[str]) -> set[str]:
-    paths: set[str] = set()
-    for q_tok in q_tokens:
-        if len(q_tok) >= 6:
-            stem = q_tok[:5]
-        elif len(q_tok) >= 3:
-            stem = q_tok[:3] if len(q_tok) == 3 else q_tok[:4]
-        else:
-            stem = q_tok
+def _score_candidates_from_terms(
+    conn: sqlite3.Connection,
+    q_tokens: list[str],
+) -> dict[str, tuple[float, int, bool]]:
+    """Compute base term score, matched token count, and strong-match flag using ``note_terms`` only."""
+    n_q = len(q_tokens)
+    best_title: dict[str, list[float]] = {}
+    best_body: dict[str, list[float]] = {}
 
+    for idx, q_tok in enumerate(q_tokens):
+        term_rows: list[tuple[str, str, str]] = []
         if len(q_tok) >= 3:
-            for row in conn.execute(
-                "SELECT DISTINCT rel_path FROM note_terms WHERE term >= ? AND term < ?",
-                (stem, stem + "\uffff"),
-            ):
-                paths.add(row[0])
-            # Also match shorter stems (e.g. query "kararlari" matching doc "karar").
+            if len(q_tok) >= 6:
+                stem = q_tok[:5]
+            elif len(q_tok) == 3:
+                stem = q_tok[:3]
+            else:
+                stem = q_tok[:4]
+            term_rows.extend(
+                conn.execute(
+                    "SELECT rel_path, field, term FROM note_terms WHERE term >= ? AND term < ?",
+                    (stem, stem + "\uffff"),
+                ).fetchall()
+            )
             max_prefix = min(len(q_tok) - 1, 64)
             prefixes = [q_tok[:k] for k in range(3, max_prefix + 1)]
             for start in range(0, len(prefixes), _SQL_CHUNK):
                 batch = prefixes[start : start + _SQL_CHUNK]
                 placeholders = ",".join("?" for _ in batch)
-                for row in conn.execute(
-                    f"SELECT DISTINCT rel_path FROM note_terms WHERE term IN ({placeholders})",
-                    batch,
-                ):
-                    paths.add(row[0])
+                term_rows.extend(
+                    conn.execute(
+                        f"SELECT rel_path, field, term FROM note_terms WHERE term IN ({placeholders})",
+                        batch,
+                    ).fetchall()
+                )
         else:
-            for row in conn.execute("SELECT DISTINCT rel_path FROM note_terms WHERE term = ?", (q_tok,)):
-                paths.add(row[0])
-    return paths
+            term_rows.extend(
+                conn.execute(
+                    "SELECT rel_path, field, term FROM note_terms WHERE term = ?",
+                    (q_tok,),
+                ).fetchall()
+            )
+
+        weight_cache: dict[str, float] = {}
+        for rel_path, field, doc_term in term_rows:
+            w = weight_cache.get(doc_term)
+            if w is None:
+                w = token_matches(q_tok, doc_term)
+                weight_cache[doc_term] = w
+            if w <= 0.0:
+                continue
+            target_map = best_title if field == "title" else best_body
+            arr = target_map.get(rel_path)
+            if arr is None:
+                arr = [0.0] * n_q
+                target_map[rel_path] = arr
+            if w > arr[idx]:
+                arr[idx] = w
+
+    summary: dict[str, tuple[float, int, bool]] = {}
+    for rel_path in set(best_title) | set(best_body):
+        t_arr = best_title.get(rel_path)
+        b_arr = best_body.get(rel_path)
+        score = 0.0
+        matched_q = 0
+        strong = False
+        for idx in range(n_q):
+            tv = t_arr[idx] if t_arr is not None else 0.0
+            bv = b_arr[idx] if b_arr is not None else 0.0
+            if tv > 0.0 or bv > 0.0:
+                matched_q += 1
+                if tv >= 0.75 or bv >= 0.75:
+                    strong = True
+                score += tv * 3.0 + bv * 1.0
+        if score > 0.0:
+            summary[rel_path] = (score, matched_q, strong)
+    return summary
 
 
 def _make_snippet(body: str, q_tokens: list[str], max_chars: int = 240) -> str:
@@ -402,22 +448,30 @@ def search_notes(
         return []
     norm_query = normalize_turkish(query).strip()
 
-    rows: list[sqlite3.Row] = []
+    meta_rows: list[sqlite3.Row] = []
+    term_summary: dict[str, tuple[float, int, bool]] = {}
     with closing(_connect(db_path)) as conn:
         _ensure_schema(conn, vault_root)
-        candidates = sorted(_candidate_paths_for_tokens(conn, q_tokens))
-        if not candidates:
+        term_summary = _score_candidates_from_terms(conn, q_tokens)
+        if not term_summary:
             return []
 
-        for start in range(0, len(candidates), _SQL_CHUNK):
-            batch = candidates[start : start + _SQL_CHUNK]
+        eligible_paths = [
+            path
+            for path, (raw_score, _, strong) in sorted(term_summary.items())
+            if raw_score > 0.0 and (not require_strong_match or strong)
+        ]
+        if not eligible_paths:
+            return []
+
+        for start in range(0, len(eligible_paths), _SQL_CHUNK):
+            batch = eligible_paths[start : start + _SQL_CHUNK]
             placeholders = ",".join("?" for _ in batch)
-            rows.extend(
+            meta_rows.extend(
                 conn.execute(
                     f"""
-                    SELECT rel_path, sha256, title, note_type, project, status, validity,
-                           visibility, topic, tags_json, frontmatter_json, body, norm_title,
-                           norm_body, norm_tokens_json, updated_at
+                    SELECT rel_path, sha256, title, note_type, project, validity,
+                           visibility, topic, tags_json, frontmatter_json, updated_at
                     FROM notes
                     WHERE rel_path IN ({placeholders})
                     """,
@@ -425,97 +479,103 @@ def search_notes(
                 ).fetchall()
             )
 
-    results: list[dict[str, Any]] = []
-    project_norm = normalize_turkish(project) if project else ""
-    wanted_types = {str(t).strip().lower() for t in (note_types or []) if str(t).strip()}
-    wanted_tags = {normalize_turkish(str(t)) for t in (tags or []) if str(t).strip()}
+        project_norm = normalize_turkish(project) if project else ""
+        wanted_types = {str(t).strip().lower() for t in (note_types or []) if str(t).strip()}
+        wanted_tags = {normalize_turkish(str(t)) for t in (tags or []) if str(t).strip()}
 
-    for row in rows:
-        if row["visibility"] == "private" or row["validity"] == "rejected":
-            continue
-        rel_path = row["rel_path"]
-        rel_folded = _norm_rel_fold(rel_path)
-        if not include_archive and rel_folded.startswith("arşiv/"):
-            continue
-        if wanted_types and str(row["note_type"] or "").strip().lower() not in wanted_types:
-            continue
-        if wanted_tags:
-            try:
-                raw_tags = json.loads(row["tags_json"] or "[]")
-                note_tags = {normalize_turkish(str(t)) for t in raw_tags if str(t).strip()}
-            except json.JSONDecodeError:
-                note_tags = set()
-            if not wanted_tags.issubset(note_tags):
+        pre_scored: list[tuple[float, sqlite3.Row, str]] = []
+        for row in meta_rows:
+            if row["visibility"] == "private" or row["validity"] == "rejected":
                 continue
-
-        note_project = (row["project"] or "").strip()
-        try:
-            fm = json.loads(row["frontmatter_json"] or "{}")
-            note_scope = str(fm.get("scope") or "").strip().lower() if isinstance(fm, dict) else ""
-        except json.JSONDecodeError:
-            note_scope = ""
-
-        if not all_projects:
-            is_shared = note_scope == "shared"
-            is_global = not note_project and not rel_folded.startswith("projeler/")
-            if project_norm:
-                if normalize_turkish(note_project) != project_norm and not is_global and not is_shared:
+            rel_path = row["rel_path"]
+            rel_folded = _norm_rel_fold(rel_path)
+            if not include_archive and rel_folded.startswith("arşiv/"):
+                continue
+            if wanted_types and str(row["note_type"] or "").strip().lower() not in wanted_types:
+                continue
+            if wanted_tags:
+                try:
+                    raw_tags = json.loads(row["tags_json"] or "[]")
+                    note_tags = {normalize_turkish(str(t)) for t in raw_tags if str(t).strip()}
+                except json.JSONDecodeError:
+                    note_tags = set()
+                if not wanted_tags.issubset(note_tags):
                     continue
-            elif not is_global and not is_shared:
-                continue
 
-        tokens_blob = json.loads(row["norm_tokens_json"])
-        title_tokens = list(tokens_blob.get("title", {}).keys())
-        body_tokens = list(tokens_blob.get("body", {}).keys())
+            note_project = (row["project"] or "").strip()
+            try:
+                fm = json.loads(row["frontmatter_json"] or "{}")
+                note_scope = str(fm.get("scope") or "").strip().lower() if isinstance(fm, dict) else ""
+            except json.JSONDecodeError:
+                note_scope = ""
 
-        score = 0.0
-        matched_q = 0
-        strong_match = False
-        for qt in q_tokens:
-            best_title = max((token_matches(qt, dt) for dt in title_tokens), default=0.0)
-            best_body = max((token_matches(qt, dt) for dt in body_tokens), default=0.0)
-            best = max(best_title, best_body)
-            if best > 0:
-                matched_q += 1
-            if best >= 0.75:
-                strong_match = True
-            score += best_title * 3.0 + best_body * 1.0
+            if not all_projects:
+                is_shared = note_scope == "shared"
+                is_global = not note_project and not rel_folded.startswith("projeler/")
+                if project_norm:
+                    if normalize_turkish(note_project) != project_norm and not is_global and not is_shared:
+                        continue
+                elif not is_global and not is_shared:
+                    continue
 
-        if score <= 0:
-            continue
-        if require_strong_match and not strong_match:
-            continue
+            score, matched_q, _ = term_summary[rel_path]
+            if len(q_tokens) > 1 and matched_q == len(q_tokens):
+                score *= 1.35
 
-        if len(q_tokens) > 1 and matched_q == len(q_tokens):
-            score *= 1.35
-        if norm_query and (norm_query in row["norm_title"] or norm_query in row["norm_body"]):
+            if project_norm and normalize_turkish(note_project) == project_norm:
+                score *= 1.5
+            elif rel_folded.startswith("bilgi/"):
+                score *= 1.15
+
+            pre_scored.append((score, row, note_project))
+
+        if not pre_scored:
+            return []
+
+        pre_scored.sort(key=lambda item: (-item[0], item[1]["rel_path"]))
+        top_k = max(limit * 4, 32)
+        shortlisted = pre_scored[:top_k]
+        short_paths = [item[1]["rel_path"] for item in shortlisted]
+
+        body_map: dict[str, tuple[str, str, str]] = {}
+        for start in range(0, len(short_paths), _SQL_CHUNK):
+            batch = short_paths[start : start + _SQL_CHUNK]
+            placeholders = ",".join("?" for _ in batch)
+            for b_row in conn.execute(
+                f"SELECT rel_path, body, norm_title, norm_body FROM notes WHERE rel_path IN ({placeholders})",
+                batch,
+            ):
+                body_map[b_row["rel_path"]] = (b_row["body"], b_row["norm_title"], b_row["norm_body"])
+
+    scored_with_phrase: list[tuple[float, sqlite3.Row, str, str]] = []
+    for base_score, row, note_project in shortlisted:
+        rel_path = row["rel_path"]
+        body_text, norm_title, norm_body = body_map.get(rel_path, ("", "", ""))
+        score = base_score
+        if norm_query and (norm_query in norm_title or norm_query in norm_body):
             score += 2.0
-
-        if project_norm and normalize_turkish(note_project) == project_norm:
-            score *= 1.5
-        elif rel_folded.startswith("bilgi/"):
-            score *= 1.15
-
         if score < min_score:
             continue
+        scored_with_phrase.append((score, row, note_project, body_text))
 
+    scored_with_phrase.sort(key=lambda item: (-item[0], item[1]["rel_path"]))
+    results: list[dict[str, Any]] = []
+    for score, row, note_project, body_text in scored_with_phrase[:limit]:
         results.append(
             {
-                "rel_path": rel_path,
+                "rel_path": row["rel_path"],
                 "title": _safe_meta(row["title"]),
                 "score": round(score, 3),
-                "snippet": _make_snippet(row["body"], q_tokens),
+                "snippet": _make_snippet(body_text, q_tokens),
                 "project": _safe_meta(note_project),
                 "note_type": row["note_type"],
                 "topic": _safe_meta(row["topic"]),
                 "sha256": row["sha256"],
                 "updated_at": row["updated_at"],
-                "body": row["body"],
+                "body": body_text,
             }
         )
-
-    results.sort(key=lambda item: (-item["score"], item["rel_path"]))
-    return results[:limit]
+    return results
 
 
 def build_match_excerpt(
