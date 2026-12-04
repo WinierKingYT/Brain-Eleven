@@ -112,6 +112,7 @@ def test_g19_mcp_subprocess_protocol_tools_scope_readonly_and_errors(tmp_path, c
         tools = {t["name"]: t for t in tlist["result"]["tools"]}
         assert {
             "brain_context",
+            "brain_context_pack",
             "brain_note_read",
             "brain_links",
             "brain_standard_list",
@@ -122,6 +123,7 @@ def test_g19_mcp_subprocess_protocol_tools_scope_readonly_and_errors(tmp_path, c
             "brain_learn",
         } == set(tools.keys())
         assert tools["brain_context"]["annotations"]["readOnlyHint"] is True
+        assert tools["brain_context_pack"]["annotations"]["readOnlyHint"] is True
         assert tools["brain_note_edit"]["annotations"]["destructiveHint"] is False
 
         # Call each read tool

@@ -10,6 +10,7 @@ from typing import Any, BinaryIO
 
 from brain_eleven import __version__
 from brain_eleven.vault import (
+    build_context_pack,
     build_query_context,
     get_note_links,
     note_create,
@@ -62,6 +63,22 @@ def _tool_definitions(*, read_only: bool) -> list[dict[str, Any]]:
                     "all_projects": {"type": "boolean"},
                 },
                 "required": ["query"],
+            },
+            "annotations": _READ_ONLY_ANNOTATIONS,
+        },
+        {
+            "name": "brain_context_pack",
+            "description": "Build a deterministic token-budgeted context pack for a task.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "task": {"type": "string"},
+                    "budget": {"type": "integer", "minimum": 200, "maximum": 8000},
+                    "types": {"type": "array", "items": {"type": "string"}},
+                    "tags": {"type": "array", "items": {"type": "string"}},
+                    "all_projects": {"type": "boolean"},
+                },
+                "required": ["task"],
             },
             "annotations": _READ_ONLY_ANNOTATIONS,
         },
@@ -236,6 +253,24 @@ class BrainMcpServer:
                 tags=args.get("tags") or None,
                 trace_id=args.get("trace_id"),
                 with_links=bool(args.get("with_links", False)),
+            )
+
+        if name == "brain_context_pack":
+            req_all = bool(args.get("all_projects", False))
+            if req_all and not self.allow_all_projects:
+                raise PermissionError("all_projects is disabled (server started without --allow-all-projects)")
+            if "project" in args and args["project"] is not None:
+                req_proj = normalize_turkish(str(args["project"]).strip())
+                if not self.allow_all_projects and req_proj != self.project_norm:
+                    raise PermissionError("Cannot widen or switch fixed server project scope via arguments")
+            return build_context_pack(
+                self.vault_root,
+                str(args.get("task") or ""),
+                project=self.project,
+                budget=int(args.get("budget", 2000)),
+                note_types=args.get("types") or None,
+                tags=args.get("tags") or None,
+                all_projects=req_all,
             )
 
         if name == "brain_note_read":

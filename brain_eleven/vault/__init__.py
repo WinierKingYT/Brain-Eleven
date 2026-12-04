@@ -1,6 +1,7 @@
 """Brain-Eleven v2 Obsidian-first Markdown vault and SQLite index."""
 
 from .compact import companion_compact
+from .context_pack import build_context_pack
 from .doctor import doctor
 from .frontmatter import (
     extract_links,
@@ -62,6 +63,7 @@ __all__ = [
     "VAULT_DIRS",
     "VaultLockTimeout",
     "VaultSafetyError",
+    "build_context_pack",
     "build_match_excerpt",
     "build_query_context",
     "companion_compact",

@@ -32,5 +32,22 @@
     "tokens_p95": 221.0,
     "latency_median_ms": 104.01,
     "latency_p95_ms": 112.58
+  },
+  "pack": {
+    "door": "pack",
+    "cases_total": 34,
+    "active_query_cases": 26,
+    "silent_cases": 8,
+    "stale_cases_count": 0,
+    "hit_at_1": 0.0769,
+    "hit_at_3": 0.7308,
+    "mrr": 0.4006,
+    "expected_in_output": 1.0,
+    "silence_precision": 0.0,
+    "scope_leaks": 0,
+    "tokens_mean": 1002.0,
+    "tokens_p95": 1966.0,
+    "latency_median_ms": 130.65,
+    "latency_p95_ms": 138.36
   }
 }
