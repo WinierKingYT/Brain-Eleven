@@ -125,7 +125,7 @@ def _scan_note_quality(vault_root: Path, db_path: Path) -> dict[str, Any]:
     }
 
 
-def doctor(vault: str | Path, *, home: str | Path | None = None) -> dict[str, Any]:
+def doctor(vault: str | Path, *, home: str | Path | None = None, fix: bool = False) -> dict[str, Any]:
     """Run full v2 health check over vault layout, SQLite index, quality, and Claude hooks/skills."""
     from brain_eleven.runtime.install import SKILLS, client_file_state, client_paths
 
@@ -143,6 +143,7 @@ def doctor(vault: str | Path, *, home: str | Path | None = None) -> dict[str, An
     recovered = {"recovered": 0, "cleaned": 0}
     index_ok = False
     index_total = 0
+    maps_regenerated: dict[str, Any] | None = None
     db_path = index_db_path(vault_root)
     if vault_exists:
         try:
@@ -152,6 +153,11 @@ def doctor(vault: str | Path, *, home: str | Path | None = None) -> dict[str, An
             index_total = int(sync_res["total"])
         except Exception as exc:
             advice.append(f"SQLite index sync failed ({type(exc).__name__}); try deleting {db_path} and running `sync`.")
+        if fix and index_ok:
+            from .project_map import generate_all_project_maps
+
+            maps_regenerated = generate_all_project_maps(vault_root)
+            index_total = int(sync_vault(vault_root)["total"])
 
     quality = (
         _scan_note_quality(vault_root, db_path)
@@ -245,7 +251,7 @@ def doctor(vault: str | Path, *, home: str | Path | None = None) -> dict[str, An
         advice.append(f"Last hook recorded error ({last_hook.get('error')}); check hook payload and vault permissions.")
 
     ready = vault_ok and index_ok and configured and skills_ok and hook_ok
-    return {
+    result: dict[str, Any] = {
         "status": "READY" if ready else "ATTENTION",
         "version": "2.0.0-dev",
         "stdlib_only": True,
@@ -271,3 +277,6 @@ def doctor(vault: str | Path, *, home: str | Path | None = None) -> dict[str, An
         },
         "advice": advice,
     }
+    if maps_regenerated is not None:
+        result["maps_regenerated"] = maps_regenerated
+    return result

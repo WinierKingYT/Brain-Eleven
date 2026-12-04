@@ -254,10 +254,25 @@ def companion_compact(
         if not completed:
             raise RuntimeError(f"Could not compact {rel_path} due to concurrent edits")
 
-    return {
+    maps_summary: dict[str, Any] | None = None
+    try:
+        from .project_map import generate_all_project_maps, generate_project_map
+
+        if project:
+            if (vault_root / "Projeler" / project.strip()).is_dir():
+                maps_summary = generate_project_map(vault_root, project.strip())
+        else:
+            maps_summary = generate_all_project_maps(vault_root)
+    except Exception:
+        maps_summary = None
+
+    out: dict[str, Any] = {
         "status": "COMPACTED" if total_moved else "UNCHANGED",
         "moved_sections": total_moved,
         "bytes_freed": total_freed,
         "archived_files": archived_files,
         "details": details,
     }
+    if maps_summary is not None:
+        out["maps"] = maps_summary
+    return out

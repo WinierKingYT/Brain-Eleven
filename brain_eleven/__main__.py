@@ -70,8 +70,9 @@ def _build_contract_payload() -> dict[str, object]:
             {"name": "task-update", "args": ["<task_ref>"], "flags": ["--expected-revision", "--status", "--priority", "--title", "--body", "--append"]},
             {"name": "learn", "args": ["<title>", "<content>"], "flags": ["--project", "--tag", "--source", "--trace-id", "--new"]},
             {"name": "recap", "flags": ["--days", "--since", "--until", "--project", "--limit", "--json"]},
+            {"name": "map", "args": ["[project]"], "flags": ["--all"]},
             {"name": "sync", "flags": ["--force"]},
-            {"name": "doctor", "flags": ["--home"]},
+            {"name": "doctor", "flags": ["--home", "--fix"]},
         ],
     }
 
@@ -206,6 +207,11 @@ def main(argv: list[str] | None = None) -> int:
 
     doc_cmd = sub.add_parser("doctor", help="check v2 vault, SQLite index, quality, hooks, and skills")
     doc_cmd.add_argument("--home", default=None)
+    doc_cmd.add_argument("--fix", action="store_true", help="regenerate project Harita.md map notes")
+
+    map_cmd = sub.add_parser("map", help="generate or update Projeler/<project>/Harita.md map note")
+    map_cmd.add_argument("project", nargs="?", default=None)
+    map_cmd.add_argument("--all", action="store_true", dest="all_projects")
 
     probe_cmd = sub.add_parser("recall-probe", help="measure recall across SessionStart or UserPromptSubmit")
     probe_cmd.add_argument("--project-root", default=None)
@@ -450,7 +456,16 @@ def main(argv: list[str] | None = None) -> int:
             elif args.command == "doctor":
                 from .vault import doctor
 
-                result = doctor(vault, home=args.home)
+                result = doctor(vault, home=args.home, fix=args.fix)
+            elif args.command == "map":
+                from .vault import generate_all_project_maps, generate_project_map
+
+                if args.all_projects:
+                    result = generate_all_project_maps(vault)
+                elif args.project:
+                    result = generate_project_map(vault, args.project)
+                else:
+                    raise ValueError("Specify <project> or --all for map")
             elif args.command == "recall-probe":
                 from .runtime.recall_probe import probe
 
