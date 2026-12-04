@@ -24,8 +24,13 @@ def _build_contract_payload() -> dict[str, object]:
             {
                 "name": "context",
                 "args": ["<request>"],
-                "flags": ["--project", "--all-projects", "--type", "--tag", "--trace-id", "--limit", "--max-chars"],
+                "flags": ["--project", "--all-projects", "--type", "--tag", "--trace-id", "--with-links", "--limit", "--max-chars"],
                 "hit_fields": ["rel_path", "title", "note_type", "project", "trace_id", "sha256", "score", "snippet"],
+            },
+            {
+                "name": "links",
+                "args": ["<note>"],
+                "flags": ["--json"],
             },
             {
                 "name": "search",
@@ -95,8 +100,13 @@ def main(argv: list[str] | None = None) -> int:
     ctx_cmd.add_argument("--type", action="append", dest="note_types", default=[])
     ctx_cmd.add_argument("--tag", action="append", dest="tags", default=[])
     ctx_cmd.add_argument("--trace-id", default=None)
+    ctx_cmd.add_argument("--with-links", action="store_true")
     ctx_cmd.add_argument("--limit", type=int, default=6)
     ctx_cmd.add_argument("--max-chars", type=int, default=3500)
+
+    lnk_cmd = sub.add_parser("links", help="list outgoing links and incoming backlinks for a note")
+    lnk_cmd.add_argument("note")
+    lnk_cmd.add_argument("--json", action="store_true")
 
     srch_cmd = sub.add_parser("search", help="search indexed vault notes and return JSON hits")
     srch_cmd.add_argument("query", nargs="?", default="")
@@ -263,7 +273,23 @@ def main(argv: list[str] | None = None) -> int:
                     note_types=args.note_types or None,
                     tags=args.tags or None,
                     trace_id=args.trace_id,
+                    with_links=args.with_links,
                 )
+            elif args.command == "links":
+                from .vault import get_note_links
+
+                result = get_note_links(vault, args.note)
+                if not args.json:
+                    out_lines = [f"Note: {result['note']}"]
+                    out_lines.append("Outgoing:")
+                    for item in result["outgoing"]:
+                        tgt = item["target_rel"] or "-"
+                        out_lines.append(f"  - [{item['kind']}] {item['target_raw']} -> {tgt} ({item['status']})")
+                    out_lines.append("Backlinks:")
+                    for item in result["backlinks"]:
+                        out_lines.append(f"  - {item['src_rel']} ({item['kind']})")
+                    print("\n".join(out_lines))
+                    return 0
             elif args.command == "search":
                 from .vault import search_notes, validate_trace_id
 

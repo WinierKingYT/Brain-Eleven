@@ -5,13 +5,18 @@ from __future__ import annotations
 from datetime import datetime
 import json
 import os
-import re
 from pathlib import Path
+import re
 from typing import Any
+from urllib.parse import unquote
 
 _FENCED_CODE = re.compile(r"(```|~~~)[\s\S]*?\1", re.MULTILINE)
 _INLINE_CODE = re.compile(r"(`+)[^\n]*?\1")
 _WIKILINK = re.compile(r"\[\[([^\]\n]+)\]\]")
+_EMBED_WIKILINK = re.compile(r"!\[\[([^\]\n]+)\]\]")
+_PLAIN_WIKILINK = re.compile(r"(?<!!)\[\[([^\]\n]+)\]\]")
+_MD_LINK = re.compile(r"(?<!!)\[[^\]\n]*\]\(([^)\n]+)\)")
+_URI_SCHEME_RE = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*:")
 _H1 = re.compile(r"^\s*#\s+(.+?)\s*$", re.MULTILINE)
 _YAML_KEY = re.compile(r"^([^\s:#][^:\n]*?)\s*:\s*(.*)$")
 _OPEN_FENCE = re.compile(r"^---(json)?[ \t]*\n")
@@ -278,6 +283,59 @@ def extract_wikilinks(text: str) -> list[str]:
             seen.add(raw)
             links.append(raw)
     return links
+
+
+def _scan_links_in_text(text: str, *, allow_fences: bool, out: list[tuple[str, str]], seen: set[tuple[str, str]]) -> None:
+    cleaned = _strip_bom_and_crlf(text or "")
+    if allow_fences:
+        cleaned = _FENCED_CODE.sub("", cleaned)
+        cleaned = _INLINE_CODE.sub("", cleaned)
+    for regex, kind in ((_EMBED_WIKILINK, "embed"), (_PLAIN_WIKILINK, "wikilink")):
+        for match in regex.finditer(cleaned):
+            raw = match.group(1).split("|", 1)[0].split("#", 1)[0].replace("\\", "/").strip()
+            if raw and (raw, kind) not in seen:
+                seen.add((raw, kind))
+                out.append((raw, kind))
+    for match in _MD_LINK.finditer(cleaned):
+        dest = match.group(1).strip()
+        if dest.startswith("<") and dest.endswith(">"):
+            dest = dest[1:-1].strip()
+        dest = dest.split("#", 1)[0].split("?", 1)[0].strip()
+        if not dest or _URI_SCHEME_RE.match(dest):
+            continue
+        dest = unquote(dest).replace("\\", "/").strip()
+        if not dest.lower().endswith(".md"):
+            continue
+        if (dest, "markdown") not in seen:
+            seen.add((dest, "markdown"))
+            out.append((dest, "markdown"))
+
+
+def _iter_fm_strings(value: Any) -> list[str]:
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, list):
+        items: list[str] = []
+        for elem in value:
+            items.extend(_iter_fm_strings(elem))
+        return items
+    if isinstance(value, dict):
+        items = []
+        for sub in value.values():
+            items.extend(_iter_fm_strings(sub))
+        return items
+    return []
+
+
+def extract_links(frontmatter: dict[str, Any] | None, body: str) -> list[tuple[str, str]]:
+    """Extract wikilinks, embeds, and local ``.md`` Markdown links from frontmatter + body."""
+    seen: set[tuple[str, str]] = set()
+    out: list[tuple[str, str]] = []
+    if frontmatter:
+        for text in _iter_fm_strings(frontmatter):
+            _scan_links_in_text(text, allow_fences=False, out=out, seen=seen)
+    _scan_links_in_text(body or "", allow_fences=True, out=out, seen=seen)
+    return out
 
 
 def extract_title(rel_path: str, frontmatter: dict[str, Any], body: str) -> str:
