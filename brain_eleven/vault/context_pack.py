@@ -292,6 +292,7 @@ def build_context_pack(
 
     # 4 (gather candidates first so top knowledge hits can contribute one-hop links to section 3):
     # Section 'knowledge': matching decisions, compilations, lessons, etc., newest first on equal score
+    vec_meta: dict[str, Any] = {}
     search_hits = (
         search_notes(
             vault_root,
@@ -302,6 +303,7 @@ def build_context_pack(
             note_types=note_types,
             tags=tags,
             auto_sync=False,
+            meta_out=vec_meta,
         )
         if task_text
         else []
@@ -514,7 +516,7 @@ def build_context_pack(
             md_lines.append(f"- [[{link_target}]] ({om['title']}, skor {om['score']})")
 
     markdown = "\n".join(md_lines).rstrip() + "\n"
-    return {
+    out: dict[str, Any] = {
         "status": "OK",
         "task": task_text,
         "project": proj_clean,
@@ -523,4 +525,10 @@ def build_context_pack(
         "sections": sections_out,
         "omitted": omitted,
         "markdown": markdown,
+        "vector": vec_meta.get("vector", "off"),
     }
+    if "vector_reason" in vec_meta:
+        out["vector_reason"] = vec_meta["vector_reason"]
+    if "vector_model" in vec_meta:
+        out["vector_model"] = vec_meta["vector_model"]
+    return out

@@ -679,6 +679,8 @@ def handle_user_prompt(vault: str | Path, payload: dict[str, Any], *, client: st
     state_path, sess = _load_session_state(vault_root, client, session_id, project)
     injected = dict(sess.get("injected", {}))
 
+    from .embeddings import EMBED_HOOK_TIMEOUT_S, HOOK_VECTOR_MIN_SIM
+
     hits = search_notes(
         vault_root,
         prompt,
@@ -688,6 +690,8 @@ def handle_user_prompt(vault: str | Path, payload: dict[str, Any], *, client: st
         min_score=1.5,
         require_strong_match=True,
         auto_sync=True,
+        vector_timeout=EMBED_HOOK_TIMEOUT_S,
+        vector_min_sim=HOOK_VECTOR_MIN_SIM,
     )
     header_prefix = "## İlgili Kasa Notları\n\n"
     blocks: list[str] = []
