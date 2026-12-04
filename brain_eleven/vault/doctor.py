@@ -49,34 +49,46 @@ def _parse_iso(ts: str) -> datetime | None:
 
 
 def _scan_note_quality(vault_root: Path, db_path: Path) -> dict[str, Any]:
-    """Scan indexed notes for broken wikilinks, stale drafts, and topic conflicts."""
-    broken_links: list[dict[str, str]] = []
+    """Scan indexed notes for unresolved/ambiguous links, stale drafts, and topic conflicts."""
+    unresolved_links: list[dict[str, str]] = []
+    ambiguous_links: list[dict[str, str]] = []
     stale_drafts: list[str] = []
     conflicts: list[dict[str, Any]] = []
 
     if not db_path.is_file():
-        return {"broken_links": broken_links, "stale_drafts": stale_drafts, "conflicts": conflicts}
+        return {
+            "broken_links": unresolved_links,
+            "unresolved_links": unresolved_links,
+            "ambiguous_links": ambiguous_links,
+            "stale_drafts": stale_drafts,
+            "conflicts": conflicts,
+        }
 
     with closing(sqlite3.connect(os.fspath(db_path), timeout=5.0)) as conn:
         conn.row_factory = sqlite3.Row
         rows = conn.execute(
-            "SELECT rel_path, title, note_type, project, status, validity, visibility, topic, links_json, updated_at FROM notes"
+            "SELECT rel_path, title, note_type, project, status, validity, visibility, topic, updated_at FROM notes"
+        ).fetchall()
+        link_rows = conn.execute(
+            """
+            SELECT l.src_rel, l.target_raw, l.kind, l.status
+            FROM links l
+            JOIN notes n ON n.rel_path = l.src_rel
+            WHERE l.status IN ('unresolved', 'ambiguous')
+              AND COALESCE(LOWER(n.validity), 'valid') != 'rejected'
+            ORDER BY l.src_rel, l.target_raw, l.kind
+            """
         ).fetchall()
 
-    known_targets: set[str] = set()
-    for row in rows:
-        rel = row["rel_path"]
-        no_ext = rel[:-3] if rel.lower().endswith(".md") else rel
-        known_targets.add(unicodedata.normalize("NFC", rel).casefold())
-        known_targets.add(unicodedata.normalize("NFC", no_ext).casefold())
-        known_targets.add(unicodedata.normalize("NFC", Path(no_ext).name).casefold())
-
-    att_dir = vault_root / "Gelen" / "Ekler"
-    if att_dir.is_dir():
-        for att in att_dir.iterdir():
-            if att.is_file():
-                known_targets.add(unicodedata.normalize("NFC", att.name).casefold())
-                known_targets.add(unicodedata.normalize("NFC", f"Gelen/Ekler/{att.name}").casefold())
+    for lrow in link_rows:
+        src_rel = lrow["src_rel"]
+        if unicodedata.normalize("NFC", src_rel).casefold().startswith("arşiv/"):
+            continue
+        item = {"source": src_rel, "target": lrow["target_raw"], "kind": lrow["kind"]}
+        if lrow["status"] == "ambiguous":
+            ambiguous_links.append(item)
+        else:
+            unresolved_links.append(item)
 
     cutoff = datetime.now(timezone.utc) - timedelta(days=_STALE_DRAFT_DAYS)
     topic_groups: dict[tuple[str, str], list[str]] = {}
@@ -89,16 +101,6 @@ def _scan_note_quality(vault_root: Path, db_path: Path) -> dict[str, Any]:
         validity = str(row["validity"] or "valid").lower()
         if validity == "rejected":
             continue
-
-        try:
-            links = json.loads(row["links_json"] or "[]")
-        except json.JSONDecodeError:
-            links = []
-        for target in links:
-            t_fold = unicodedata.normalize("NFC", str(target).replace("\\", "/").strip()).casefold()
-            t_no_ext = t_fold[:-3] if t_fold.endswith(".md") else t_fold
-            if t_fold not in known_targets and t_no_ext not in known_targets:
-                broken_links.append({"source": rel, "target": str(target)})
 
         if str(row["note_type"] or "") == "learning" and str(row["status"] or "") == "draft":
             dt = _parse_iso(str(row["updated_at"] or ""))
@@ -114,7 +116,13 @@ def _scan_note_quality(vault_root: Path, db_path: Path) -> dict[str, Any]:
         if len(paths) > 1:
             conflicts.append({"project": proj_key or "global", "topic": topic_key, "notes": sorted(paths)})
 
-    return {"broken_links": broken_links, "stale_drafts": stale_drafts, "conflicts": conflicts}
+    return {
+        "broken_links": unresolved_links,
+        "unresolved_links": unresolved_links,
+        "ambiguous_links": ambiguous_links,
+        "stale_drafts": stale_drafts,
+        "conflicts": conflicts,
+    }
 
 
 def doctor(vault: str | Path, *, home: str | Path | None = None) -> dict[str, Any]:
@@ -145,9 +153,19 @@ def doctor(vault: str | Path, *, home: str | Path | None = None) -> dict[str, An
         except Exception as exc:
             advice.append(f"SQLite index sync failed ({type(exc).__name__}); try deleting {db_path} and running `sync`.")
 
-    quality = _scan_note_quality(vault_root, db_path) if index_ok else {"broken_links": [], "stale_drafts": [], "conflicts": []}
-    if quality["broken_links"]:
-        advice.append(f"{len(quality['broken_links'])} broken [[wikilink]](s) detected; update or repair target notes.")
+    quality = (
+        _scan_note_quality(vault_root, db_path)
+        if index_ok
+        else {"broken_links": [], "unresolved_links": [], "ambiguous_links": [], "stale_drafts": [], "conflicts": []}
+    )
+    if quality["unresolved_links"]:
+        advice.append(
+            f"{len(quality['unresolved_links'])} unresolved [[wikilink]](s) detected; update or repair target notes."
+        )
+    if quality["ambiguous_links"]:
+        advice.append(
+            f"{len(quality['ambiguous_links'])} ambiguous link(s) detected; disambiguate with folder path."
+        )
     if quality["stale_drafts"]:
         advice.append(f"{len(quality['stale_drafts'])} draft learning(s) older than {_STALE_DRAFT_DAYS} days.")
     if quality["conflicts"]:
@@ -243,6 +261,10 @@ def doctor(vault: str | Path, *, home: str | Path | None = None) -> dict[str, An
         "quality": {
             "broken_links": quality["broken_links"][:20],
             "broken_links_count": len(quality["broken_links"]),
+            "unresolved_links": quality["unresolved_links"][:20],
+            "unresolved_links_count": len(quality["unresolved_links"]),
+            "ambiguous_links": quality["ambiguous_links"][:20],
+            "ambiguous_links_count": len(quality["ambiguous_links"]),
             "stale_drafts": quality["stale_drafts"],
             "conflicts": quality["conflicts"],
             "oversized_companion": oversized_companion,

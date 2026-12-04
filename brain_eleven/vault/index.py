@@ -9,6 +9,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import posixpath
 import re
 import sqlite3
 from typing import Any
@@ -17,11 +18,11 @@ import unicodedata
 from brain_eleven.runtime.capture_safety import contains_any_secret
 from brain_eleven.runtime.secret_check import contains_secret
 
-from .frontmatter import extract_title, extract_wikilinks, parse_note, validate_trace_id
+from .frontmatter import extract_links, extract_title, parse_note, validate_trace_id
 from .paths import is_safe_vault_file, resolve_vault_note, state_dir_for_vault, validate_vault_root
 from .search_text import meaningful_tokens, normalize_turkish, token_matches, tokenize
 
-SCHEMA_VERSION = "2"
+SCHEMA_VERSION = "3"
 _SKIP_DIR_PREFIX = "."
 _SQL_CHUNK = 500
 _PEM_BEGIN = re.compile(r"-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----")
@@ -53,9 +54,10 @@ def _ensure_schema(conn: sqlite3.Connection, vault_root: Path) -> bool:
         ver_row = conn.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone() if "meta" in tables else None
         stored_ver = str(ver_row[0]) if ver_row else ""
         cols = {col["name"] for col in conn.execute("PRAGMA table_info(notes)").fetchall()}
-        if stored_ver != SCHEMA_VERSION or "trace_id" not in cols:
+        if stored_ver != SCHEMA_VERSION or "trace_id" not in cols or "links" not in tables:
             conn.executescript(
                 """
+                DROP TABLE IF EXISTS links;
                 DROP TABLE IF EXISTS note_terms;
                 DROP TABLE IF EXISTS notes;
                 """
@@ -91,6 +93,16 @@ def _ensure_schema(conn: sqlite3.Connection, vault_root: Path) -> bool:
             trace_id TEXT NOT NULL DEFAULT '' COLLATE NOCASE
         );
         CREATE INDEX IF NOT EXISTS idx_notes_trace_id ON notes(trace_id);
+        CREATE TABLE IF NOT EXISTS links (
+            src_rel TEXT NOT NULL,
+            target_raw TEXT NOT NULL,
+            target_rel TEXT,
+            kind TEXT NOT NULL,
+            status TEXT NOT NULL,
+            PRIMARY KEY (src_rel, target_raw, kind)
+        );
+        CREATE INDEX IF NOT EXISTS idx_links_src ON links(src_rel);
+        CREATE INDEX IF NOT EXISTS idx_links_target ON links(target_rel);
         CREATE TABLE IF NOT EXISTS note_terms (
             term TEXT NOT NULL,
             rel_path TEXT NOT NULL,
@@ -151,7 +163,7 @@ def _build_note_record(rel_path: str, mtime_ns: int, size: int, raw_bytes: bytes
     text = raw_bytes.decode("utf-8-sig", errors="replace")
     fm, body = parse_note(text)
     title = extract_title(rel_path, fm, body)
-    links = extract_wikilinks(body)
+    links = [[target, kind] for target, kind in extract_links(fm, body)]
     tags_raw = fm.get("tags")
     if isinstance(tags_raw, list):
         tags = [str(item).strip() for item in tags_raw if str(item).strip()]
@@ -231,6 +243,126 @@ def _upsert_note_tx(conn: sqlite3.Connection, row: tuple[Any, ...], term_rows: l
         )
 
 
+def _decode_links_field(links_json: str) -> list[tuple[str, str]]:
+    try:
+        parsed = json.loads(links_json or "[]")
+    except json.JSONDecodeError:
+        return []
+    out: list[tuple[str, str]] = []
+    if not isinstance(parsed, list):
+        return out
+    for entry in parsed:
+        if isinstance(entry, (list, tuple)) and len(entry) >= 2:
+            raw, kind = str(entry[0]).strip(), str(entry[1]).strip() or "wikilink"
+            if raw:
+                out.append((raw, kind))
+        elif isinstance(entry, str) and entry.strip():
+            out.append((entry.strip(), "wikilink"))
+    return out
+
+
+def _build_target_lookup(
+    note_paths: list[str], vault_root: Path
+) -> tuple[dict[str, str], dict[str, list[str]], dict[str, str], dict[str, list[str]]]:
+    by_rel_fold: dict[str, str] = {}
+    by_stem_fold: dict[str, list[str]] = {}
+    for rel in sorted(note_paths):
+        norm_rel = _norm_rel_fold(rel)
+        by_rel_fold.setdefault(norm_rel, rel)
+        no_ext = norm_rel[:-3] if norm_rel.endswith(".md") else norm_rel
+        by_rel_fold.setdefault(no_ext, rel)
+        stem = posixpath.basename(no_ext)
+        by_stem_fold.setdefault(stem, []).append(rel)
+
+    att_by_rel_fold: dict[str, str] = {}
+    att_by_name_fold: dict[str, list[str]] = {}
+    att_dir = vault_root / "Gelen" / "Ekler"
+    if att_dir.is_dir() and is_safe_vault_file(vault_root, att_dir):
+        for att in sorted(att_dir.iterdir(), key=lambda p: p.name.casefold()):
+            if att.is_file() and is_safe_vault_file(vault_root, att):
+                att_rel = f"Gelen/Ekler/{att.name}"
+                att_by_rel_fold.setdefault(_norm_rel_fold(att_rel), att_rel)
+                att_by_name_fold.setdefault(_norm_rel_fold(att.name), []).append(att_rel)
+    return by_rel_fold, by_stem_fold, att_by_rel_fold, att_by_name_fold
+
+
+def _resolve_link(
+    src_rel: str,
+    target_raw: str,
+    kind: str,
+    lookup: tuple[dict[str, str], dict[str, list[str]], dict[str, str], dict[str, list[str]]],
+) -> tuple[str | None, str]:
+    by_rel_fold, by_stem_fold, att_by_rel_fold, att_by_name_fold = lookup
+    clean = unicodedata.normalize("NFC", (target_raw or "").replace("\\", "/").strip())
+    if not clean:
+        return None, "unresolved"
+
+    # Relative markdown or dot-prefixed path resolved from the source note directory first
+    if kind == "markdown" or clean.startswith(("./", "../")):
+        src_dir = posixpath.dirname(src_rel)
+        joined = posixpath.join(src_dir, clean) if src_dir else clean
+        rel_cand = posixpath.normpath(joined)
+        if not rel_cand.startswith("..") and rel_cand != ".":
+            cand_fold = rel_cand.casefold()
+            if cand_fold in by_rel_fold:
+                return by_rel_fold[cand_fold], "resolved"
+
+    stripped = clean.lstrip("/")
+    raw_fold = stripped.casefold()
+    raw_no_ext = raw_fold[:-3] if raw_fold.endswith(".md") else raw_fold
+
+    if "/" in stripped and not stripped.startswith("./"):
+        if raw_fold in by_rel_fold:
+            return by_rel_fold[raw_fold], "resolved"
+        if raw_no_ext in by_rel_fold:
+            return by_rel_fold[raw_no_ext], "resolved"
+        if raw_fold in att_by_rel_fold:
+            return att_by_rel_fold[raw_fold], "resolved"
+        return None, "unresolved"
+
+    stem = posixpath.basename(raw_no_ext)
+    matches = by_stem_fold.get(stem, [])
+    if len(matches) == 1:
+        return matches[0], "resolved"
+    if len(matches) > 1:
+        src_dir_fold = _norm_rel_fold(posixpath.dirname(src_rel))
+        same_dir = [m for m in matches if _norm_rel_fold(posixpath.dirname(m)) == src_dir_fold]
+        if len(same_dir) == 1:
+            return same_dir[0], "resolved"
+        if len(same_dir) > 1:
+            return None, "ambiguous"
+        min_len = min(len(m) for m in matches)
+        shortest = [m for m in matches if len(m) == min_len]
+        if len(shortest) == 1:
+            return shortest[0], "resolved"
+        return None, "ambiguous"
+
+    att_matches = att_by_name_fold.get(posixpath.basename(raw_fold), [])
+    if len(att_matches) == 1:
+        return att_matches[0], "resolved"
+    if len(att_matches) > 1:
+        return None, "ambiguous"
+    return None, "unresolved"
+
+
+def _rebuild_links_table(conn: sqlite3.Connection, vault_root: Path) -> None:
+    rows = conn.execute("SELECT rel_path, links_json FROM notes").fetchall()
+    note_paths = [row["rel_path"] for row in rows]
+    lookup = _build_target_lookup(note_paths, vault_root)
+    link_rows: list[tuple[str, str, str | None, str, str]] = []
+    for row in rows:
+        src_rel = row["rel_path"]
+        for target_raw, kind in _decode_links_field(row["links_json"]):
+            target_rel, status = _resolve_link(src_rel, target_raw, kind, lookup)
+            link_rows.append((src_rel, target_raw, target_rel, kind, status))
+    conn.execute("DELETE FROM links")
+    if link_rows:
+        conn.executemany(
+            "INSERT INTO links(src_rel, target_raw, target_rel, kind, status) VALUES (?, ?, ?, ?, ?)",
+            link_rows,
+        )
+
+
 def update_note_in_index(vault: str | Path, abs_path: Path, rel_path: str, raw_bytes: bytes | None = None) -> None:
     """Update a single validated note inside the SQLite index immediately after a write."""
     vault_root = validate_vault_root(vault)
@@ -247,6 +379,35 @@ def update_note_in_index(vault: str | Path, abs_path: Path, rel_path: str, raw_b
         conn.execute("BEGIN IMMEDIATE")
         try:
             _upsert_note_tx(conn, row, term_rows)
+            note_paths = [r[0] for r in conn.execute("SELECT rel_path FROM notes").fetchall()]
+            lookup = _build_target_lookup(note_paths, vault_root)
+            conn.execute("DELETE FROM links WHERE src_rel = ?", (clean_rel,))
+            outgoing = []
+            for target_raw, kind in _decode_links_field(row[12]):
+                target_rel, status = _resolve_link(clean_rel, target_raw, kind, lookup)
+                outgoing.append((clean_rel, target_raw, target_rel, kind, status))
+            if outgoing:
+                conn.executemany(
+                    "INSERT INTO links(src_rel, target_raw, target_rel, kind, status) VALUES (?, ?, ?, ?, ?)",
+                    outgoing,
+                )
+            clean_stem = posixpath.basename(_norm_rel_fold(clean_rel).removesuffix(".md"))
+            existing_links = conn.execute(
+                "SELECT src_rel, target_raw, target_rel, kind, status FROM links WHERE src_rel != ?",
+                (clean_rel,),
+            ).fetchall()
+            refreshed: list[tuple[str | None, str, str, str, str]] = []
+            for lrow in existing_links:
+                raw_no_ext = _norm_rel_fold(lrow["target_raw"]).removesuffix(".md")
+                if posixpath.basename(raw_no_ext) == clean_stem or lrow["target_rel"] == clean_rel:
+                    new_target, new_status = _resolve_link(lrow["src_rel"], lrow["target_raw"], lrow["kind"], lookup)
+                    if new_target != lrow["target_rel"] or new_status != lrow["status"]:
+                        refreshed.append((new_target, new_status, lrow["src_rel"], lrow["target_raw"], lrow["kind"]))
+            if refreshed:
+                conn.executemany(
+                    "UPDATE links SET target_rel = ?, status = ? WHERE src_rel = ? AND target_raw = ? AND kind = ?",
+                    refreshed,
+                )
             conn.execute("COMMIT")
         except Exception:
             conn.execute("ROLLBACK")
@@ -329,9 +490,14 @@ def sync_vault(vault: str | Path, *, force: bool = False) -> dict[str, Any]:
 
             stale = [path for path in existing if path not in seen_paths]
             if stale:
+                conn.executemany("DELETE FROM links WHERE src_rel = ?", [(p,) for p in stale])
                 conn.executemany("DELETE FROM note_terms WHERE rel_path = ?", [(p,) for p in stale])
                 conn.executemany("DELETE FROM notes WHERE rel_path = ?", [(p,) for p in stale])
                 removed = len(stale)
+
+            has_links = conn.execute("SELECT 1 FROM links LIMIT 1").fetchone() is not None
+            if added or updated or removed or force or not has_links:
+                _rebuild_links_table(conn, vault_root)
 
             conn.execute("COMMIT")
         except Exception:
@@ -718,6 +884,109 @@ def build_match_excerpt(
     return lines[best_anchor][: max(0, max_chars - 1)].rstrip() + "…"
 
 
+def _row_in_scope(
+    row: sqlite3.Row,
+    *,
+    project_norm: str,
+    all_projects: bool,
+    include_archive: bool = False,
+) -> bool:
+    if row["visibility"] == "private" or row["validity"] == "rejected":
+        return False
+    rel_folded = _norm_rel_fold(row["rel_path"])
+    if not include_archive and rel_folded.startswith("arşiv/"):
+        return False
+    if all_projects:
+        return True
+    note_project = (row["project"] or "").strip()
+    try:
+        fm = json.loads(row["frontmatter_json"] or "{}")
+        note_scope = str(fm.get("scope") or "").strip().lower() if isinstance(fm, dict) else ""
+    except json.JSONDecodeError:
+        note_scope = ""
+    is_shared = note_scope == "shared"
+    is_global = not note_project and not rel_folded.startswith("projeler/")
+    if project_norm:
+        return normalize_turkish(note_project) == project_norm or is_global or is_shared
+    return is_global or is_shared
+
+
+def get_note_links(vault: str | Path, note_path: str | Path) -> dict[str, Any]:
+    """Return indexed outgoing links and incoming backlinks for *note_path*."""
+    vault_root = validate_vault_root(vault)
+    db_path = index_db_path(vault_root)
+    stale_marker = state_dir_for_vault(vault_root) / "index-stale.marker"
+    if not db_path.is_file() or stale_marker.is_file():
+        sync_vault(vault_root)
+
+    _, clean_rel = resolve_vault_note(vault_root, note_path)
+    conn = _connect(db_path)
+    try:
+        if _ensure_schema(conn, vault_root):
+            conn.close()
+            sync_vault(vault_root, force=True)
+            conn = _connect(db_path)
+
+        note_row = conn.execute(
+            "SELECT rel_path, title, project, validity, visibility FROM notes WHERE rel_path = ?",
+            (clean_rel,),
+        ).fetchone()
+        if note_row is None:
+            sync_vault(vault_root)
+            note_row = conn.execute(
+                "SELECT rel_path, title, project, validity, visibility FROM notes WHERE rel_path = ?",
+                (clean_rel,),
+            ).fetchone()
+        if note_row is None:
+            raise FileNotFoundError(f"Note not found in vault index: {clean_rel}")
+
+        out_rows = conn.execute(
+            "SELECT target_raw, target_rel, kind, status FROM links WHERE src_rel = ? ORDER BY target_raw, kind",
+            (clean_rel,),
+        ).fetchall()
+        back_rows = conn.execute(
+            """
+            SELECT l.src_rel, l.target_raw, l.kind, n.title, n.project
+            FROM links l
+            LEFT JOIN notes n ON n.rel_path = l.src_rel
+            WHERE l.target_rel = ?
+            ORDER BY l.src_rel, l.target_raw
+            """,
+            (clean_rel,),
+        ).fetchall()
+    finally:
+        conn.close()
+
+    outgoing = [
+        {
+            "target_raw": r["target_raw"],
+            "target_rel": r["target_rel"],
+            "kind": r["kind"],
+            "status": r["status"],
+        }
+        for r in out_rows
+    ]
+    backlinks = [
+        {
+            "src_rel": r["src_rel"],
+            "target_raw": r["target_raw"],
+            "kind": r["kind"],
+            "title": _safe_meta(r["title"] or ""),
+            "project": _safe_meta(r["project"] or ""),
+        }
+        for r in back_rows
+    ]
+    return {
+        "status": "OK",
+        "note": clean_rel,
+        "title": _safe_meta(note_row["title"]),
+        "outgoing_count": len(outgoing),
+        "backlinks_count": len(backlinks),
+        "outgoing": outgoing,
+        "backlinks": backlinks,
+    }
+
+
 def build_query_context(
     vault: str | Path,
     query: str,
@@ -729,6 +998,7 @@ def build_query_context(
     note_types: list[str] | None = None,
     tags: list[str] | None = None,
     trace_id: str | None = None,
+    with_links: bool = False,
 ) -> dict[str, Any]:
     """Compile bounded, secret-filtered Markdown excerpts for *query*."""
     clean_trace_id = validate_trace_id(trace_id) if trace_id is not None else None
@@ -747,19 +1017,17 @@ def build_query_context(
     used_chars = 0
     selected: list[dict[str, Any]] = []
 
-    for hit in hits:
-        excerpt = build_match_excerpt(hit["body"], q_tokens, max_chars=700)
-
-        link_target = re.sub(r"\.md$", "", hit["rel_path"], flags=re.IGNORECASE)
-        header = f"### [[{link_target}]] ({hit['title']})"
+    def _append_block(header: str, body_text: str, hit_meta: dict[str, Any], *, max_excerpt: int = 700) -> bool:
+        nonlocal used_chars
         if contains_secret(header):
-            continue
+            return True
+        excerpt = build_match_excerpt(body_text, q_tokens, max_chars=max_excerpt)
         block = f"{header}\n{excerpt}" if excerpt else header
         separator = 2 if lines else 0
         if used_chars + separator + len(block) > max_chars:
             remaining = max_chars - used_chars - separator
             if remaining < len(header) + 20:
-                break
+                return False
             prefix_cut = block[: remaining - 2].rsplit("\n", 1)[0].rstrip()
             if len(prefix_cut) <= len(header):
                 block = block[: remaining - 1].rstrip() + "…"
@@ -768,14 +1036,81 @@ def build_query_context(
             if lines:
                 lines.append("")
             lines.append(block)
-            selected.append({k: v for k, v in hit.items() if k != "body"})
-            break
-
+            used_chars = max_chars
+            selected.append(hit_meta)
+            return False
         if lines:
             lines.append("")
         lines.append(block)
         used_chars += separator + len(block)
-        selected.append({k: v for k, v in hit.items() if k != "body"})
+        selected.append(hit_meta)
+        return True
+
+    primary_selected: list[dict[str, Any]] = []
+    for hit in hits:
+        link_target = re.sub(r"\.md$", "", hit["rel_path"], flags=re.IGNORECASE)
+        header = f"### [[{link_target}]] ({hit['title']})"
+        hit_meta = {k: v for k, v in hit.items() if k != "body"}
+        cont = _append_block(header, hit["body"], hit_meta, max_excerpt=700)
+        if hit_meta in selected:
+            primary_selected.append(hit_meta)
+        if not cont:
+            break
+
+    if with_links and primary_selected and used_chars < max_chars:
+        vault_root = validate_vault_root(vault)
+        db_path = index_db_path(vault_root)
+        project_norm = normalize_turkish(project) if project else ""
+        seen_paths = {h["rel_path"] for h in selected}
+        total_linked = 0
+        with closing(_connect(db_path)) as conn:
+            for src_hit in primary_selected:
+                if total_linked >= 6 or used_chars >= max_chars:
+                    break
+                src_rel = src_hit["rel_path"]
+                target_rows = conn.execute(
+                    """
+                    SELECT DISTINCT l.target_rel, n.rel_path, n.sha256, n.title, n.note_type,
+                           n.project, n.validity, n.visibility, n.topic, n.frontmatter_json,
+                           n.updated_at, n.trace_id, n.body
+                    FROM links l
+                    JOIN notes n ON n.rel_path = l.target_rel
+                    WHERE l.src_rel = ? AND l.status = 'resolved' AND l.target_rel IS NOT NULL
+                    ORDER BY l.target_raw, l.kind
+                    """,
+                    (src_rel,),
+                ).fetchall()
+                per_hit = 0
+                for row in target_rows:
+                    if per_hit >= 3 or total_linked >= 6 or used_chars >= max_chars:
+                        break
+                    t_rel = row["rel_path"]
+                    if t_rel in seen_paths or not t_rel.lower().endswith(".md"):
+                        continue
+                    if not _row_in_scope(row, project_norm=project_norm, all_projects=all_projects):
+                        continue
+                    seen_paths.add(t_rel)
+                    per_hit += 1
+                    total_linked += 1
+                    t_target = re.sub(r"\.md$", "", t_rel, flags=re.IGNORECASE)
+                    src_target = re.sub(r"\.md$", "", src_rel, flags=re.IGNORECASE)
+                    t_title = _safe_meta(row["title"])
+                    header = f"### [[{t_target}]] ({t_title}) *(via [[{src_target}]])*"
+                    hit_meta = {
+                        "rel_path": t_rel,
+                        "title": t_title,
+                        "score": 0.0,
+                        "snippet": _make_snippet(row["body"], q_tokens),
+                        "project": _safe_meta((row["project"] or "").strip()),
+                        "note_type": row["note_type"],
+                        "topic": _safe_meta(row["topic"]),
+                        "trace_id": _safe_meta(row["trace_id"]),
+                        "sha256": row["sha256"],
+                        "updated_at": row["updated_at"],
+                        "via_link": src_rel,
+                    }
+                    if not _append_block(header, row["body"], hit_meta, max_excerpt=500):
+                        break
 
     text = "\n".join(lines)
     return {
