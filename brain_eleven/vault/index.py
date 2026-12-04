@@ -17,11 +17,11 @@ import unicodedata
 from brain_eleven.runtime.capture_safety import contains_any_secret
 from brain_eleven.runtime.secret_check import contains_secret
 
-from .frontmatter import extract_title, extract_wikilinks, parse_note
+from .frontmatter import extract_title, extract_wikilinks, parse_note, validate_trace_id
 from .paths import is_safe_vault_file, resolve_vault_note, state_dir_for_vault, validate_vault_root
 from .search_text import meaningful_tokens, normalize_turkish, token_matches, tokenize
 
-SCHEMA_VERSION = "1"
+SCHEMA_VERSION = "2"
 _SKIP_DIR_PREFIX = "."
 _SQL_CHUNK = 500
 _PEM_BEGIN = re.compile(r"-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----")
@@ -43,7 +43,25 @@ def _connect(db_path: Path) -> sqlite3.Connection:
     return conn
 
 
-def _ensure_schema(conn: sqlite3.Connection, vault_root: Path) -> None:
+def _ensure_schema(conn: sqlite3.Connection, vault_root: Path) -> bool:
+    tables = {
+        row[0]
+        for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall()
+    }
+    rebuilt = False
+    if "notes" in tables:
+        ver_row = conn.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone() if "meta" in tables else None
+        stored_ver = str(ver_row[0]) if ver_row else ""
+        cols = {col["name"] for col in conn.execute("PRAGMA table_info(notes)").fetchall()}
+        if stored_ver != SCHEMA_VERSION or "trace_id" not in cols:
+            conn.executescript(
+                """
+                DROP TABLE IF EXISTS note_terms;
+                DROP TABLE IF EXISTS notes;
+                """
+            )
+            rebuilt = True
+
     conn.executescript(
         """
         CREATE TABLE IF NOT EXISTS meta (
@@ -69,8 +87,10 @@ def _ensure_schema(conn: sqlite3.Connection, vault_root: Path) -> None:
             norm_title TEXT NOT NULL,
             norm_body TEXT NOT NULL,
             norm_tokens_json TEXT NOT NULL,
-            updated_at TEXT NOT NULL
+            updated_at TEXT NOT NULL,
+            trace_id TEXT NOT NULL DEFAULT '' COLLATE NOCASE
         );
+        CREATE INDEX IF NOT EXISTS idx_notes_trace_id ON notes(trace_id);
         CREATE TABLE IF NOT EXISTS note_terms (
             term TEXT NOT NULL,
             rel_path TEXT NOT NULL,
@@ -84,6 +104,7 @@ def _ensure_schema(conn: sqlite3.Connection, vault_root: Path) -> None:
     )
     conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('schema_version', ?)", (SCHEMA_VERSION,))
     conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('vault_path', ?)", (str(vault_root),))
+    return rebuilt
 
 
 def _norm_rel_fold(rel_path: str) -> str:
@@ -148,6 +169,7 @@ def _build_note_record(rel_path: str, mtime_ns: int, size: int, raw_bytes: bytes
     updated_at = str(fm.get("updated_at") or "").strip()
     if not updated_at:
         updated_at = datetime.fromtimestamp(mtime_ns / 1_000_000_000, tz=timezone.utc).isoformat()
+    trace_id = str(fm.get("trace_id") or "").strip()
 
     title_meta_text = " ".join([title, topic, project, " ".join(tags), rel_path.rsplit(".", 1)[0].replace("/", " ")])
     title_tokens = tokenize(title_meta_text)
@@ -179,6 +201,7 @@ def _build_note_record(rel_path: str, mtime_ns: int, size: int, raw_bytes: bytes
         norm_body,
         json.dumps(all_tokens, ensure_ascii=False),
         updated_at,
+        trace_id,
     )
     term_rows: list[tuple[str, str, str, int]] = []
     for term, freq in title_counts.items():
@@ -195,8 +218,8 @@ def _upsert_note_tx(conn: sqlite3.Connection, row: tuple[Any, ...], term_rows: l
         INSERT OR REPLACE INTO notes(
             rel_path, mtime_ns, size, sha256, title, note_type, project, status,
             validity, visibility, topic, tags_json, links_json, frontmatter_json,
-            body, norm_title, norm_body, norm_tokens_json, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            body, norm_title, norm_body, norm_tokens_json, updated_at, trace_id
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         row,
     )
@@ -220,7 +243,7 @@ def update_note_in_index(vault: str | Path, abs_path: Path, rel_path: str, raw_b
     data = raw_bytes if raw_bytes is not None else expected_abs.read_bytes()
     row, term_rows = _build_note_record(clean_rel, stat.st_mtime_ns, stat.st_size, data)
     with closing(_connect(db_path)) as conn:
-        _ensure_schema(conn, vault_root)
+        rebuilt = _ensure_schema(conn, vault_root)
         conn.execute("BEGIN IMMEDIATE")
         try:
             _upsert_note_tx(conn, row, term_rows)
@@ -228,6 +251,13 @@ def update_note_in_index(vault: str | Path, abs_path: Path, rel_path: str, raw_b
         except Exception:
             conn.execute("ROLLBACK")
             raise
+    if rebuilt:
+        try:
+            marker = state_dir_for_vault(vault_root) / "index-stale.marker"
+            marker.parent.mkdir(parents=True, exist_ok=True)
+            marker.write_text("schema_upgrade", encoding="utf-8")
+        except OSError:
+            pass
 
 
 def _iter_vault_markdown(vault_root: Path) -> list[tuple[str, Path, os.stat_result]]:
@@ -431,9 +461,11 @@ def search_notes(
     require_strong_match: bool = False,
     note_types: list[str] | None = None,
     tags: list[str] | None = None,
+    trace_id: str | None = None,
     auto_sync: bool = True,
 ) -> list[dict[str, Any]]:
     """Search indexed vault notes with Turkish-aware prefix matching and project scoping."""
+    clean_trace_id = validate_trace_id(trace_id) if trace_id is not None else None
     if limit <= 0:
         return []
     vault_root = validate_vault_root(vault)
@@ -444,40 +476,64 @@ def search_notes(
 
     raw_tokens = meaningful_tokens(query) if filter_stop_words else tokenize(query)
     q_tokens = list(dict.fromkeys(raw_tokens))
-    if not q_tokens:
+    if not q_tokens and clean_trace_id is None:
         return []
     norm_query = normalize_turkish(query).strip()
 
     meta_rows: list[sqlite3.Row] = []
     term_summary: dict[str, tuple[float, int, bool]] = {}
-    with closing(_connect(db_path)) as conn:
-        _ensure_schema(conn, vault_root)
-        term_summary = _score_candidates_from_terms(conn, q_tokens)
-        if not term_summary:
-            return []
+    conn = _connect(db_path)
+    try:
+        if _ensure_schema(conn, vault_root):
+            conn.close()
+            sync_vault(vault_root, force=True)
+            conn = _connect(db_path)
 
-        eligible_paths = [
-            path
-            for path, (raw_score, _, strong) in sorted(term_summary.items())
-            if raw_score > 0.0 and (not require_strong_match or strong)
-        ]
-        if not eligible_paths:
-            return []
+        if not q_tokens and clean_trace_id is not None:
+            meta_rows = conn.execute(
+                """
+                SELECT rel_path, sha256, title, note_type, project, validity,
+                       visibility, topic, tags_json, frontmatter_json, updated_at, trace_id
+                FROM notes
+                WHERE trace_id = ?
+                """,
+                (clean_trace_id,),
+            ).fetchall()
+            if not meta_rows:
+                return []
+            for row in meta_rows:
+                term_summary[row["rel_path"]] = (1.0, 0, True)
+        else:
+            term_summary = _score_candidates_from_terms(conn, q_tokens)
+            if not term_summary:
+                return []
 
-        for start in range(0, len(eligible_paths), _SQL_CHUNK):
-            batch = eligible_paths[start : start + _SQL_CHUNK]
-            placeholders = ",".join("?" for _ in batch)
-            meta_rows.extend(
-                conn.execute(
-                    f"""
-                    SELECT rel_path, sha256, title, note_type, project, validity,
-                           visibility, topic, tags_json, frontmatter_json, updated_at
-                    FROM notes
-                    WHERE rel_path IN ({placeholders})
-                    """,
-                    batch,
-                ).fetchall()
-            )
+            eligible_paths = [
+                path
+                for path, (raw_score, _, strong) in sorted(term_summary.items())
+                if raw_score > 0.0 and (not require_strong_match or strong)
+            ]
+            if not eligible_paths:
+                return []
+
+            trace_clause = " AND trace_id = ?" if clean_trace_id is not None else ""
+            for start in range(0, len(eligible_paths), _SQL_CHUNK):
+                batch = eligible_paths[start : start + _SQL_CHUNK]
+                placeholders = ",".join("?" for _ in batch)
+                params: list[Any] = list(batch)
+                if clean_trace_id is not None:
+                    params.append(clean_trace_id)
+                meta_rows.extend(
+                    conn.execute(
+                        f"""
+                        SELECT rel_path, sha256, title, note_type, project, validity,
+                               visibility, topic, tags_json, frontmatter_json, updated_at, trace_id
+                        FROM notes
+                        WHERE rel_path IN ({placeholders}){trace_clause}
+                        """,
+                        params,
+                    ).fetchall()
+                )
 
         project_norm = normalize_turkish(project) if project else ""
         wanted_types = {str(t).strip().lower() for t in (note_types or []) if str(t).strip()}
@@ -546,6 +602,8 @@ def search_notes(
                 batch,
             ):
                 body_map[b_row["rel_path"]] = (b_row["body"], b_row["norm_title"], b_row["norm_body"])
+    finally:
+        conn.close()
 
     scored_with_phrase: list[tuple[float, sqlite3.Row, str, str]] = []
     for base_score, row, note_project in shortlisted:
@@ -570,6 +628,7 @@ def search_notes(
                 "project": _safe_meta(note_project),
                 "note_type": row["note_type"],
                 "topic": _safe_meta(row["topic"]),
+                "trace_id": _safe_meta(row["trace_id"]),
                 "sha256": row["sha256"],
                 "updated_at": row["updated_at"],
                 "body": body_text,
@@ -669,8 +728,10 @@ def build_query_context(
     all_projects: bool = False,
     note_types: list[str] | None = None,
     tags: list[str] | None = None,
+    trace_id: str | None = None,
 ) -> dict[str, Any]:
     """Compile bounded, secret-filtered Markdown excerpts for *query*."""
+    clean_trace_id = validate_trace_id(trace_id) if trace_id is not None else None
     hits = search_notes(
         vault,
         query,
@@ -679,6 +740,7 @@ def build_query_context(
         all_projects=all_projects,
         note_types=note_types,
         tags=tags,
+        trace_id=clean_trace_id,
     )
     q_tokens = list(dict.fromkeys(tokenize(query)))
     lines: list[str] = []
@@ -720,6 +782,7 @@ def build_query_context(
         "status": "OK",
         "query": query,
         "project": project,
+        "trace_id": clean_trace_id,
         "count": len(selected),
         "chars": len(text),
         "hits": selected,
