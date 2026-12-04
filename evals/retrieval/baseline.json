@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "cases_total": 34,
+  "context": {
+    "door": "context",
+    "cases_total": 34,
+    "active_query_cases": 26,
+    "silent_cases": 8,
+    "stale_cases_count": 0,
+    "hit_at_1": 1.0,
+    "hit_at_3": 1.0,
+    "mrr": 1.0,
+    "silence_precision": 0.5,
+    "scope_leaks": 0,
+    "tokens_mean": 285.85,
+    "tokens_p95": 444.0,
+    "latency_median_ms": 100.56,
+    "latency_p95_ms": 105.13
+  },
+  "hook": {
+    "door": "hook",
+    "cases_total": 34,
+    "active_query_cases": 26,
+    "silent_cases": 8,
+    "stale_cases_count": 0,
+    "hit_at_1": 1.0,
+    "hit_at_3": 1.0,
+    "mrr": 1.0,
+    "silence_precision": 1.0,
+    "scope_leaks": 0,
+    "tokens_mean": 123.68,
+    "tokens_p95": 221.0,
+    "latency_median_ms": 104.01,
+    "latency_p95_ms": 112.58
+  }
+}

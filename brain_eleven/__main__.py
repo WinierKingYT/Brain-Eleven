@@ -73,6 +73,11 @@ def _build_contract_payload() -> dict[str, object]:
             {"name": "map", "args": ["[project]"], "flags": ["--all"]},
             {"name": "sync", "flags": ["--force"]},
             {"name": "doctor", "flags": ["--home", "--fix"]},
+            {
+                "name": "eval-retrieval",
+                "flags": ["--set", "--json", "--save", "--compare"],
+                "vault_required": False,
+            },
         ],
     }
 
@@ -218,6 +223,12 @@ def main(argv: list[str] | None = None) -> int:
     probe_cmd.add_argument("--questions", default=None)
     probe_cmd.add_argument("--mode", choices=["bootstrap", "prompt"], default="bootstrap")
 
+    eval_cmd = sub.add_parser("eval-retrieval", help="measure retrieval hit@1/hit@3/MRR, silence, scope leaks, and latency")
+    eval_cmd.add_argument("--set", dest="case_set", choices=["fixture", "vault", "both"], default="fixture")
+    eval_cmd.add_argument("--json", action="store_true")
+    eval_cmd.add_argument("--save", action="store_true")
+    eval_cmd.add_argument("--compare", default=None)
+
     meas_cmd = sub.add_parser("measure", help="snapshot vault size, token estimates, quality, and hook status")
     meas_cmd.add_argument("--project-root", default=None)
     meas_cmd.add_argument("--home", default=None)
@@ -250,6 +261,19 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "contract":
             result = _build_contract_payload()
+        elif args.command == "eval-retrieval":
+            from .runtime.retrieval_eval import format_retrieval_eval_text, run_retrieval_eval
+
+            target_vault = args.vault if args.case_set in {"vault", "both"} else None
+            result = run_retrieval_eval(
+                target_vault,
+                case_set=args.case_set,
+                save=args.save,
+                compare=args.compare,
+            )
+            if not args.json:
+                print(format_retrieval_eval_text(result))
+                return 0
         elif args.command == "init-vault":
             from .vault import init_vault
 

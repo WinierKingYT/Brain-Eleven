@@ -1,0 +1,411 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "id": "c01",
+      "project": "ai-tv",
+      "question": "Sahne geçiş zamanlaması ve kararma eğrisi nedir?",
+      "expected": [
+        "Projeler/ai-tv/Sahne-Gecisleri.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "roblox-ui"
+      ]
+    },
+    {
+      "id": "c02",
+      "project": "ai-tv",
+      "question": "Ses mikser EBU R128 LUFS hedefi kaç?",
+      "expected": [
+        "Projeler/ai-tv/Ses-Mikser-EBU.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "roblox-ui"
+      ]
+    },
+    {
+      "id": "c03",
+      "project": "ai-tv",
+      "question": "Altyazı okunurluk ve arka plan gölgesi",
+      "expected": [
+        "Projeler/ai-tv/Altyazi-Fontu.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "roblox-ui"
+      ]
+    },
+    {
+      "id": "c04",
+      "project": "ai-tv",
+      "question": "GPU render kuyruğu bug hatası nasıl ele alınıyor?",
+      "expected": [
+        "Projeler/ai-tv/Render-Kuyrugu.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "roblox-ui"
+      ]
+    },
+    {
+      "id": "c05",
+      "project": "ai-tv",
+      "question": "Video kare cache önbellek nerede tutulur?",
+      "expected": [
+        "Projeler/ai-tv/Video-Onbellek.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "roblox-ui"
+      ]
+    },
+    {
+      "id": "c06",
+      "project": "ai-tv",
+      "question": "Kodlayıcı latency gecikme limiti kaç saniye?",
+      "expected": [
+        "Projeler/ai-tv/Zaman-Asimi-Gecikme.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "roblox-ui"
+      ]
+    },
+    {
+      "id": "c07",
+      "project": "ai-tv",
+      "question": "Sinematik LUT renk profili gece sahnesi",
+      "expected": [
+        "Projeler/ai-tv/Renk-Lut-Profili.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "roblox-ui"
+      ]
+    },
+    {
+      "id": "c08",
+      "project": "ai-tv",
+      "question": "Video kompozisyon standart kartı",
+      "expected": [
+        "Bilgi/Standartlar/video-kompozisyon/Kart.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "roblox-ui"
+      ]
+    },
+    {
+      "id": "c09",
+      "project": "roblox-ui",
+      "question": "Zıpkın mekaniği halat gerginliği ve menzil kilidi",
+      "expected": [
+        "Projeler/roblox-ui/Zipkin-Mekanigi.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "ai-tv"
+      ]
+    },
+    {
+      "id": "c10",
+      "project": "roblox-ui",
+      "question": "Envanter UI ızgara düzeni ve UIGridLayout",
+      "expected": [
+        "Projeler/roblox-ui/Envanter-Grid.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "ai-tv"
+      ]
+    },
+    {
+      "id": "c11",
+      "project": "roblox-ui",
+      "question": "Mağaza satın alma debounce kilitleme",
+      "expected": [
+        "Projeler/roblox-ui/Magaza-Butonu.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "ai-tv"
+      ]
+    },
+    {
+      "id": "c12",
+      "project": "roblox-ui",
+      "question": "TweenService animasyon gecikmesi nasıl düşürülür?",
+      "expected": [
+        "Projeler/roblox-ui/Tween-Performans.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "ai-tv"
+      ]
+    },
+    {
+      "id": "c13",
+      "project": "roblox-ui",
+      "question": "Dokunmatik tetikleme düğmesi piksel hedefi",
+      "expected": [
+        "Projeler/roblox-ui/Mobil-Dokunma.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "ai-tv"
+      ]
+    },
+    {
+      "id": "c14",
+      "project": "roblox-ui",
+      "question": "Denizaltı UI renk paleti ve vurgu rengi",
+      "expected": [
+        "Projeler/roblox-ui/Tema-Paleti.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "ai-tv"
+      ]
+    },
+    {
+      "id": "c15",
+      "project": "roblox-ui",
+      "question": "Oyun içi bug hata toast bildirimi",
+      "expected": [
+        "Projeler/roblox-ui/Hata-Bildirim-Toast.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "ai-tv"
+      ]
+    },
+    {
+      "id": "c16",
+      "project": "roblox-ui",
+      "question": "Roblox sahne UI standart kontrol kartı",
+      "expected": [
+        "Bilgi/Standartlar/roblox-sahne/Kart.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "ai-tv"
+      ]
+    },
+    {
+      "id": "c17",
+      "project": null,
+      "question": "SQLite WAL database is locked kilitleme çözümü",
+      "expected": [
+        "Bilgi/Kavramlar/SQLite-WAL-Kilitleme.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "ai-tv",
+        "roblox-ui"
+      ]
+    },
+    {
+      "id": "c18",
+      "project": "ai-tv",
+      "question": "SQLite WAL ve busy_timeout eşzamanlı yazım",
+      "expected": [
+        "Bilgi/Kavramlar/SQLite-WAL-Kilitleme.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "roblox-ui"
+      ]
+    },
+    {
+      "id": "c19",
+      "project": "roblox-ui",
+      "question": "Sonnet 4.6 model karnesi diff inceleme kuralı",
+      "expected": [
+        "Bilgi/Kavramlar/Model-Karnesi-Sonnet.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "ai-tv"
+      ]
+    },
+    {
+      "id": "c20",
+      "project": null,
+      "question": "Asenkron işlemler sıralama numarası kuyruk",
+      "expected": [
+        "Bilgi/Kavramlar/Yazim-Hatasi-Orn.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "ai-tv",
+        "roblox-ui"
+      ]
+    },
+    {
+      "id": "c21",
+      "project": null,
+      "question": "Türkçe arama önek eşleşmesi ek normalizasyonu",
+      "expected": [
+        "Bilgi/Kavramlar/Turkce-Morfoloji-Kural.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "ai-tv",
+        "roblox-ui"
+      ]
+    },
+    {
+      "id": "c22",
+      "project": null,
+      "question": "Atomik dosya değişimi intent günlüğü fsync",
+      "expected": [
+        "Bilgi/Kavramlar/Guvenli-Atomik-Yazim.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "ai-tv",
+        "roblox-ui"
+      ]
+    },
+    {
+      "id": "c23",
+      "project": "musteri-x",
+      "question": "Müşteri X fiyat stratejisi indirim matrisi",
+      "expected": [
+        "Projeler/musteri-x/Musteri-Fiyat-Stratejisi.md"
+      ],
+      "forbidden_projects": [
+        "ai-tv",
+        "roblox-ui"
+      ]
+    },
+    {
+      "id": "c24",
+      "project": "musteri-x",
+      "question": "Müşteri X e-fatura kesim otomasyonu",
+      "expected": [
+        "Projeler/musteri-x/Fatura-Otomasyonu.md"
+      ],
+      "forbidden_projects": [
+        "ai-tv",
+        "roblox-ui"
+      ]
+    },
+    {
+      "id": "c25",
+      "project": "ai-tv",
+      "question": "kurumsal önbellek stratejisi kare cache",
+      "expected": [
+        "Projeler/ai-tv/Video-Onbellek.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "roblox-ui"
+      ]
+    },
+    {
+      "id": "c26",
+      "project": "roblox-ui",
+      "question": "özel zıpkın mekaniği halat gerginliği",
+      "expected": [
+        "Projeler/roblox-ui/Zipkin-Mekanigi.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "ai-tv"
+      ]
+    },
+    {
+      "id": "s01",
+      "project": "ai-tv",
+      "question": "bu fonksiyonu düzelt lütfen",
+      "silent": true,
+      "expected": [],
+      "forbidden_projects": [
+        "musteri-x",
+        "roblox-ui"
+      ]
+    },
+    {
+      "id": "s02",
+      "project": "ai-tv",
+      "question": "merhaba nasılsın",
+      "silent": true,
+      "expected": [],
+      "forbidden_projects": [
+        "musteri-x",
+        "roblox-ui"
+      ]
+    },
+    {
+      "id": "s03",
+      "project": "roblox-ui",
+      "question": "tamam bunu yap lütfen",
+      "silent": true,
+      "expected": [],
+      "forbidden_projects": [
+        "musteri-x",
+        "ai-tv"
+      ]
+    },
+    {
+      "id": "s04",
+      "project": null,
+      "question": "please check the file now",
+      "silent": true,
+      "expected": [],
+      "forbidden_projects": [
+        "musteri-x",
+        "ai-tv",
+        "roblox-ui"
+      ]
+    },
+    {
+      "id": "s05",
+      "project": "ai-tv",
+      "question": "şunu göster bakalım",
+      "silent": true,
+      "expected": [],
+      "forbidden_projects": [
+        "musteri-x",
+        "roblox-ui"
+      ]
+    },
+    {
+      "id": "s06",
+      "project": "roblox-ui",
+      "question": "ok fix it please",
+      "silent": true,
+      "expected": [],
+      "forbidden_projects": [
+        "musteri-x",
+        "ai-tv"
+      ]
+    },
+    {
+      "id": "s07",
+      "project": null,
+      "question": "evet",
+      "silent": true,
+      "expected": [],
+      "forbidden_projects": [
+        "musteri-x",
+        "ai-tv",
+        "roblox-ui"
+      ]
+    },
+    {
+      "id": "s08",
+      "project": "ai-tv",
+      "question": "bir satır kod ekle",
+      "silent": true,
+      "expected": [],
+      "forbidden_projects": [
+        "musteri-x",
+        "roblox-ui"
+      ]
+    }
+  ]
+}

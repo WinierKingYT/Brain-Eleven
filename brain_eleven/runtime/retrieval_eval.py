@@ -1,0 +1,528 @@
+"""G18 Retrieval exam runner, owner-note parser, history tracking, and baseline gate."""
+
+from __future__ import annotations
+
+from contextlib import closing
+from datetime import datetime, timezone
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import re
+import statistics
+import time
+from typing import Any
+import uuid
+
+from brain_eleven.runtime.token_estimate import ConservativeTokenEstimator
+from brain_eleven.vault.frontmatter import extract_links, parse_note
+from brain_eleven.vault.hooks import handle_user_prompt
+from brain_eleven.vault.index import (
+    _build_target_lookup,
+    _connect,
+    _norm_rel_fold,
+    _resolve_link,
+    build_query_context,
+    index_db_path,
+    sync_vault,
+)
+from brain_eleven.vault.paths import state_dir_for_vault, validate_vault_root
+from brain_eleven.vault.search_text import normalize_turkish
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+DEFAULT_FIXTURE_VAULT = REPO_ROOT / "evals" / "retrieval" / "fixture_vault"
+DEFAULT_FIXTURE_CASES = REPO_ROOT / "evals" / "retrieval" / "fixture_cases.json"
+DEFAULT_BASELINE_PATH = REPO_ROOT / "evals" / "retrieval" / "baseline.json"
+OWNER_EXAM_REL_PATH = "Bilgi/Sınav/Hafıza-Sınavı.md"
+
+_CASE_LINE_RE = re.compile(r"^\s*[-*]\s*\[([^\]]*)\]\s*(.+?)\s*(?:→|->)\s*(.+?)\s*$")
+_INJECTED_HEADER_RE = re.compile(r"^###\s+\[\[([^\]\n]+)\]\]", re.MULTILINE)
+
+
+def _utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _p95(values: list[float]) -> float:
+    if not values:
+        return 0.0
+    ordered = sorted(values)
+    idx = min(len(ordered) - 1, max(0, math.ceil(0.95 * len(ordered)) - 1))
+    return float(ordered[idx])
+
+
+def _normalize_proj(name: str | None) -> str:
+    if not name:
+        return ""
+    folded = normalize_turkish(name.strip())
+    return "" if folded in {"genel", "global"} else folded
+
+
+def parse_owner_exam_note(
+    vault: str | Path,
+    rel_path: str = OWNER_EXAM_REL_PATH,
+) -> dict[str, Any]:
+    """Parse ``Bilgi/Sınav/Hafıza-Sınavı.md`` into active and stale retrieval cases."""
+    vault_root = validate_vault_root(vault)
+    sync_vault(vault_root)
+    exam_file = vault_root / rel_path
+    if not exam_file.is_file():
+        return {"exists": False, "path": rel_path, "cases": [], "stale_cases": []}
+
+    db_path = index_db_path(vault_root)
+    with closing(_connect(db_path)) as conn:
+        note_paths = [row["rel_path"] for row in conn.execute("SELECT rel_path FROM notes").fetchall()]
+    lookup = _build_target_lookup(note_paths, vault_root)
+
+    raw_text = exam_file.read_text(encoding="utf-8-sig", errors="replace")
+    _, body = parse_note(raw_text)
+
+    cases: list[dict[str, Any]] = []
+    stale_cases: list[dict[str, Any]] = []
+    idx = 0
+    for line_no, raw_line in enumerate(body.splitlines(), start=1):
+        match = _CASE_LINE_RE.match(raw_line)
+        if not match:
+            continue
+        idx += 1
+        raw_proj, raw_question, raw_target = match.group(1).strip(), match.group(2).strip(), match.group(3).strip()
+        if not raw_question:
+            continue
+        proj = None if normalize_turkish(raw_proj) in {"", "genel", "global"} else raw_proj
+        if raw_target.casefold() == "(sessiz)":
+            cases.append(
+                {
+                    "id": f"owner-{idx}",
+                    "line": line_no,
+                    "project": proj,
+                    "question": raw_question,
+                    "silent": True,
+                    "expected": [],
+                    "forbidden_projects": [],
+                }
+            )
+            continue
+
+        links = extract_links(None, raw_target)
+        if not links:
+            stale_cases.append(
+                {
+                    "id": f"owner-{idx}",
+                    "line": line_no,
+                    "question": raw_question,
+                    "reason": "no expected wikilink target",
+                    "raw": raw_target,
+                }
+            )
+            continue
+
+        resolved_targets: list[str] = []
+        bad_targets: list[str] = []
+        for target_raw, kind in links:
+            target_rel, status = _resolve_link(rel_path, target_raw, kind, lookup)
+            if status != "resolved" or not target_rel or not target_rel.lower().endswith(".md"):
+                bad_targets.append(f"{target_raw} ({status})")
+            elif target_rel not in resolved_targets:
+                resolved_targets.append(target_rel)
+
+        if bad_targets or not resolved_targets:
+            stale_cases.append(
+                {
+                    "id": f"owner-{idx}",
+                    "line": line_no,
+                    "question": raw_question,
+                    "reason": ", ".join(bad_targets) or "unresolved target",
+                    "raw": raw_target,
+                }
+            )
+            continue
+
+        cases.append(
+            {
+                "id": f"owner-{idx}",
+                "line": line_no,
+                "project": proj,
+                "question": raw_question,
+                "silent": False,
+                "expected": resolved_targets,
+                "forbidden_projects": [],
+            }
+        )
+
+    return {
+        "exists": True,
+        "path": rel_path,
+        "cases": cases,
+        "stale_cases": stale_cases,
+    }
+
+
+def _load_note_scope_map(vault_root: Path) -> dict[str, tuple[str, bool, bool]]:
+    """Return ``rel_path -> (project_norm, is_shared, is_project_owned)`` from SQLite index."""
+    db_path = index_db_path(vault_root)
+    scope_map: dict[str, tuple[str, bool, bool]] = {}
+    with closing(_connect(db_path)) as conn:
+        for row in conn.execute("SELECT rel_path, project, frontmatter_json FROM notes"):
+            rel = row["rel_path"]
+            note_proj = (row["project"] or "").strip()
+            proj_norm = normalize_turkish(note_proj) if note_proj else ""
+            try:
+                fm = json.loads(row["frontmatter_json"] or "{}")
+                scope_val = str(fm.get("scope") or "").strip().lower() if isinstance(fm, dict) else ""
+            except json.JSONDecodeError:
+                scope_val = ""
+            is_shared = scope_val == "shared"
+            is_project_owned = bool(proj_norm) or _norm_rel_fold(rel).startswith("projeler/")
+            if not proj_norm and _norm_rel_fold(rel).startswith("projeler/"):
+                parts = rel.split("/")
+                if len(parts) >= 2:
+                    proj_norm = normalize_turkish(parts[1])
+            scope_map[rel] = (proj_norm, is_shared, is_project_owned)
+    return scope_map
+
+
+def _is_scope_leak(
+    hit_rel: str,
+    case_proj_norm: str,
+    forbidden_norms: set[str],
+    scope_map: dict[str, tuple[str, bool, bool]],
+) -> bool:
+    info = scope_map.get(hit_rel)
+    if info is None:
+        return False
+    hit_proj_norm, is_shared, is_project_owned = info
+    if is_shared:
+        return False
+    if hit_proj_norm and hit_proj_norm in forbidden_norms:
+        return True
+    if is_project_owned:
+        if not case_proj_norm or hit_proj_norm != case_proj_norm:
+            return True
+    return False
+
+
+def _evaluate_door(
+    vault_root: Path,
+    cases: list[dict[str, Any]],
+    *,
+    door: str,
+    scope_map: dict[str, tuple[str, bool, bool]],
+    stale_count: int,
+) -> dict[str, Any]:
+    estimator = ConservativeTokenEstimator()
+    sessions_dir = state_dir_for_vault(vault_root) / "sessions"
+    run_nonce = uuid.uuid4().hex[:8]
+    temp_session_files: list[Path] = []
+
+    active_queries = 0
+    silent_total = 0
+    hit1_sum = 0
+    hit3_sum = 0
+    mrr_sum = 0.0
+    silent_clean = 0
+    scope_leaks = 0
+    tokens_list: list[float] = []
+    latencies_ms: list[float] = []
+    per_case: list[dict[str, Any]] = []
+
+    try:
+        for idx, case in enumerate(cases):
+            question = str(case["question"])
+            project = case.get("project")
+            case_proj_norm = _normalize_proj(project)
+            forbidden_norms = {_normalize_proj(p) for p in case.get("forbidden_projects") or [] if _normalize_proj(p)}
+            expected = list(case.get("expected") or [])
+            expected_fold = {_norm_rel_fold(e) for e in expected}
+            is_silent = bool(case.get("silent", False))
+
+            t0 = time.perf_counter()
+            if door == "context":
+                res = build_query_context(vault_root, question, project=project, limit=6)
+                returned_paths = [h["rel_path"] for h in res["hits"]]
+                text_out = str(res.get("text") or "")
+            elif door == "hook":
+                sid = f"eval-ret-{run_nonce}-{idx}"
+                sess_digest = hashlib.sha256(f"claude:{sid}".encode("utf-8")).hexdigest()[:24]
+                temp_session_files.append(sessions_dir / f"{sess_digest}.json")
+                cwd = str(vault_root / "Projeler" / project) if project else ""
+                res = handle_user_prompt(vault_root, {"session_id": sid, "cwd": cwd, "prompt": question})
+                text_out = str((res.get("hookSpecificOutput") or {}).get("additionalContext") or "")
+                returned_paths = []
+                for m in _INJECTED_HEADER_RE.finditer(text_out):
+                    raw_target = m.group(1).strip()
+                    rel_guess = raw_target if raw_target.lower().endswith(".md") else f"{raw_target}.md"
+                    returned_paths.append(rel_guess)
+            else:
+                raise ValueError(f"Unknown eval door: {door}")
+
+            elapsed_ms = (time.perf_counter() - t0) * 1000.0
+            latencies_ms.append(elapsed_ms)
+            toks = estimator.estimate(text_out).count if text_out else 0
+            tokens_list.append(float(toks))
+
+            case_leaks = 0
+            for rp in returned_paths:
+                if _is_scope_leak(rp, case_proj_norm, forbidden_norms, scope_map):
+                    case_leaks += 1
+            scope_leaks += case_leaks
+
+            if is_silent:
+                silent_total += 1
+                clean_silent = len(returned_paths) == 0 and not text_out.strip()
+                if clean_silent:
+                    silent_clean += 1
+                per_case.append(
+                    {
+                        "id": case.get("id", f"case-{idx+1}"),
+                        "silent": True,
+                        "clean_silent": clean_silent,
+                        "returned": returned_paths,
+                        "scope_leaks": case_leaks,
+                        "tokens": toks,
+                        "latency_ms": round(elapsed_ms, 2),
+                    }
+                )
+            else:
+                active_queries += 1
+                ranks = [
+                    pos + 1
+                    for pos, rp in enumerate(returned_paths)
+                    if _norm_rel_fold(rp) in expected_fold
+                ]
+                best_rank = min(ranks) if ranks else None
+                h1 = best_rank == 1
+                h3 = best_rank is not None and best_rank <= 3
+                rr = (1.0 / best_rank) if best_rank is not None else 0.0
+                if h1:
+                    hit1_sum += 1
+                if h3:
+                    hit3_sum += 1
+                mrr_sum += rr
+                per_case.append(
+                    {
+                        "id": case.get("id", f"case-{idx+1}"),
+                        "silent": False,
+                        "expected": expected,
+                        "returned": returned_paths[:6],
+                        "best_rank": best_rank,
+                        "scope_leaks": case_leaks,
+                        "tokens": toks,
+                        "latency_ms": round(elapsed_ms, 2),
+                    }
+                )
+    finally:
+        for sf in temp_session_files:
+            sf.unlink(missing_ok=True)
+
+    return {
+        "door": door,
+        "cases_total": len(cases),
+        "active_query_cases": active_queries,
+        "silent_cases": silent_total,
+        "stale_cases_count": stale_count,
+        "hit_at_1": round(hit1_sum / active_queries, 4) if active_queries else 0.0,
+        "hit_at_3": round(hit3_sum / active_queries, 4) if active_queries else 0.0,
+        "mrr": round(mrr_sum / active_queries, 4) if active_queries else 0.0,
+        "silence_precision": round(silent_clean / silent_total, 4) if silent_total else 1.0,
+        "scope_leaks": scope_leaks,
+        "tokens_mean": round(sum(tokens_list) / len(tokens_list), 2) if tokens_list else 0.0,
+        "tokens_p95": round(_p95(tokens_list), 2),
+        "latency_median_ms": round(statistics.median(latencies_ms), 2) if latencies_ms else 0.0,
+        "latency_p95_ms": round(_p95(latencies_ms), 2),
+        "cases": per_case,
+    }
+
+
+def evaluate_vault_cases(
+    vault: str | Path,
+    cases: list[dict[str, Any]],
+    *,
+    stale_count: int = 0,
+) -> dict[str, Any]:
+    """Run both ``context`` and ``hook`` retrieval doors on *cases* against *vault*."""
+    vault_root = validate_vault_root(vault)
+    sync_vault(vault_root)
+    scope_map = _load_note_scope_map(vault_root)
+    ctx_metrics = _evaluate_door(vault_root, cases, door="context", scope_map=scope_map, stale_count=stale_count)
+    hook_metrics = _evaluate_door(vault_root, cases, door="hook", scope_map=scope_map, stale_count=stale_count)
+    return {
+        "vault": str(vault_root),
+        "context": ctx_metrics,
+        "hook": hook_metrics,
+    }
+
+
+def _strip_case_details(door_res: dict[str, Any]) -> dict[str, Any]:
+    return {k: v for k, v in door_res.items() if k != "cases"}
+
+
+def _history_path(state_vault: Path) -> Path:
+    return state_dir_for_vault(state_vault) / "evals" / "retrieval-history.jsonl"
+
+
+def _compute_deltas(cur: dict[str, Any], prev: dict[str, Any]) -> dict[str, Any]:
+    deltas: dict[str, Any] = {}
+    for door in ("context", "hook"):
+        if door in cur and door in prev:
+            d_map: dict[str, float] = {}
+            for key in ("hit_at_1", "hit_at_3", "mrr", "silence_precision", "scope_leaks", "tokens_mean", "latency_median_ms"):
+                d_map[key] = round(float(cur[door].get(key, 0.0)) - float(prev[door].get(key, 0.0)), 4)
+            deltas[door] = d_map
+    return deltas
+
+
+def check_retrieval_gate(
+    eval_result: dict[str, Any],
+    baseline_path: Path | None = None,
+) -> list[str]:
+    """Return list of gate failure reasons against ``evals/retrieval/baseline.json``."""
+    b_path = baseline_path or DEFAULT_BASELINE_PATH
+    if not b_path.is_file():
+        return [f"Missing retrieval baseline file: {b_path}"]
+    baseline = json.loads(b_path.read_text(encoding="utf-8-sig"))
+    fixture_res = (eval_result.get("sets") or {}).get("fixture")
+    if not isinstance(fixture_res, dict):
+        return ["Missing fixture results in retrieval eval output"]
+
+    failures: list[str] = []
+    for door in ("context", "hook"):
+        cur = fixture_res.get(door) or {}
+        base = baseline.get(door) or {}
+        if int(cur.get("scope_leaks", 0)) > 0:
+            failures.append(f"{door}.scope_leaks={cur.get('scope_leaks')} (must be 0)")
+        if "hit_at_3" in base:
+            if float(cur.get("hit_at_3", 0.0)) < float(base["hit_at_3"]) - 0.02 - 1e-9:
+                failures.append(
+                    f"{door}.hit_at_3={cur.get('hit_at_3')} fell >0.02 below baseline {base['hit_at_3']}"
+                )
+        if door == "hook" and "silence_precision" in base:
+            if float(cur.get("silence_precision", 0.0)) < float(base["silence_precision"]) - 0.02 - 1e-9:
+                failures.append(
+                    f"hook.silence_precision={cur.get('silence_precision')} fell >0.02 below baseline {base['silence_precision']}"
+                )
+    return failures
+
+
+def run_retrieval_eval(
+    vault: str | Path | None = None,
+    *,
+    case_set: str = "fixture",
+    save: bool = False,
+    compare: str | None = None,
+    fixture_dir: str | Path | None = None,
+    cases_path: str | Path | None = None,
+    owner_note_rel: str = OWNER_EXAM_REL_PATH,
+) -> dict[str, Any]:
+    """Run G18 retrieval exam on ``fixture``, ``vault``, or ``both`` sets."""
+    if case_set not in {"fixture", "vault", "both"}:
+        raise ValueError("eval-retrieval --set must be 'fixture', 'vault', or 'both'")
+    if compare is not None and compare != "last":
+        raise ValueError("eval-retrieval --compare currently supports only 'last'")
+
+    sets_out: dict[str, Any] = {}
+    state_target: Path | None = None
+
+    if case_set in {"fixture", "both"}:
+        f_vault = Path(fixture_dir or DEFAULT_FIXTURE_VAULT)
+        f_cases_path = Path(cases_path or DEFAULT_FIXTURE_CASES)
+        if not f_vault.is_dir() or not f_cases_path.is_file():
+            raise FileNotFoundError("Fixture vault or fixture_cases.json not found")
+        raw_cases = json.loads(f_cases_path.read_text(encoding="utf-8-sig"))
+        f_cases = raw_cases["cases"] if isinstance(raw_cases, dict) else raw_cases
+        res_fix = evaluate_vault_cases(f_vault, f_cases, stale_count=0)
+        sets_out["fixture"] = {
+            "vault": res_fix["vault"],
+            "context": _strip_case_details(res_fix["context"]),
+            "hook": _strip_case_details(res_fix["hook"]),
+        }
+        state_target = f_vault
+
+    if case_set in {"vault", "both"}:
+        if not vault:
+            raise ValueError("--vault is required when --set includes 'vault'")
+        v_root = validate_vault_root(vault)
+        parsed = parse_owner_exam_note(v_root, rel_path=owner_note_rel)
+        res_vault = evaluate_vault_cases(v_root, parsed["cases"], stale_count=len(parsed["stale_cases"]))
+        sets_out["vault"] = {
+            "vault": res_vault["vault"],
+            "exam_note": parsed["path"],
+            "exam_exists": parsed["exists"],
+            "stale_cases": parsed["stale_cases"],
+            "context": _strip_case_details(res_vault["context"]),
+            "hook": _strip_case_details(res_vault["hook"]),
+        }
+        state_target = v_root
+
+    if vault:
+        state_target = validate_vault_root(vault)
+    assert state_target is not None
+    hist_file = _history_path(state_target)
+
+    prev_entry: dict[str, Any] | None = None
+    if hist_file.is_file():
+        lines = [ln for ln in hist_file.read_text(encoding="utf-8").splitlines() if ln.strip()]
+        for raw_ln in reversed(lines):
+            try:
+                rec = json.loads(raw_ln)
+            except json.JSONDecodeError:
+                continue
+            if rec.get("case_set") == case_set:
+                prev_entry = rec
+                break
+
+    snapshot = {
+        "at": _utc_now(),
+        "case_set": case_set,
+        "sets": sets_out,
+    }
+    if save:
+        hist_file.parent.mkdir(parents=True, exist_ok=True)
+        with open(hist_file, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(snapshot, ensure_ascii=False) + "\n")
+
+    out: dict[str, Any] = {
+        "status": "OK",
+        "case_set": case_set,
+        "sets": sets_out,
+        "saved": bool(save),
+        "history_path": str(hist_file) if save or hist_file.is_file() else None,
+    }
+
+    if compare == "last":
+        if prev_entry is None:
+            out["comparison"] = {"status": "NO_PREVIOUS_ENTRY"}
+        else:
+            comp_sets: dict[str, Any] = {}
+            for sname, sdata in sets_out.items():
+                if sname in (prev_entry.get("sets") or {}):
+                    comp_sets[sname] = _compute_deltas(sdata, prev_entry["sets"][sname])
+            out["comparison"] = {
+                "status": "OK",
+                "previous_at": prev_entry.get("at"),
+                "deltas": comp_sets,
+            }
+
+    return out
+
+
+def format_retrieval_eval_text(result: dict[str, Any]) -> str:
+    """Render concise human-readable summary of ``eval-retrieval`` output."""
+    lines = [f"Retrieval Eval ({result.get('case_set')})"]
+    for sname, sdata in (result.get("sets") or {}).items():
+        lines.append(f"\n[{sname}] {sdata.get('vault')}")
+        if sname == "vault":
+            stale = sdata.get("stale_cases") or []
+            lines.append(f"  exam: {sdata.get('exam_note')} (exists={sdata.get('exam_exists')}, stale={len(stale)})")
+        for door in ("context", "hook"):
+            m = sdata.get(door) or {}
+            lines.append(
+                f"  {door:7s}: hit@1={m.get('hit_at_1')} hit@3={m.get('hit_at_3')} mrr={m.get('mrr')} "
+                f"silence={m.get('silence_precision')} leaks={m.get('scope_leaks')} "
+                f"tok(mean/p95)={m.get('tokens_mean')}/{m.get('tokens_p95')} "
+                f"lat(med/p95)={m.get('latency_median_ms')}/{m.get('latency_p95_ms')} ms"
+            )
+    comp = result.get("comparison")
+    if isinstance(comp, dict) and comp.get("status") == "OK":
+        lines.append(f"\nCompare vs {comp.get('previous_at')}: {json.dumps(comp.get('deltas'), ensure_ascii=False)}")
+    return "\n".join(lines)
