@@ -13,6 +13,7 @@ from pathlib import Path
 import posixpath
 import re
 import sqlite3
+import time
 from typing import Any
 import unicodedata
 
@@ -24,6 +25,8 @@ from .paths import is_safe_vault_file, resolve_vault_note, state_dir_for_vault, 
 from .search_text import meaningful_tokens, normalize_turkish, token_matches, tokenize
 
 SCHEMA_VERSION = "3"
+HOOK_SYNC_INTERVAL_S = 60.0
+LAST_FULL_SYNC_FILENAME = "last_full_sync.json"
 SIMILAR_BODY_SAMPLE_CHARS = 500
 SIMILAR_TITLE_RATIO_THRESHOLD = 0.85
 SIMILAR_COMBINED_THRESHOLD = 0.60
@@ -532,7 +535,7 @@ def sync_vault(vault: str | Path, *, force: bool = False) -> dict[str, Any]:
 
     (state_dir_for_vault(vault_root) / "index-stale.marker").unlink(missing_ok=True)
 
-    return {
+    summary = {
         "status": "SYNCED",
         "added": added,
         "updated": updated,
@@ -541,6 +544,140 @@ def sync_vault(vault: str | Path, *, force: bool = False) -> dict[str, Any]:
         "total": int(total),
         "db_path": str(db_path),
     }
+    try:
+        _write_last_full_sync(vault_root, summary)
+    except OSError:
+        pass
+    return summary
+
+
+def last_full_sync_path(vault: str | Path) -> Path:
+    """Return path to out-of-vault ``last_full_sync.json`` tracking last full scan."""
+    return state_dir_for_vault(vault) / LAST_FULL_SYNC_FILENAME
+
+
+def _snapshot_dir_mtimes(vault_root: Path) -> dict[str, int]:
+    """Capture mtime_ns of vault root, top-level folders, and nested Bilgi/Projeler subdirs."""
+    mtimes: dict[str, int] = {}
+    if not vault_root.is_dir():
+        return mtimes
+    try:
+        mtimes["."] = os.lstat(vault_root).st_mtime_ns
+    except OSError:
+        return mtimes
+
+    def _scan_children(parent: Path, prefix: str, recurse_names: set[str] | None = None) -> None:
+        try:
+            with os.scandir(parent) as it:
+                entries = sorted(it, key=lambda e: e.name)
+        except OSError:
+            return
+        for entry in entries:
+            if entry.name.startswith(_SKIP_DIR_PREFIX):
+                continue
+            try:
+                if not entry.is_dir(follow_symlinks=False):
+                    continue
+                sub_path = Path(entry.path)
+                if not is_safe_vault_file(vault_root, sub_path):
+                    continue
+                rel = f"{prefix}/{entry.name}" if prefix else entry.name
+                mtimes[rel] = entry.stat(follow_symlinks=False).st_mtime_ns
+                if recurse_names and entry.name.casefold() in recurse_names:
+                    _scan_children(sub_path, rel, None)
+            except OSError:
+                continue
+
+    _scan_children(vault_root, "", {"bilgi", "projeler"})
+    return mtimes
+
+
+def _write_last_full_sync(vault_root: Path, result: dict[str, Any]) -> None:
+    target = last_full_sync_path(vault_root)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "synced_at": datetime.now(timezone.utc).isoformat(),
+        "wall_epoch": time.time(),
+        "mono_ns": time.monotonic_ns(),
+        "pid": os.getpid(),
+        "dir_mtimes": _snapshot_dir_mtimes(vault_root),
+        "result": {
+            "status": result.get("status"),
+            "added": int(result.get("added", 0)),
+            "updated": int(result.get("updated", 0)),
+            "removed": int(result.get("removed", 0)),
+            "unchanged": int(result.get("unchanged", 0)),
+            "total": int(result.get("total", 0)),
+        },
+    }
+    tmp = target.with_name(f"{target.name}.{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    tmp.replace(target)
+
+
+def read_last_full_sync(vault: str | Path) -> dict[str, Any] | None:
+    """Read ``last_full_sync.json`` safely; return ``None`` if absent or invalid."""
+    path = last_full_sync_path(vault)
+    if not path.is_file():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def should_run_hook_sync(
+    vault: str | Path,
+    *,
+    interval_s: float = HOOK_SYNC_INTERVAL_S,
+) -> tuple[bool, str]:
+    """Return ``(True, reason)`` when a hook must run full ``sync_vault``, else ``(False, 'fresh')``."""
+    vault_root = validate_vault_root(vault)
+    state_dir = state_dir_for_vault(vault_root)
+    if not index_db_path(vault_root).is_file():
+        return True, "missing_db"
+    if (state_dir / "index-stale.marker").is_file():
+        return True, "stale_marker"
+    intents_dir = state_dir / "intents"
+    if intents_dir.is_dir() and any(intents_dir.glob("*.json")):
+        return True, "pending_intents"
+
+    rec = read_last_full_sync(vault_root)
+    if rec is None:
+        return True, "no_record"
+    wall_epoch = rec.get("wall_epoch")
+    dir_mtimes = rec.get("dir_mtimes")
+    if not isinstance(wall_epoch, (int, float)) or isinstance(wall_epoch, bool) or not isinstance(dir_mtimes, dict):
+        return True, "invalid_record"
+
+    wall_elapsed = time.time() - float(wall_epoch)
+    if wall_elapsed < 0:
+        return True, "clock_skew"
+    if rec.get("pid") == os.getpid() and isinstance(rec.get("mono_ns"), int):
+        mono_elapsed = (time.monotonic_ns() - int(rec["mono_ns"])) / 1_000_000_000.0
+        if mono_elapsed < 0 or max(wall_elapsed, mono_elapsed) >= interval_s:
+            return True, "interval_expired"
+    elif wall_elapsed >= interval_s:
+        return True, "interval_expired"
+
+    if _snapshot_dir_mtimes(vault_root) != dir_mtimes:
+        return True, "dir_mtime_changed"
+    return False, "fresh"
+
+
+def sync_vault_if_needed(
+    vault: str | Path,
+    *,
+    interval_s: float = HOOK_SYNC_INTERVAL_S,
+) -> dict[str, Any]:
+    """Run ``sync_vault`` only if stale marker, dir mtime change, or interval expiry requires it."""
+    needed, reason = should_run_hook_sync(vault, interval_s=interval_s)
+    if not needed:
+        return {"status": "SKIPPED", "skipped": True, "reason": reason}
+    res = sync_vault(vault)
+    res["sync_reason"] = reason
+    return res
 
 
 def _score_candidates_from_terms(

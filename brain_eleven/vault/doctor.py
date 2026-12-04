@@ -289,7 +289,9 @@ def doctor(
         advice.append(f"Last hook recorded error ({last_hook.get('error')}); check hook payload and vault permissions.")
 
     from .embeddings import get_embed_stats
+    from .index import read_last_full_sync
 
+    last_full_sync = read_last_full_sync(vault_root) if index_ok else None
     embed_stats = get_embed_stats(vault_root, db_path=db_path)
     if embed_stats.get("config_error"):
         advice.append(f"Embedding config warning ({embed_stats['config_error']}); inspect `embed status`.")
@@ -306,7 +308,13 @@ def doctor(
         "python": {"version": sys.version.split()[0], "executable": sys.executable},
         "vault": {"path": str(vault_root), "valid": vault_ok, "missing_dirs": missing_dirs},
         "state_dir": str(state_dir),
-        "index": {"ok": index_ok, "notes_total": index_total, "db_path": str(db_path)},
+        "index": {
+            "ok": index_ok,
+            "notes_total": index_total,
+            "db_path": str(db_path),
+            "last_full_sync": last_full_sync.get("synced_at") if last_full_sync else None,
+            "last_full_sync_result": last_full_sync.get("result") if last_full_sync else None,
+        },
         "embeddings": embed_stats,
         "recovered_intents": recovered,
         "clients": clients_health,
