@@ -81,8 +81,17 @@ def task_create(
         "updated_at": now,
     }
     md_body = f"# {clean_title}\n\n{body.strip()}\n" if (body or "").strip() else f"# {clean_title}\n"
-    res = note_create(vault, rel_path, md_body, frontmatter=fm, allow_similar=True)
-    return {
+    res = note_create(vault, rel_path, md_body, frontmatter=fm, allow_similar=True, log_daily=False)
+    from .records import log_daily_activity
+
+    daily_status = log_daily_activity(
+        vault,
+        rel_path=res["path"],
+        summary=clean_title,
+        project=(project or "").strip(),
+        action="görev",
+    )
+    out: dict[str, Any] = {
         "status": "CREATED",
         "id": task_id,
         "revision": 1,
@@ -90,6 +99,9 @@ def task_create(
         "path": res["path"],
         "sha256": res["sha256"],
     }
+    if daily_status == "skipped":
+        out["daily_note"] = "skipped"
+    return out
 
 
 def _resolve_task_rel_path(vault: str | Path, task_ref: str) -> str:
@@ -192,14 +204,28 @@ def task_update(
         valid_rev = latest_rev if isinstance(latest_rev, int) and not isinstance(latest_rev, bool) else -1
         raise TaskRevisionConflictError(expected_revision, valid_rev, task_id) from exc
 
-    return {
+    new_task_status = str(updates.get("status", fm.get("status", "open")))
+    new_task_title = str(updates.get("title", fm.get("title", task_id)))
+    from .records import log_daily_activity
+
+    daily_status = log_daily_activity(
+        vault,
+        rel_path=edit_res["path"],
+        summary=new_task_title,
+        project=str(fm.get("project") or ""),
+        action=f"görev ({new_task_status})",
+    )
+    out: dict[str, Any] = {
         "status": "UPDATED",
         "id": task_id,
         "revision": expected_revision + 1,
-        "task_status": updates.get("status", fm.get("status", "open")),
+        "task_status": new_task_status,
         "path": edit_res["path"],
         "sha256": edit_res["sha256"],
     }
+    if daily_status == "skipped":
+        out["daily_note"] = "skipped"
+    return out
 
 
 def list_tasks(

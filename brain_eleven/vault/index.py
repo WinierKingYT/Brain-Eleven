@@ -626,6 +626,7 @@ def search_notes(
     project: str | None = None,
     limit: int = 8,
     include_archive: bool = False,
+    include_daily: bool = False,
     all_projects: bool = False,
     filter_stop_words: bool = False,
     min_score: float = 0.0,
@@ -709,6 +710,7 @@ def search_notes(
         project_norm = normalize_turkish(project) if project else ""
         wanted_types = {str(t).strip().lower() for t in (note_types or []) if str(t).strip()}
         wanted_tags = {normalize_turkish(str(t)) for t in (tags or []) if str(t).strip()}
+        allow_daily = include_daily or ("daily" in wanted_types)
 
         pre_scored: list[tuple[float, sqlite3.Row, str]] = []
         for row in meta_rows:
@@ -717,6 +719,8 @@ def search_notes(
             rel_path = row["rel_path"]
             rel_folded = _norm_rel_fold(rel_path)
             if not include_archive and rel_folded.startswith("arşiv/"):
+                continue
+            if not allow_daily and rel_folded.startswith("günlük/"):
                 continue
             if wanted_types and str(row["note_type"] or "").strip().lower() not in wanted_types:
                 continue
@@ -895,11 +899,14 @@ def _row_in_scope(
     project_norm: str,
     all_projects: bool,
     include_archive: bool = False,
+    include_daily: bool = False,
 ) -> bool:
     if row["visibility"] == "private" or row["validity"] == "rejected":
         return False
     rel_folded = _norm_rel_fold(row["rel_path"])
     if not include_archive and rel_folded.startswith("arşiv/"):
+        return False
+    if not include_daily and rel_folded.startswith("günlük/"):
         return False
     if all_projects:
         return True

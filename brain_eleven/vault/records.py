@@ -16,6 +16,10 @@ import shutil
 import subprocess
 import sys
 from typing import Any
+import unicodedata
+
+from brain_eleven.runtime.capture_safety import contains_any_secret
+from brain_eleven.runtime.secret_check import contains_secret
 
 from .frontmatter import parse_note, resolve_trace_id
 from .paths import is_safe_vault_file, state_dir_for_vault, validate_vault_root
@@ -23,6 +27,8 @@ from .search_text import normalize_turkish
 from .writer import (
     NoteConflictError,
     NoteExistsError,
+    _lock_by_digest,
+    _lock_digest,
     note_create,
     note_edit,
     note_read,
@@ -36,6 +42,7 @@ _URL_RE = re.compile(r"^https?://\S+$")
 _TEXT_LIMIT = 100_000
 _FILE_LIMIT = 50 * 1024 * 1024
 _SCAN_BYTES_LIMIT = 1_048_576
+_DAILY_LINE_MAX_CHARS = 160
 
 
 def _local_now() -> datetime:
@@ -71,23 +78,88 @@ def _clean_sources(sources: list[str] | None) -> list[str]:
 
 def _append_daily_line(vault_root: Path, day_str: str, line: str) -> None:
     rel_daily = f"Günlük/{day_str}.md"
-    for _ in range(5):
-        try:
-            current = note_read(vault_root, rel_daily)
-            if line in current["content"]:
-                return
-            note_edit(vault_root, rel_daily, expected_hash=current["sha256"], append=line)
-            return
-        except FileNotFoundError:
+    with _lock_by_digest(vault_root, _lock_digest(f"__daily__/{rel_daily}"), label=f"daily:{rel_daily}", timeout=30.0):
+        for _ in range(10):
             try:
-                fm = {"title": f"Günlük {day_str}", "type": "daily", "date": day_str}
-                note_create(vault_root, rel_daily, f"# Günlük — {day_str}\n\n{line}\n", frontmatter=fm, allow_similar=True)
+                current = note_read(vault_root, rel_daily)
+                if line in current["content"]:
+                    return
+                note_edit(vault_root, rel_daily, expected_hash=current["sha256"], append=line)
                 return
-            except NoteExistsError:
+            except FileNotFoundError:
+                try:
+                    fm = {"title": f"Günlük {day_str}", "type": "daily", "date": day_str}
+                    note_create(
+                        vault_root,
+                        rel_daily,
+                        f"# Günlük — {day_str}\n\n{line}\n",
+                        frontmatter=fm,
+                        allow_similar=True,
+                        log_daily=False,
+                    )
+                    return
+                except NoteExistsError:
+                    continue
+            except NoteConflictError:
                 continue
-        except NoteConflictError:
-            continue
     raise RuntimeError(f"Could not append daily line to {rel_daily} due to concurrent edits")
+
+
+def format_daily_line(
+    time_str: str,
+    project: str,
+    action: str,
+    summary: str,
+    rel_path: str,
+    trace_id: str | None = None,
+) -> str:
+    """Format a <=160-char daily log entry preserving link and optional trace suffix."""
+    proj_label = (project or "").strip() or "Genel"
+    link_target = rel_path.replace("\\", "/").removesuffix(".md")
+    clean_sum = " ".join((summary or "").split()).strip()
+    if contains_secret(clean_sum) or contains_any_secret(clean_sum):
+        clean_sum = "[gizli]"
+    prefix = f"{action.strip()}: " if (action or "").strip() else ""
+    head = f"- {time_str} [{proj_label}] {prefix}"
+    trace_part = f" · trace {trace_id}" if (trace_id or "").strip() else ""
+    tail = f" ([[{link_target}]]){trace_part}"
+    avail = _DAILY_LINE_MAX_CHARS - len(head) - len(tail)
+    if len(clean_sum) > avail:
+        if avail >= 4:
+            clean_sum = clean_sum[: avail - 1].rstrip() + "…"
+        elif avail >= 1:
+            clean_sum = clean_sum[:avail].rstrip()
+        else:
+            clean_sum = ""
+    return f"{head}{clean_sum}{tail}"
+
+
+def log_daily_activity(
+    vault: str | Path,
+    *,
+    rel_path: str,
+    summary: str,
+    project: str = "",
+    action: str = "",
+    trace_id: str | None = None,
+    now: datetime | None = None,
+) -> str:
+    """Append a fail-open daily line to ``Günlük/YYYY-MM-DD.md``; return 'ok' or 'skipped'."""
+    folded = unicodedata.normalize("NFC", rel_path.replace("\\", "/").strip()).casefold()
+    if folded.startswith(("günlük/", "arşiv/")):
+        return "ok"
+    if folded.startswith("sonuçlar/") and (action or "").strip() != "":
+        return "ok"
+    vault_root = validate_vault_root(vault)
+    cur = now if now is not None else _local_now()
+    day_str = cur.strftime("%Y-%m-%d")
+    time_str = cur.strftime("%H:%M")
+    line = format_daily_line(time_str, project, action, summary, rel_path, trace_id=trace_id)
+    try:
+        _append_daily_line(vault_root, day_str, line)
+        return "ok"
+    except Exception:
+        return "skipped"
 
 
 def write_receipt(
@@ -150,15 +222,24 @@ def write_receipt(
         for existing in results_dir.glob(f"*-{short_id}.md"):
             if is_safe_vault_file(vault_root, existing):
                 existing_rel = f"Sonuçlar/{existing.name}"
-                link_target = existing_rel.removesuffix(".md")
-                daily_entry = f"- {time_str} [{clean_project or 'Genel'}] {clean_summary} ([[{link_target}]])"
-                _append_daily_line(vault_root, day_str, daily_entry)
-                return {
+                daily_status = log_daily_activity(
+                    vault_root,
+                    rel_path=existing_rel,
+                    summary=clean_summary,
+                    project=clean_project,
+                    action="",
+                    trace_id=clean_trace_id or None,
+                    now=now_local,
+                )
+                dup_res: dict[str, Any] = {
                     "status": "DUPLICATE",
                     "id": short_id,
                     "created": False,
                     "path": existing_rel,
                 }
+                if daily_status == "skipped":
+                    dup_res["daily_note"] = "skipped"
+                return dup_res
 
     proj_slug = _slug(clean_project or "genel", limit=24)
     rel_path = f"Sonuçlar/{day_str}-{proj_slug}-{short_id}.md"
@@ -185,7 +266,14 @@ def write_receipt(
         body_lines.extend(["", "**Kaynaklar:** " + ", ".join(clean_sources)])
 
     try:
-        res = note_create(vault_root, rel_path, "\n".join(body_lines) + "\n", frontmatter=fm, allow_similar=True)
+        res = note_create(
+            vault_root,
+            rel_path,
+            "\n".join(body_lines) + "\n",
+            frontmatter=fm,
+            allow_similar=True,
+            log_daily=False,
+        )
     except NoteExistsError:
         dup: dict[str, Any] = {
             "status": "DUPLICATE",
@@ -197,9 +285,15 @@ def write_receipt(
             dup["event_id"] = clean_event_id
         return dup
 
-    link_target = rel_path.removesuffix(".md")
-    daily_entry = f"- {time_str} [{clean_project or 'Genel'}] {clean_summary} ([[{link_target}]])"
-    _append_daily_line(vault_root, day_str, daily_entry)
+    daily_status = log_daily_activity(
+        vault_root,
+        rel_path=res["path"],
+        summary=clean_summary,
+        project=clean_project,
+        action="",
+        trace_id=clean_trace_id or None,
+        now=now_local,
+    )
 
     out: dict[str, Any] = {
         "status": "CREATED",
@@ -212,6 +306,8 @@ def write_receipt(
         out["event_id"] = clean_event_id
     if clean_trace_id:
         out["trace_id"] = clean_trace_id
+    if daily_status == "skipped":
+        out["daily_note"] = "skipped"
     return out
 
 
@@ -241,7 +337,8 @@ def write_learning(
     slug = _slug(clean_title, limit=48)
     title_hash = hashlib.sha256(normalize_turkish(clean_title).encode("utf-8")).hexdigest()[:6]
     rel_path = f"Bilgi/Kavramlar/{slug}.md"
-    now_iso = _local_now().isoformat(timespec="seconds")
+    now_local = _local_now()
+    now_iso = now_local.isoformat(timespec="seconds")
     clean_tags = [t.strip() for t in (tags or []) if t and t.strip()]
 
     for _ in range(5):
@@ -273,9 +370,20 @@ def write_learning(
                 append=section,
                 frontmatter_updates=updates,
             )
+            daily_status = log_daily_activity(
+                vault_root,
+                rel_path=res["path"],
+                summary=clean_title,
+                project=(project or "").strip(),
+                action="ders",
+                trace_id=clean_trace_id,
+                now=now_local,
+            )
             out_upd: dict[str, Any] = {"status": "UPDATED", "path": res["path"], "sha256": res["sha256"]}
             if clean_trace_id:
                 out_upd["trace_id"] = clean_trace_id
+            if daily_status == "skipped":
+                out_upd["daily_note"] = "skipped"
             return out_upd
         except FileNotFoundError:
             fm: dict[str, Any] = {
@@ -296,14 +404,32 @@ def write_learning(
             if source:
                 body += f"\n- Kaynak: {source}\n"
             try:
-                res = note_create(vault_root, rel_path, body, frontmatter=fm, allow_similar=allow_similar)
+                res = note_create(
+                    vault_root,
+                    rel_path,
+                    body,
+                    frontmatter=fm,
+                    allow_similar=allow_similar,
+                    log_daily=False,
+                )
                 if res.get("status") == "SIMILAR_EXISTS":
                     return res
+                daily_status = log_daily_activity(
+                    vault_root,
+                    rel_path=res["path"],
+                    summary=clean_title,
+                    project=(project or "").strip(),
+                    action="ders",
+                    trace_id=clean_trace_id,
+                    now=now_local,
+                )
                 out_new: dict[str, Any] = {"status": "CREATED", "path": res["path"], "sha256": res["sha256"]}
                 if res.get("similar_to"):
                     out_new["similar_to"] = res["similar_to"]
                 if clean_trace_id:
                     out_new["trace_id"] = clean_trace_id
+                if daily_status == "skipped":
+                    out_new["daily_note"] = "skipped"
                 return out_new
             except NoteExistsError:
                 continue
@@ -578,7 +704,7 @@ def vault_yakala(
                 suffix = "" if counter == 1 else f"-{counter}"
                 rel_path = f"Gelen/{stem}{suffix}.md"
                 try:
-                    res = note_create(vault_root, rel_path, body, frontmatter=fm, allow_similar=True)
+                    res = note_create(vault_root, rel_path, body, frontmatter=fm, allow_similar=True, log_daily=False)
                     return {"status": "CAPTURED", "item": Path(res["path"]).name, "path": res["path"]}
                 except NoteExistsError:
                     continue

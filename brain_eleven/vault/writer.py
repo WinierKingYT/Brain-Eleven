@@ -27,7 +27,7 @@ from brain_eleven.runtime.capture_safety import contains_any_secret
 from brain_eleven.runtime.path_safety import is_reparse_or_symlink
 from brain_eleven.runtime.secret_check import contains_secret
 
-from .frontmatter import extract_title, parse_note, render_note
+from .frontmatter import extract_title, parse_note, render_note, validate_trace_id
 from .index import _is_similarity_eligible, _norm_rel_fold, find_similar_notes, update_note_in_index
 from .paths import is_safe_vault_file, resolve_vault_note, state_dir_for_vault, validate_vault_root
 
@@ -469,6 +469,7 @@ def note_create(
     *,
     frontmatter: dict[str, Any] | None = None,
     allow_similar: bool = False,
+    log_daily: bool = True,
 ) -> dict[str, Any]:
     """Atomically create a new note inside *vault* with lock, intent log, and secret check."""
     vault_root = validate_vault_root(vault)
@@ -541,6 +542,33 @@ def note_create(
         res["similar_to"] = similar_links
     if index_stale:
         res["index_stale"] = True
+
+    if log_daily:
+        folded = _norm_rel_fold(clean_rel)
+        skip_daily = folded.startswith(("günlük/", "sonuçlar/", "arşiv/", "companion/", "gelen/")) or (
+            folded.startswith("projeler/") and folded.endswith(("/last-session.md", "/threads.md", "/harita.md"))
+        )
+        if not skip_daily:
+            from .records import log_daily_activity
+
+            raw_trace = str(eff_fm.get("trace_id") or "").strip()
+            valid_trace: str | None = None
+            if raw_trace:
+                try:
+                    valid_trace = validate_trace_id(raw_trace)
+                except ValueError:
+                    valid_trace = None
+            note_title = extract_title(clean_rel, eff_fm, eff_body)
+            daily_status = log_daily_activity(
+                vault_root,
+                rel_path=clean_rel,
+                summary=note_title,
+                project=note_project,
+                action="not",
+                trace_id=valid_trace,
+            )
+            if daily_status == "skipped":
+                res["daily_note"] = "skipped"
     return res
 
 
