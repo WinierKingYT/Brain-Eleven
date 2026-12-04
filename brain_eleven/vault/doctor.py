@@ -126,7 +126,13 @@ def _scan_note_quality(vault_root: Path, db_path: Path) -> dict[str, Any]:
     }
 
 
-def doctor(vault: str | Path, *, home: str | Path | None = None, fix: bool = False) -> dict[str, Any]:
+def doctor(
+    vault: str | Path,
+    *,
+    home: str | Path | None = None,
+    fix: bool = False,
+    fix_tags: bool = False,
+) -> dict[str, Any]:
     """Run full v2 health check over vault layout, SQLite index, quality, and Claude hooks/skills."""
     from brain_eleven.runtime.install import SKILLS, client_file_state, client_paths
 
@@ -145,6 +151,7 @@ def doctor(vault: str | Path, *, home: str | Path | None = None, fix: bool = Fal
     index_ok = False
     index_total = 0
     maps_regenerated: dict[str, Any] | None = None
+    tags_fixed: dict[str, Any] | None = None
     db_path = index_db_path(vault_root)
     if vault_exists:
         try:
@@ -154,6 +161,11 @@ def doctor(vault: str | Path, *, home: str | Path | None = None, fix: bool = Fal
             index_total = int(sync_res["total"])
         except Exception as exc:
             advice.append(f"SQLite index sync failed ({type(exc).__name__}); try deleting {db_path} and running `sync`.")
+        if fix_tags and index_ok:
+            from .tags import fix_vault_tags
+
+            tags_fixed = fix_vault_tags(vault_root)
+            index_total = int(sync_vault(vault_root)["total"])
         if fix and index_ok:
             from .project_map import generate_all_project_maps
 
@@ -165,6 +177,16 @@ def doctor(vault: str | Path, *, home: str | Path | None = None, fix: bool = Fal
         if index_ok
         else {"broken_links": [], "unresolved_links": [], "ambiguous_links": [], "stale_drafts": [], "conflicts": []}
     )
+    unknown_tags: list[dict[str, Any]] = []
+    if index_ok:
+        from .tags import list_tags
+
+        tag_info = list_tags(vault_root)
+        unknown_tags = tag_info["unknown"]
+        if unknown_tags and tag_info["dictionary_exists"] and tag_info["canonical"]:
+            advice.append(
+                f"{len(unknown_tags)} unknown/non-canonical tag(s) detected; review `tags` or run `doctor --fix-tags`."
+            )
     if quality["unresolved_links"]:
         advice.append(
             f"{len(quality['unresolved_links'])} unresolved [[wikilink]](s) detected; update or repair target notes."
@@ -275,9 +297,13 @@ def doctor(vault: str | Path, *, home: str | Path | None = None, fix: bool = Fal
             "stale_drafts": quality["stale_drafts"],
             "conflicts": quality["conflicts"],
             "oversized_companion": oversized_companion,
+            "unknown_tags": unknown_tags[:20],
+            "unknown_tags_count": len(unknown_tags),
         },
         "advice": advice,
     }
     if maps_regenerated is not None:
         result["maps_regenerated"] = maps_regenerated
+    if tags_fixed is not None:
+        result["tags_fixed"] = tags_fixed
     return result

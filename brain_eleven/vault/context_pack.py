@@ -157,7 +157,13 @@ def build_context_pack(
     proj_clean = project.strip() if isinstance(project, str) and project.strip() else None
     project_norm = normalize_turkish(proj_clean) if proj_clean else ""
     wanted_types = {str(t).strip().lower() for t in (note_types or []) if str(t).strip()}
-    wanted_tags = {normalize_turkish(str(t)) for t in (tags or []) if str(t).strip()}
+    wanted_tags: set[str] = set()
+    tag_dict_data: dict[str, Any] | None = None
+    if tags:
+        from .tags import canonicalize_tags, load_tag_dictionary
+
+        tag_dict_data = load_tag_dictionary(vault_root)
+        wanted_tags = set(canonicalize_tags(vault_root, tags, dict_data=tag_dict_data))
 
     db_path = index_db_path(vault_root)
     with closing(_connect(db_path)) as conn:
@@ -185,8 +191,17 @@ def build_context_pack(
             return False
         if wanted_types and str(row["note_type"] or "").strip().lower() not in wanted_types:
             return False
-        if wanted_tags and not wanted_tags.issubset(_extract_tags(row)):
-            return False
+        if wanted_tags:
+            assert tag_dict_data is not None
+            from .tags import canonicalize_tags
+
+            try:
+                raw_tags = json.loads(row["tags_json"] or "[]")
+            except json.JSONDecodeError:
+                raw_tags = []
+            note_tags = set(canonicalize_tags(vault_root, raw_tags, dict_data=tag_dict_data))
+            if not wanted_tags.issubset(note_tags):
+                return False
         return True
 
     # 1. Section 'rules': Companion/Kurallar.md, Projeler/<p>/Kurallar.md, pin: true notes

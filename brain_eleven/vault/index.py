@@ -709,7 +709,13 @@ def search_notes(
 
         project_norm = normalize_turkish(project) if project else ""
         wanted_types = {str(t).strip().lower() for t in (note_types or []) if str(t).strip()}
-        wanted_tags = {normalize_turkish(str(t)) for t in (tags or []) if str(t).strip()}
+        wanted_tags: set[str] = set()
+        tag_dict_data: dict[str, Any] | None = None
+        if tags:
+            from .tags import canonicalize_tags, load_tag_dictionary
+
+            tag_dict_data = load_tag_dictionary(vault_root)
+            wanted_tags = set(canonicalize_tags(vault_root, tags, dict_data=tag_dict_data))
         allow_daily = include_daily or ("daily" in wanted_types)
 
         pre_scored: list[tuple[float, sqlite3.Row, str]] = []
@@ -727,7 +733,10 @@ def search_notes(
             if wanted_tags:
                 try:
                     raw_tags = json.loads(row["tags_json"] or "[]")
-                    note_tags = {normalize_turkish(str(t)) for t in raw_tags if str(t).strip()}
+                    assert tag_dict_data is not None
+                    from .tags import canonicalize_tags
+
+                    note_tags = set(canonicalize_tags(vault_root, raw_tags, dict_data=tag_dict_data))
                 except json.JSONDecodeError:
                     note_tags = set()
                 if not wanted_tags.issubset(note_tags):

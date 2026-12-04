@@ -55,6 +55,15 @@ STARTER_NOTES: dict[str, str] = {
         "Projelerden bağımsız öğrenilen genel kavramlar (`Bilgi/Kavramlar/`), "
         "bağlantılar (`Bilgi/Bağlantılar/`) ve standartlar (`Bilgi/Standartlar/`).\n"
     ),
+    "Bilgi/Etiketler.md": (
+        "---\n"
+        "title: Etiket Sözlüğü\n"
+        "type: tag_dictionary\n"
+        "visibility: public\n"
+        "---\n\n"
+        "# Etiket Sözlüğü\n\n"
+        "<!-- Örnek biçim (her satırda bir kanonik etiket): - oyun ← game, games, oyunlar -->\n"
+    ),
 }
 
 
