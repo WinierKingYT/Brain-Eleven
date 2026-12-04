@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections import Counter
 from contextlib import closing
 from datetime import datetime, timezone
+from difflib import SequenceMatcher
 import hashlib
 import json
 import os
@@ -23,6 +24,10 @@ from .paths import is_safe_vault_file, resolve_vault_note, state_dir_for_vault, 
 from .search_text import meaningful_tokens, normalize_turkish, token_matches, tokenize
 
 SCHEMA_VERSION = "3"
+SIMILAR_BODY_SAMPLE_CHARS = 500
+SIMILAR_TITLE_RATIO_THRESHOLD = 0.85
+SIMILAR_COMBINED_THRESHOLD = 0.60
+SIMILAR_MIN_SHARED_TOKENS = 2
 _SKIP_DIR_PREFIX = "."
 _SQL_CHUNK = 500
 _PEM_BEGIN = re.compile(r"-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----")
@@ -1123,3 +1128,178 @@ def build_query_context(
         "hits": selected,
         "text": text,
     }
+
+
+def _norm_title_cmp(text: str) -> str:
+    return " ".join(re.split(r"[\s_\-]+", normalize_turkish(text or "").strip())).strip()
+
+
+def _is_similarity_eligible(rel_path: str, note_type: str) -> bool:
+    folded = _norm_rel_fold(rel_path)
+    if folded.startswith(("arşiv/", "günlük/", "sonuçlar/", "companion/", "görevler/", "gelen/")):
+        return False
+    if folded.startswith("projeler/") and folded.endswith(("/last-session.md", "/threads.md", "/harita.md")):
+        return False
+    if (note_type or "").strip().lower() == "standard_log":
+        return False
+    return True
+
+
+def find_similar_notes(
+    vault: str | Path,
+    title: str,
+    content: str = "",
+    *,
+    project: str = "",
+    rel_path: str = "",
+    limit: int = 3,
+) -> list[dict[str, Any]]:
+    """Find similar notes inside the same G2 project scope before creating a duplicate."""
+    if limit <= 0:
+        return []
+    vault_root = validate_vault_root(vault)
+    db_path = index_db_path(vault_root)
+    stale_marker = state_dir_for_vault(vault_root) / "index-stale.marker"
+    if not db_path.is_file() or stale_marker.is_file():
+        sync_vault(vault_root)
+
+    norm_title = _norm_title_cmp(title)
+    sample_body = (content or "")[:SIMILAR_BODY_SAMPLE_CHARS]
+    sample_text = f"{title or ''} {sample_body}".strip()
+    sample_tokens = list(dict.fromkeys(meaningful_tokens(sample_text)))
+    if not norm_title and not sample_tokens:
+        return []
+
+    self_fold = _norm_rel_fold(rel_path) if rel_path else ""
+    project_norm = normalize_turkish(project) if project else ""
+
+    conn = _connect(db_path)
+    try:
+        if _ensure_schema(conn, vault_root):
+            conn.close()
+            sync_vault(vault_root, force=True)
+            conn = _connect(db_path)
+
+        # 1. Exact or high-similarity title scan over lightweight metadata rows
+        title_cands: dict[str, float] = {}
+        if norm_title:
+            t_len = len(norm_title)
+            for row in conn.execute(
+                "SELECT rel_path, title, note_type, project, validity, visibility, frontmatter_json FROM notes"
+            ):
+                cand_rel = row["rel_path"]
+                if self_fold and _norm_rel_fold(cand_rel) == self_fold:
+                    continue
+                if not _is_similarity_eligible(cand_rel, row["note_type"]):
+                    continue
+                if not _row_in_scope(row, project_norm=project_norm, all_projects=False):
+                    continue
+                cand_norm = _norm_title_cmp(row["title"])
+                if not cand_norm:
+                    continue
+                if cand_norm == norm_title:
+                    title_cands[cand_rel] = 1.0
+                    continue
+                c_len = len(cand_norm)
+                if min(t_len, c_len) / max(t_len, c_len) >= SIMILAR_TITLE_RATIO_THRESHOLD:
+                    ratio = SequenceMatcher(None, norm_title, cand_norm).ratio()
+                    if ratio >= SIMILAR_TITLE_RATIO_THRESHOLD:
+                        title_cands[cand_rel] = ratio
+
+        # 2. Token overlap shortlist via note_terms index
+        token_shortlist: list[str] = []
+        if sample_tokens:
+            term_summary = _score_candidates_from_terms(conn, sample_tokens)
+            if term_summary:
+                ranked = sorted(term_summary.items(), key=lambda kv: (-kv[1][0], kv[0]))
+                token_shortlist = [p for p, _ in ranked[:60]]
+
+        fetch_paths = list(dict.fromkeys([*title_cands.keys(), *token_shortlist]))
+        if not fetch_paths:
+            return []
+
+        rows_by_path: list[sqlite3.Row] = []
+        for start in range(0, len(fetch_paths), _SQL_CHUNK):
+            batch = fetch_paths[start : start + _SQL_CHUNK]
+            placeholders = ",".join("?" for _ in batch)
+            rows_by_path.extend(
+                conn.execute(
+                    f"""
+                    SELECT rel_path, sha256, title, note_type, project, validity,
+                           visibility, frontmatter_json, body
+                    FROM notes
+                    WHERE rel_path IN ({placeholders})
+                    """,
+                    batch,
+                ).fetchall()
+            )
+    finally:
+        conn.close()
+
+    q_set = set(sample_tokens)
+    scored: list[tuple[float, dict[str, Any]]] = []
+    for row in rows_by_path:
+        cand_rel = row["rel_path"]
+        if self_fold and _norm_rel_fold(cand_rel) == self_fold:
+            continue
+        if not _is_similarity_eligible(cand_rel, row["note_type"]):
+            continue
+        if not _row_in_scope(row, project_norm=project_norm, all_projects=False):
+            continue
+
+        cand_title = _safe_meta(row["title"])
+        cand_norm = _norm_title_cmp(cand_title)
+        score = title_cands.get(cand_rel, 0.0)
+        if score < 1.0 and norm_title and cand_norm:
+            title_sim = SequenceMatcher(None, norm_title, cand_norm).ratio()
+        else:
+            title_sim = score
+
+        if score < SIMILAR_TITLE_RATIO_THRESHOLD and q_set:
+            cand_sample = f"{cand_title} {(row['body'] or '')[:SIMILAR_BODY_SAMPLE_CHARS]}"
+            cand_set = set(meaningful_tokens(cand_sample))
+            shared = len(q_set & cand_set)
+            if shared >= SIMILAR_MIN_SHARED_TOKENS and cand_set:
+                jaccard = shared / len(q_set | cand_set)
+                combined = 0.45 * title_sim + 0.55 * jaccard
+                if combined >= SIMILAR_COMBINED_THRESHOLD:
+                    score = max(score, combined)
+
+        if score >= SIMILAR_TITLE_RATIO_THRESHOLD or (
+            score >= SIMILAR_COMBINED_THRESHOLD and title_cands.get(cand_rel, 0.0) == 0.0
+        ):
+            scored.append(
+                (
+                    score,
+                    {
+                        "rel_path": cand_rel,
+                        "title": cand_title,
+                        "score": round(score, 3),
+                        "sha256": row["sha256"],
+                    },
+                )
+            )
+        elif cand_rel in title_cands:
+            scored.append(
+                (
+                    score,
+                    {
+                        "rel_path": cand_rel,
+                        "title": cand_title,
+                        "score": round(score, 3),
+                        "sha256": row["sha256"],
+                    },
+                )
+            )
+
+    scored.sort(key=lambda item: (-item[0], item[1]["rel_path"]))
+    deduped: list[dict[str, Any]] = []
+    seen_out: set[str] = set()
+    for _, item in scored:
+        if item["rel_path"] in seen_out:
+            continue
+        seen_out.add(item["rel_path"])
+        deduped.append(item)
+        if len(deduped) >= limit:
+            break
+    return deduped

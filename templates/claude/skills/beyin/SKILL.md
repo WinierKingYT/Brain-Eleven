@@ -54,7 +54,9 @@ her zaman aşağıdaki kilitli ve hash kontrollü CLI komutlarını kullan:
 5. **Genel bilgi (`Bilgi/Kavramlar/`, `Bilgi/Bağlantılar/`, `Bilgi/index.md`):**
    Projeden bağımsız, başka projelerde de işine yarayacak desenleri
    `Bilgi/Kavramlar/<konu>.md` altına yaz; henüz taslak öğrenimler için
-   `learn` komutunu kullan.
+   `learn` komutunu kullan. `note-create` veya `learn` çıktısı `SIMILAR_EXISTS`
+   döndürürse aynı konuda ikinci not açma: aday notu `note-read` + `note-edit`
+   ile güncelle; konu gerçekten farklıysa `--new` bayrağıyla yeni notu aç.
 6. **İş sonucu (`receipt`):**
    Anlamlı bir iş bittiğinde (`PR açıldı`, `hata çözüldü`, `aşama bitti`)
    `receipt` çalıştır. Kaynaklarda göreli yol, URL, commit id veya `#numara`

@@ -81,7 +81,7 @@ def task_create(
         "updated_at": now,
     }
     md_body = f"# {clean_title}\n\n{body.strip()}\n" if (body or "").strip() else f"# {clean_title}\n"
-    res = note_create(vault, rel_path, md_body, frontmatter=fm)
+    res = note_create(vault, rel_path, md_body, frontmatter=fm, allow_similar=True)
     return {
         "status": "CREATED",
         "id": task_id,

@@ -20,7 +20,7 @@ from .hooks import (
     get_model_cards_text,
     resolve_project_label,
 )
-from .index import build_match_excerpt, build_query_context, get_note_links, search_notes, sync_vault
+from .index import build_match_excerpt, build_query_context, find_similar_notes, get_note_links, search_notes, sync_vault
 from .init_vault import ensure_project_companion_files, init_vault
 from .paths import (
     VAULT_DIRS,
@@ -71,6 +71,7 @@ __all__ = [
     "extract_links",
     "extract_title",
     "extract_wikilinks",
+    "find_similar_notes",
     "get_default_vault",
     "get_model_cards_text",
     "get_note_links",
