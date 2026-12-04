@@ -693,6 +693,10 @@ def handle_user_prompt(vault: str | Path, payload: dict[str, Any], *, client: st
     blocks: list[str] = []
     used = len(header_prefix)
 
+    from .synonyms import expand_query_tokens
+
+    weighted_m, _ = expand_query_tokens(m_tokens, vault=vault_root)
+    excerpt_tokens = [tok for tok, _, _ in weighted_m] if weighted_m else m_tokens
     for hit in hits:
         if len(blocks) >= 3:
             break
@@ -700,7 +704,7 @@ def handle_user_prompt(vault: str | Path, payload: dict[str, Any], *, client: st
         sha = hit["sha256"]
         if injected.get(rel_path) == sha:
             continue
-        excerpt = build_match_excerpt(hit["body"], m_tokens, max_chars=700)
+        excerpt = build_match_excerpt(hit["body"], excerpt_tokens, max_chars=700)
         if not excerpt:
             continue
         link_target = re.sub(r"\.md$", "", rel_path, flags=re.IGNORECASE)
