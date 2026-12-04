@@ -1,0 +1,186 @@
+"""Tests for G20: deterministic token-budgeted context-pack, dedup, sentence cuts, scope, MCP, and eval."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+
+import pytest
+
+from brain_eleven.__main__ import main
+from brain_eleven.runtime.retrieval_eval import check_retrieval_gate
+from brain_eleven.vault import build_context_pack, init_vault, note_create, standard_init
+
+
+@pytest.fixture(autouse=True)
+def isolated_state(tmp_path, monkeypatch):
+    monkeypatch.setenv("BRAIN_ELEVEN_STATE_DIR", str(tmp_path / "b11_state"))
+    monkeypatch.delenv("BRAIN_ELEVEN_DEFAULT_VAULT", raising=False)
+    monkeypatch.delenv("ORCHESTRA_TRACE_ID", raising=False)
+
+
+def test_g20_section_order_budget_dedup_sentence_cut_determinism_and_scope(tmp_path, capsys):
+    vault = tmp_path / "kasa"
+    init_vault(vault)
+
+    # Rules (pin + Kurallar)
+    note_create(
+        vault,
+        "Projeler/Alpha/Kurallar.md",
+        "# Kurallar\n\n- Her zaman güvenli kilitli yazım kullan. [[BagliNot]]\n",
+        frontmatter={"title": "Alpha Kuralları", "project": "Alpha", "type": "rules"},
+    )
+    note_create(
+        vault,
+        "Projeler/Alpha/SabitNot.md",
+        "# Sabit Kural Notu\n\nZıpkın halatı gerginliği sabittir. Bağlı karar: [[BagliNot]].",
+        frontmatter={"title": "Sabit Kural Notu", "project": "Alpha", "type": "decision", "pin": True},
+    )
+
+    # Standard
+    standard_init(vault, "Zıpkın UI", domain="roblox", project="Alpha", summary="Zıpkın nişan arayüzü kartı.")
+
+    # Model card + Linked note (duplicate sha256 vs second copy tested via content)
+    note_create(
+        vault,
+        "Bilgi/Kavramlar/Model-Sonnet.md",
+        "# Model Karnesi: Sonnet\n\nZıpkın kodunda testleri koşturmadan tamam deme.",
+        frontmatter={"title": "Model Karnesi: Sonnet", "type": "model_card", "scope": "shared"},
+    )
+    shared_body = "# Bağlı Kavram\n\nZıpkın fizik motoru ilk cümle burada biter. İkinci cümle ek ayrıntıdır."
+    note_create(
+        vault,
+        "Bilgi/Kavramlar/BagliNot.md",
+        shared_body,
+        frontmatter={"title": "Bağlı Kavram", "type": "learning", "scope": "shared"},
+    )
+    # Identical sha256 note under another path -> must be deduplicated by sha256!
+    note_create(
+        vault,
+        "Bilgi/Kavramlar/BagliNotKopya.md",
+        shared_body,
+        frontmatter={"title": "Bağlı Kavram", "type": "learning", "scope": "shared"},
+        allow_similar=True,
+    )
+
+    # Knowledge decisions: older vs newer with equal score -> newer comes first; plus big filler notes to force omitted
+    note_create(
+        vault,
+        "Projeler/Alpha/KararEski.md",
+        "# Zıpkın Eski Karar\n\nzıpkın halat menzili hesabı eski sürüm.",
+        frontmatter={"title": "Zıpkın Eski Karar", "project": "Alpha", "type": "decision", "updated_at": "2026-11-01T10:00:00"},
+    )
+    note_create(
+        vault,
+        "Projeler/Alpha/KararYeni.md",
+        "# Zıpkın Yeni Karar\n\nzıpkın halat menzili hesabı yeni sürüm.",
+        frontmatter={"title": "Zıpkın Yeni Karar", "project": "Alpha", "type": "decision", "updated_at": "2026-12-04T10:00:00"},
+        allow_similar=True,
+    )
+    long_sentences = " ".join(f"Zıpkın optimizasyon cümlesi {i}." for i in range(1, 80))
+    for k in range(4):
+        note_create(
+            vault,
+            f"Projeler/Alpha/Detay-{k}.md",
+            f"# Zıpkın Detay {k}\n\n{long_sentences}",
+            frontmatter={"title": f"Zıpkın Detay {k}", "project": "Alpha", "type": "learning", "updated_at": f"2026-12-03T0{k}:00:00"},
+            allow_similar=True,
+        )
+
+    # Compilation covering KararEski -> prefers compilation and suppresses covered lesson/note
+    note_create(
+        vault,
+        "Bilgi/Derlemeler/ZipkinDerleme.md",
+        "# Zıpkın Derlemesi\n\nzıpkın halat menzili hesabı özet kontrol listesi.",
+        frontmatter={
+            "title": "Zıpkın Derlemesi",
+            "type": "compilation",
+            "project": "Alpha",
+            "sources": ["[[Projeler/Alpha/KararEski]]"],
+        },
+        allow_similar=True,
+    )
+
+    # Beta project note must NEVER appear in Alpha pack
+    note_create(
+        vault,
+        "Projeler/Beta/GizliZipkin.md",
+        "# Beta Zıpkın\n\nzıpkın gizli başka proje notu.",
+        frontmatter={"title": "Beta Zıpkın", "project": "Beta", "type": "decision"},
+    )
+
+    p1 = build_context_pack(vault, "zıpkın halat menzili ui", project="Alpha", budget=500)
+    p2 = build_context_pack(vault, "zıpkın halat menzili ui", project="Alpha", budget=500)
+    assert p1["used"] <= 500
+    assert p1["markdown"] == p2["markdown"]  # deterministic bytes
+
+    sec_names = [s["name"] for s in p1["sections"]]
+    assert sec_names == ["rules", "standards", "linked", "knowledge", "open_questions"]
+
+    all_paths = [it["rel_path"] for s in p1["sections"] for it in s["items"]]
+    all_hashes = [it["sha256"] for s in p1["sections"] for it in s["items"]]
+    assert len(all_paths) == len(set(all_paths))
+    assert len(all_hashes) == len(set(all_hashes))
+    assert "Projeler/Beta/GizliZipkin.md" not in all_paths
+    assert p1["omitted"]  # tight 500-token budget leaves overflow in omitted
+
+    # Higher budget includes KararYeni and suppresses KararEski when ZipkinDerleme is included
+    p_big = build_context_pack(vault, "zıpkın halat menzili", project="Alpha", budget=2500)
+    kn_paths = [it["rel_path"] for s in p_big["sections"] if s["name"] == "knowledge" for it in s["items"]]
+    assert "Bilgi/Derlemeler/ZipkinDerleme.md" in kn_paths
+    assert "Projeler/Alpha/KararYeni.md" in kn_paths
+    assert "Projeler/Alpha/KararEski.md" not in kn_paths
+    assert "*Kaynak: [[" in p_big["markdown"]
+
+    # CLI context-pack + contract --json
+    capsys.readouterr()
+    assert main(["--vault", str(vault), "context-pack", "--task", "zıpkın halat", "--project", "Alpha", "--budget", "600", "--json"]) == 0
+    cli_pack = json.loads(capsys.readouterr().out)
+    assert cli_pack["used"] <= 600
+
+    assert main(["contract", "--json"]) == 0
+    contract = json.loads(capsys.readouterr().out)
+    assert "context-pack" in {c["name"] for c in contract["commands"]}
+
+
+def test_g20_mcp_brain_context_pack_and_g18_eval(tmp_path, capsys):
+    vault = tmp_path / "kasa"
+    init_vault(vault)
+    note_create(vault, "Projeler/Alpha/P.md", "# Alpha Paket\n\npaket test içeriği.", frontmatter={"project": "Alpha"})
+    note_create(vault, "Projeler/Beta/B.md", "# Beta Gizli\n\npaket sızmamalı.", frontmatter={"project": "Beta"})
+
+    proc = subprocess.Popen(
+        [sys.executable, "-m", "brain_eleven", "--vault", str(vault), "mcp", "--project", "Alpha"],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    try:
+        assert proc.stdin and proc.stdout
+        req = {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {"name": "brain_context_pack", "arguments": {"task": "paket test", "budget": 500}},
+        }
+        proc.stdin.write((json.dumps(req) + "\n").encode("utf-8"))
+        proc.stdin.flush()
+        resp = json.loads(proc.stdout.readline().decode("utf-8"))["result"]
+        assert resp["isError"] is False
+        paths = [it["rel_path"] for s in resp["structuredContent"]["sections"] for it in s["items"]]
+        assert "Projeler/Alpha/P.md" in paths
+        assert "Projeler/Beta/B.md" not in paths
+        proc.stdin.close()
+        assert proc.wait(timeout=10) == 0
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait(timeout=5)
+
+    capsys.readouterr()
+    assert main(["eval-retrieval", "--set", "fixture", "--json"]) == 0
+    ev = json.loads(capsys.readouterr().out)
+    assert check_retrieval_gate(ev) == []
+    assert "pack" in ev["sets"]["fixture"]
+    assert ev["sets"]["fixture"]["pack"]["scope_leaks"] == 0

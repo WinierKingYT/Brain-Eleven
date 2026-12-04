@@ -28,6 +28,10 @@ def _build_contract_payload() -> dict[str, object]:
                 "hit_fields": ["rel_path", "title", "note_type", "project", "trace_id", "sha256", "score", "snippet"],
             },
             {
+                "name": "context-pack",
+                "flags": ["--task", "--project", "--budget", "--type", "--tag", "--all-projects", "--json"],
+            },
+            {
                 "name": "links",
                 "args": ["<note>"],
                 "flags": ["--json"],
@@ -119,6 +123,15 @@ def main(argv: list[str] | None = None) -> int:
     ctx_cmd.add_argument("--with-links", action="store_true")
     ctx_cmd.add_argument("--limit", type=int, default=6)
     ctx_cmd.add_argument("--max-chars", type=int, default=3500)
+
+    cp_cmd = sub.add_parser("context-pack", help="build a deterministic token-budgeted context pack for a task")
+    cp_cmd.add_argument("--task", required=True)
+    cp_cmd.add_argument("--project", default=None)
+    cp_cmd.add_argument("--budget", type=int, default=2000)
+    cp_cmd.add_argument("--type", action="append", dest="note_types", default=[])
+    cp_cmd.add_argument("--tag", action="append", dest="tags", default=[])
+    cp_cmd.add_argument("--all-projects", action="store_true")
+    cp_cmd.add_argument("--json", action="store_true")
 
     lnk_cmd = sub.add_parser("links", help="list outgoing links and incoming backlinks for a note")
     lnk_cmd.add_argument("note")
@@ -330,6 +343,21 @@ def main(argv: list[str] | None = None) -> int:
                     trace_id=args.trace_id,
                     with_links=args.with_links,
                 )
+            elif args.command == "context-pack":
+                from .vault import build_context_pack
+
+                result = build_context_pack(
+                    vault,
+                    args.task,
+                    project=args.project,
+                    budget=args.budget,
+                    note_types=args.note_types or None,
+                    tags=args.tags or None,
+                    all_projects=args.all_projects,
+                )
+                if not args.json:
+                    print(result["markdown"], end="")
+                    return 0
             elif args.command == "links":
                 from .vault import get_note_links
 

@@ -27,6 +27,7 @@ from brain_eleven.vault.index import (
     index_db_path,
     sync_vault,
 )
+from brain_eleven.vault.context_pack import build_context_pack
 from brain_eleven.vault.paths import state_dir_for_vault, validate_vault_root
 from brain_eleven.vault.search_text import normalize_turkish
 
@@ -220,6 +221,7 @@ def _evaluate_door(
     hit1_sum = 0
     hit3_sum = 0
     mrr_sum = 0.0
+    pack_recall_sum = 0.0
     silent_clean = 0
     scope_leaks = 0
     tokens_list: list[float] = []
@@ -253,12 +255,20 @@ def _evaluate_door(
                     raw_target = m.group(1).strip()
                     rel_guess = raw_target if raw_target.lower().endswith(".md") else f"{raw_target}.md"
                     returned_paths.append(rel_guess)
+            elif door == "pack":
+                res = build_context_pack(vault_root, question, project=project, budget=2000)
+                returned_paths = [
+                    item["rel_path"]
+                    for sec in res.get("sections") or []
+                    for item in sec.get("items") or []
+                ]
+                text_out = str(res.get("markdown") or "")
             else:
                 raise ValueError(f"Unknown eval door: {door}")
 
             elapsed_ms = (time.perf_counter() - t0) * 1000.0
             latencies_ms.append(elapsed_ms)
-            toks = estimator.estimate(text_out).count if text_out else 0
+            toks = int(res["used"]) if door == "pack" else (estimator.estimate(text_out).count if text_out else 0)
             tokens_list.append(float(toks))
 
             case_leaks = 0
@@ -299,6 +309,9 @@ def _evaluate_door(
                 if h3:
                     hit3_sum += 1
                 mrr_sum += rr
+                if expected_fold:
+                    returned_fold = {_norm_rel_fold(rp) for rp in returned_paths}
+                    pack_recall_sum += sum(1 for e in expected_fold if e in returned_fold) / len(expected_fold)
                 per_case.append(
                     {
                         "id": case.get("id", f"case-{idx+1}"),
@@ -324,6 +337,7 @@ def _evaluate_door(
         "hit_at_1": round(hit1_sum / active_queries, 4) if active_queries else 0.0,
         "hit_at_3": round(hit3_sum / active_queries, 4) if active_queries else 0.0,
         "mrr": round(mrr_sum / active_queries, 4) if active_queries else 0.0,
+        "expected_in_output": round(pack_recall_sum / active_queries, 4) if active_queries else 0.0,
         "silence_precision": round(silent_clean / silent_total, 4) if silent_total else 1.0,
         "scope_leaks": scope_leaks,
         "tokens_mean": round(sum(tokens_list) / len(tokens_list), 2) if tokens_list else 0.0,
@@ -340,16 +354,18 @@ def evaluate_vault_cases(
     *,
     stale_count: int = 0,
 ) -> dict[str, Any]:
-    """Run both ``context`` and ``hook`` retrieval doors on *cases* against *vault*."""
+    """Run ``context``, ``hook``, and ``pack`` retrieval doors on *cases* against *vault*."""
     vault_root = validate_vault_root(vault)
     sync_vault(vault_root)
     scope_map = _load_note_scope_map(vault_root)
     ctx_metrics = _evaluate_door(vault_root, cases, door="context", scope_map=scope_map, stale_count=stale_count)
     hook_metrics = _evaluate_door(vault_root, cases, door="hook", scope_map=scope_map, stale_count=stale_count)
+    pack_metrics = _evaluate_door(vault_root, cases, door="pack", scope_map=scope_map, stale_count=stale_count)
     return {
         "vault": str(vault_root),
         "context": ctx_metrics,
         "hook": hook_metrics,
+        "pack": pack_metrics,
     }
 
 
@@ -363,10 +379,19 @@ def _history_path(state_vault: Path) -> Path:
 
 def _compute_deltas(cur: dict[str, Any], prev: dict[str, Any]) -> dict[str, Any]:
     deltas: dict[str, Any] = {}
-    for door in ("context", "hook"):
+    for door in ("context", "hook", "pack"):
         if door in cur and door in prev:
             d_map: dict[str, float] = {}
-            for key in ("hit_at_1", "hit_at_3", "mrr", "silence_precision", "scope_leaks", "tokens_mean", "latency_median_ms"):
+            for key in (
+                "hit_at_1",
+                "hit_at_3",
+                "mrr",
+                "expected_in_output",
+                "silence_precision",
+                "scope_leaks",
+                "tokens_mean",
+                "latency_median_ms",
+            ):
                 d_map[key] = round(float(cur[door].get(key, 0.0)) - float(prev[door].get(key, 0.0)), 4)
             deltas[door] = d_map
     return deltas
@@ -435,6 +460,7 @@ def run_retrieval_eval(
             "vault": res_fix["vault"],
             "context": _strip_case_details(res_fix["context"]),
             "hook": _strip_case_details(res_fix["hook"]),
+            "pack": _strip_case_details(res_fix["pack"]),
         }
         state_target = f_vault
 
@@ -451,6 +477,7 @@ def run_retrieval_eval(
             "stale_cases": parsed["stale_cases"],
             "context": _strip_case_details(res_vault["context"]),
             "hook": _strip_case_details(res_vault["hook"]),
+            "pack": _strip_case_details(res_vault["pack"]),
         }
         state_target = v_root
 
@@ -514,11 +541,13 @@ def format_retrieval_eval_text(result: dict[str, Any]) -> str:
         if sname == "vault":
             stale = sdata.get("stale_cases") or []
             lines.append(f"  exam: {sdata.get('exam_note')} (exists={sdata.get('exam_exists')}, stale={len(stale)})")
-        for door in ("context", "hook"):
+        for door in ("context", "hook", "pack"):
             m = sdata.get(door) or {}
+            if not m:
+                continue
             lines.append(
                 f"  {door:7s}: hit@1={m.get('hit_at_1')} hit@3={m.get('hit_at_3')} mrr={m.get('mrr')} "
-                f"silence={m.get('silence_precision')} leaks={m.get('scope_leaks')} "
+                f"in_out={m.get('expected_in_output')} silence={m.get('silence_precision')} leaks={m.get('scope_leaks')} "
                 f"tok(mean/p95)={m.get('tokens_mean')}/{m.get('tokens_p95')} "
                 f"lat(med/p95)={m.get('latency_median_ms')}/{m.get('latency_p95_ms')} ms"
             )
