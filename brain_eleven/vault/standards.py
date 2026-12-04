@@ -135,9 +135,11 @@ def standard_init(
         "validity": "valid",
     }
 
-    card_res = note_create(vault_root, card_rel, card_body, frontmatter=card_fm, allow_similar=True)
+    card_res = note_create(vault_root, card_rel, card_body, frontmatter=card_fm, allow_similar=True, log_daily=False)
     try:
-        trials_res = note_create(vault_root, trials_rel, trials_body, frontmatter=trials_fm, allow_similar=True)
+        trials_res = note_create(
+            vault_root, trials_rel, trials_body, frontmatter=trials_fm, allow_similar=True, log_daily=False
+        )
     except Exception:
         (vault_root / card_rel).unlink(missing_ok=True)
         try:
@@ -146,13 +148,25 @@ def standard_init(
             pass
         raise
 
-    return {
+    from .records import log_daily_activity
+
+    daily_status = log_daily_activity(
+        vault_root,
+        rel_path=card_rel,
+        summary=clean_name,
+        project=clean_project,
+        action="standart",
+    )
+    out: dict[str, Any] = {
         "status": "CREATED",
         "slug": slug,
         "card_path": card_res["path"],
         "trials_path": trials_res["path"],
         "tools_dir": tools_rel,
     }
+    if daily_status == "skipped":
+        out["daily_note"] = "skipped"
+    return out
 
 
 def standard_list(vault: str | Path) -> dict[str, Any]:
@@ -251,7 +265,8 @@ def standard_record(
     trials_rel = f"Bilgi/Standartlar/{std_slug}/Denemeler.md"
 
     # Verify Kart.md exists before recording against Denemeler.md.
-    note_read(vault_root, card_rel)
+    card_info = note_read(vault_root, card_rel)
+    card_project = str(card_info["frontmatter"].get("project") or "")
 
     now = _local_now()
     entry_lines = [f"## {now.strftime('%Y-%m-%d %H:%M')} · {mode}", "", f"- **Sonuç:** {clean_outcome}"]
@@ -289,7 +304,16 @@ def standard_record(
                 if attempt == 4:
                     raise
 
-    return {
+    from .records import log_daily_activity
+
+    daily_status = log_daily_activity(
+        vault_root,
+        rel_path=trials_rel,
+        summary=f"{std_slug}: {clean_outcome}",
+        project=card_project,
+        action="standart denemesi",
+    )
+    out: dict[str, Any] = {
         "status": "RECORDED",
         "slug": std_slug,
         "trials_path": trials_rel,
@@ -297,3 +321,6 @@ def standard_record(
         "card_updated": card_updated,
         "mode": mode,
     }
+    if daily_status == "skipped":
+        out["daily_note"] = "skipped"
+    return out

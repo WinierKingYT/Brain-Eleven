@@ -31,7 +31,7 @@ from .paths import (
     set_default_vault,
     state_dir_for_vault,
 )
-from .records import vault_recap, vault_yakala, write_learning, write_receipt
+from .records import log_daily_activity, vault_recap, vault_yakala, write_learning, write_receipt
 from .search_text import STOP_WORDS, meaningful_tokens, normalize_turkish, token_matches, tokenize
 from .standards import standard_init, standard_list, standard_record
 from .tasks import TaskRevisionConflictError, list_tasks, task_create, task_update
@@ -78,6 +78,7 @@ __all__ = [
     "init_vault",
     "is_v2_vault",
     "list_tasks",
+    "log_daily_activity",
     "meaningful_tokens",
     "normalize_turkish",
     "note_create",

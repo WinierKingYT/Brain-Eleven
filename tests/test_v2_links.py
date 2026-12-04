@@ -120,8 +120,9 @@ def test_g14_link_forms_resolution_ambiguity_rebuild_and_edits(tmp_path, capsys)
 
     # Backlink lookup + CLI links --json
     back_info = get_note_links(vault, "Bilgi/Kavramlar/BlokHedef.md")
-    assert back_info["backlinks_count"] == 1
-    assert back_info["backlinks"][0]["src_rel"] == "Projeler/Alpha/Kaynak.md"
+    non_daily_backs = [b for b in back_info["backlinks"] if not b["src_rel"].startswith("Günlük/")]
+    assert len(non_daily_backs) == 1
+    assert non_daily_backs[0]["src_rel"] == "Projeler/Alpha/Kaynak.md"
 
     capsys.readouterr()
     assert main(["--vault", str(vault), "links", "Projeler/Alpha/Kaynak.md", "--json"]) == 0

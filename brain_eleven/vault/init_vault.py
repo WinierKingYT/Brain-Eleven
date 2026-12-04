@@ -82,7 +82,7 @@ def ensure_project_companion_files(vault_path: str | Path, project: str) -> dict
     skipped: list[str] = []
     for rel, (fm, body) in templates.items():
         try:
-            note_create(root, rel, body, frontmatter=fm, allow_similar=True)
+            note_create(root, rel, body, frontmatter=fm, allow_similar=True, log_daily=False)
             created.append(rel)
         except NoteExistsError:
             skipped.append(rel)
