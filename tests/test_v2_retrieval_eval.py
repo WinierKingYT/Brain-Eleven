@@ -121,3 +121,46 @@ def test_g18_fixture_gate_and_contract_and_recall_probe(capsys):
     )
     probe_out = json.loads(capsys.readouterr().out)
     assert probe_out["mode"] == "bootstrap"
+
+
+def test_g26_hard_set_loads_per_category_and_gate_ignores_hard(tmp_path, capsys):
+    vault = tmp_path / "kasa"
+    init_vault(vault)
+    note_create(
+        vault,
+        "Bilgi/Sınav/Hafıza-Sınavı.md",
+        "# Hafıza Sınavı\n- [genel] kasa testi → [[Bilgi/index]]\n",
+        allow_similar=True,
+    )
+
+    capsys.readouterr()
+    assert main(["eval-retrieval", "--set", "hard", "--json"]) == 0
+    hard_out = json.loads(capsys.readouterr().out)
+    hard = hard_out["sets"]["hard"]
+    assert hard["gated"] is False
+    assert hard["context"]["cases_total"] == 20
+    by_cat = hard["by_category"]
+    assert set(by_cat.keys()) == {"language_switch", "paraphrase", "typo_ascii"}
+    assert by_cat["paraphrase"]["cases_total"] == 8
+    assert by_cat["language_switch"]["cases_total"] == 6
+    assert by_cat["typo_ascii"]["cases_total"] == 6
+
+    # Text report displays per-category breakdown
+    assert main(["eval-retrieval", "--set", "hard"]) == 0
+    txt = capsys.readouterr().out
+    assert "[hard] (not gated)" in txt
+    assert "paraphrase" in txt
+    assert "language_switch" in txt
+    assert "typo_ascii" in txt
+
+    # --set both runs fixture + hard (+ vault when provided), and gate ignores hard
+    assert main(["--vault", str(vault), "eval-retrieval", "--set", "both", "--json"]) == 0
+    both_out = json.loads(capsys.readouterr().out)
+    assert set(both_out["sets"].keys()) == {"fixture", "hard", "vault"}
+    assert check_retrieval_gate(both_out) == []
+
+    # Without --vault, --set both still evaluates fixture + hard cleanly
+    assert main(["eval-retrieval", "--set", "both", "--json"]) == 0
+    both_no_vault = json.loads(capsys.readouterr().out)
+    assert set(both_no_vault["sets"].keys()) == {"fixture", "hard"}
+    assert check_retrieval_gate(both_no_vault) == []

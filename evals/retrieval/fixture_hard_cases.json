@@ -1,0 +1,270 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "id": "h01",
+      "category": "paraphrase",
+      "project": "roblox-ui",
+      "question": "ip ile fırlatılan silah ne kadar uzağa gider",
+      "expected": [
+        "Projeler/roblox-ui/Zipkin-Mekanigi.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "ai-tv"
+      ]
+    },
+    {
+      "id": "h02",
+      "category": "paraphrase",
+      "project": "ai-tv",
+      "question": "videolarda tekrar render etmemek için ne saklıyoruz",
+      "expected": [
+        "Projeler/ai-tv/Video-Onbellek.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "roblox-ui"
+      ]
+    },
+    {
+      "id": "h03",
+      "category": "paraphrase",
+      "project": "roblox-ui",
+      "question": "kullanıcı yanlışlıkla iki defa ödeme yapmasın diye ne yapılır",
+      "expected": [
+        "Projeler/roblox-ui/Magaza-Butonu.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "ai-tv"
+      ]
+    },
+    {
+      "id": "h04",
+      "category": "paraphrase",
+      "project": "roblox-ui",
+      "question": "parmakla basılan yerlerin en küçük boyutu nedir",
+      "expected": [
+        "Projeler/roblox-ui/Mobil-Dokunma.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "ai-tv"
+      ]
+    },
+    {
+      "id": "h05",
+      "category": "paraphrase",
+      "project": "ai-tv",
+      "question": "karanlık görüntülerde canlılık nasıl ayarlanır",
+      "expected": [
+        "Projeler/ai-tv/Renk-Lut-Profili.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "roblox-ui"
+      ]
+    },
+    {
+      "id": "h06",
+      "category": "paraphrase",
+      "project": "ai-tv",
+      "question": "yanıt gelmezse kaç saniyede alternatif akışa dönülür",
+      "expected": [
+        "Projeler/ai-tv/Zaman-Asimi-Gecikme.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "roblox-ui"
+      ]
+    },
+    {
+      "id": "h07",
+      "category": "paraphrase",
+      "project": null,
+      "question": "dosya bozulmadan güvenli kayıt nasıl garanti edilir",
+      "expected": [
+        "Bilgi/Kavramlar/Guvenli-Atomik-Yazim.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "ai-tv",
+        "roblox-ui"
+      ]
+    },
+    {
+      "id": "h08",
+      "category": "paraphrase",
+      "project": null,
+      "question": "büyük kod değişikliklerini okurken satır uydurmamak için kural",
+      "expected": [
+        "Bilgi/Kavramlar/Model-Karnesi-Sonnet.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "ai-tv",
+        "roblox-ui"
+      ]
+    },
+    {
+      "id": "h09",
+      "category": "language_switch",
+      "project": "ai-tv",
+      "question": "frame caching",
+      "expected": [
+        "Projeler/ai-tv/Video-Onbellek.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "roblox-ui"
+      ]
+    },
+    {
+      "id": "h10",
+      "category": "language_switch",
+      "project": "ai-tv",
+      "question": "loudness normalization target audio mixer",
+      "expected": [
+        "Projeler/ai-tv/Ses-Mikser-EBU.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "roblox-ui"
+      ]
+    },
+    {
+      "id": "h11",
+      "category": "language_switch",
+      "project": "ai-tv",
+      "question": "subtitle readability mobile shadow",
+      "expected": [
+        "Projeler/ai-tv/Altyazi-Fontu.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "roblox-ui"
+      ]
+    },
+    {
+      "id": "h12",
+      "category": "language_switch",
+      "project": "roblox-ui",
+      "question": "underwater color palette accent border",
+      "expected": [
+        "Projeler/roblox-ui/Tema-Paleti.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "ai-tv"
+      ]
+    },
+    {
+      "id": "h13",
+      "category": "language_switch",
+      "project": "roblox-ui",
+      "question": "store purchase double charge lock",
+      "expected": [
+        "Projeler/roblox-ui/Magaza-Butonu.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "ai-tv"
+      ]
+    },
+    {
+      "id": "h14",
+      "category": "language_switch",
+      "project": null,
+      "question": "atomic file replacement temporary fsync journal",
+      "expected": [
+        "Bilgi/Kavramlar/Guvenli-Atomik-Yazim.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "ai-tv",
+        "roblox-ui"
+      ]
+    },
+    {
+      "id": "h15",
+      "category": "typo_ascii",
+      "project": "roblox-ui",
+      "question": "zipkin mekanigi halat menzil",
+      "expected": [
+        "Projeler/roblox-ui/Zipkin-Mekanigi.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "ai-tv"
+      ]
+    },
+    {
+      "id": "h16",
+      "category": "typo_ascii",
+      "project": "ai-tv",
+      "question": "video onbelek klp stratejisi",
+      "expected": [
+        "Projeler/ai-tv/Video-Onbellek.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "roblox-ui"
+      ]
+    },
+    {
+      "id": "h17",
+      "category": "typo_ascii",
+      "project": "ai-tv",
+      "question": "sahne gecisleri karrma egrisi",
+      "expected": [
+        "Projeler/ai-tv/Sahne-Gecisleri.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "roblox-ui"
+      ]
+    },
+    {
+      "id": "h18",
+      "category": "typo_ascii",
+      "project": "roblox-ui",
+      "question": "magza satn alma debouce",
+      "expected": [
+        "Projeler/roblox-ui/Magaza-Butonu.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "ai-tv"
+      ]
+    },
+    {
+      "id": "h19",
+      "category": "typo_ascii",
+      "project": null,
+      "question": "turkce morfolji ek normlizasyonu",
+      "expected": [
+        "Bilgi/Kavramlar/Turkce-Morfoloji-Kural.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "ai-tv",
+        "roblox-ui"
+      ]
+    },
+    {
+      "id": "h20",
+      "category": "typo_ascii",
+      "project": null,
+      "question": "dayanklilik devre kesci idempoten anahtar",
+      "expected": [
+        "Bilgi/Derlemeler/resilience.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "ai-tv",
+        "roblox-ui"
+      ]
+    }
+  ]
+}
