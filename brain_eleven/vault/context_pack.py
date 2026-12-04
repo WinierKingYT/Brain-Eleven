@@ -28,6 +28,7 @@ from .index import (
     sync_vault,
 )
 from .paths import validate_vault_root
+from .questions import parse_questions_markdown
 from .search_text import normalize_turkish, tokenize
 
 DEFAULT_PACK_BUDGET = 2000
@@ -132,6 +133,44 @@ def _compiled_covered_paths(
                 if status == "resolved" and target_rel:
                     covered.add(target_rel)
     return covered
+
+
+def _format_open_questions_excerpt(body: str, q_tokens: list[str]) -> str:
+    """Format open/answered checklist items deterministically, prioritizing task-relevant ones."""
+    items = parse_questions_markdown(body)
+    if not items:
+        return ""
+    q_set = set(q_tokens)
+    scored: list[tuple[int, int, dict[str, Any]]] = []
+    for idx, it in enumerate(items):
+        raw_text = f"{it.get('raw_line', '')} {it.get('answer', '')}"
+        if contains_secret(raw_text):
+            continue
+        it_toks = set(
+            tokenize(f"{it.get('question', '')} {it.get('context_link', '')} {it.get('answer', '')}")
+        )
+        overlap = len(q_set & it_toks) if q_set else 0
+        scored.append((overlap, -idx, it))
+    if not scored:
+        return ""
+    scored.sort(key=lambda t: (t[0], t[1]), reverse=True)
+    open_lines: list[str] = []
+    answered_lines: list[str] = []
+    for _, _, it in scored:
+        line = it["raw_line"]
+        if it["status"] == "open":
+            open_lines.append(line)
+        else:
+            ans = str(it.get("answer") or "").strip()
+            if ans and "→" not in line and "->" not in line:
+                line = f"{line} → {ans}"
+            answered_lines.append(line)
+    blocks: list[str] = []
+    if open_lines:
+        blocks.append("Açık (henüz karar verilmedi):\n" + "\n".join(open_lines))
+    if answered_lines:
+        blocks.append("Yanıtlanan kararlar:\n" + "\n".join(answered_lines))
+    return "\n\n".join(blocks)
 
 
 def build_context_pack(
@@ -395,7 +434,12 @@ def build_context_pack(
                     if rel_path in suppressed_by_compilation:
                         continue
 
-            raw_excerpt = build_match_excerpt(row["body"], q_tokens, max_chars=2400)
+            if sec_name == "open_questions":
+                raw_excerpt = _format_open_questions_excerpt(row["body"], q_tokens)
+                if not raw_excerpt:
+                    raw_excerpt = build_match_excerpt(row["body"], q_tokens, max_chars=2400)
+            else:
+                raw_excerpt = build_match_excerpt(row["body"], q_tokens, max_chars=2400)
             if not raw_excerpt:
                 safe_lines = _scrub_secret_lines(row["body"])
                 raw_excerpt = "\n".join(safe_lines[:8])

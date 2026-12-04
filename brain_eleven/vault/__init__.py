@@ -33,6 +33,7 @@ from .paths import (
     state_dir_for_vault,
 )
 from .project_map import generate_all_project_maps, generate_project_map
+from .questions import ask_question, list_questions, parse_questions_markdown
 from .records import log_daily_activity, vault_recap, vault_yakala, write_learning, write_receipt
 from .search_text import STOP_WORDS, meaningful_tokens, normalize_turkish, token_matches, tokenize
 from .standards import standard_init, standard_list, standard_record
@@ -64,6 +65,7 @@ __all__ = [
     "VAULT_DIRS",
     "VaultLockTimeout",
     "VaultSafetyError",
+    "ask_question",
     "build_context_pack",
     "build_match_excerpt",
     "build_query_context",
@@ -85,6 +87,7 @@ __all__ = [
     "get_note_links",
     "init_vault",
     "is_v2_vault",
+    "list_questions",
     "list_tags",
     "list_tasks",
     "load_tag_dictionary",
@@ -96,6 +99,7 @@ __all__ = [
     "note_lock",
     "note_read",
     "parse_note",
+    "parse_questions_markdown",
     "recover_intents",
     "render_note",
     "resolve_project_label",
