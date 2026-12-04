@@ -78,6 +78,16 @@ def _build_contract_payload() -> dict[str, object]:
                 "flags": ["--set", "--json", "--save", "--compare"],
                 "vault_required": False,
             },
+            {
+                "name": "mcp",
+                "flags": ["--project", "--client", "--read-only", "--allow-all-projects"],
+                "transport": "stdio",
+            },
+            {
+                "name": "mcp-config",
+                "args": ["<claude|codex|gemini|opencode>"],
+                "flags": ["--project", "--read-only", "--allow-all-projects", "--json"],
+            },
         ],
     }
 
@@ -228,6 +238,19 @@ def main(argv: list[str] | None = None) -> int:
     eval_cmd.add_argument("--json", action="store_true")
     eval_cmd.add_argument("--save", action="store_true")
     eval_cmd.add_argument("--compare", default=None)
+
+    mcp_cmd = sub.add_parser("mcp", help="run stdio JSON-RPC 2.0 MCP server over the vault")
+    mcp_cmd.add_argument("--project", default=None)
+    mcp_cmd.add_argument("--client", default="mcp")
+    mcp_cmd.add_argument("--read-only", action="store_true")
+    mcp_cmd.add_argument("--allow-all-projects", action="store_true")
+
+    mcpcfg_cmd = sub.add_parser("mcp-config", help="print client MCP config snippet")
+    mcpcfg_cmd.add_argument("client_name", choices=["claude", "codex", "gemini", "opencode"])
+    mcpcfg_cmd.add_argument("--project", default=None)
+    mcpcfg_cmd.add_argument("--read-only", action="store_true")
+    mcpcfg_cmd.add_argument("--allow-all-projects", action="store_true")
+    mcpcfg_cmd.add_argument("--json", action="store_true")
 
     meas_cmd = sub.add_parser("measure", help="snapshot vault size, token estimates, quality, and hook status")
     meas_cmd.add_argument("--project-root", default=None)
@@ -498,6 +521,30 @@ def main(argv: list[str] | None = None) -> int:
                 from .runtime.measure import measure
 
                 result = measure(vault, home=args.home, project_root=args.project_root, save=not args.no_save)
+            elif args.command == "mcp":
+                from .runtime.mcp_server import BrainMcpServer
+
+                server = BrainMcpServer(
+                    vault,
+                    project=args.project,
+                    client=args.client,
+                    read_only=args.read_only,
+                    allow_all_projects=args.allow_all_projects,
+                )
+                return server.serve_stdio()
+            elif args.command == "mcp-config":
+                from .runtime.mcp_server import build_mcp_config_snippet
+
+                result = build_mcp_config_snippet(
+                    args.client_name,
+                    vault,
+                    project=args.project,
+                    read_only=args.read_only,
+                    allow_all_projects=args.allow_all_projects,
+                )
+                if not args.json:
+                    print(result["snippet"])
+                    return 0
             elif args.command == "standard-init":
                 from .vault import standard_init
 
