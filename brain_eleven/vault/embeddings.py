@@ -11,6 +11,7 @@ import operator
 import os
 from pathlib import Path
 import re
+import socket
 import sqlite3
 from typing import Any, Callable
 import unicodedata
@@ -30,6 +31,10 @@ DEFAULT_EMBED_DIMS: int | None = None
 EMBED_SYNC_TIMEOUT_S = 2.0
 EMBED_CONTEXT_TIMEOUT_S = 2.0
 EMBED_HOOK_TIMEOUT_S = 0.8
+EMBED_WARM_CONNECT_TIMEOUT_S = 0.2
+EMBED_WARM_TIMEOUT_S = 1.8
+EMBED_KEEP_ALIVE = "30m"
+EMBED_WARM_TEXT = "warm"
 EMBED_MAX_CHUNK_CHARS = 800
 EMBED_MAX_BODY_CHUNKS = 3
 RRF_K = 60
@@ -211,6 +216,7 @@ def call_ollama_embed(
     model: str = DEFAULT_EMBED_MODEL,
     dims: int | None = DEFAULT_EMBED_DIMS,
     timeout: float = EMBED_SYNC_TIMEOUT_S,
+    keep_alive: str | int | None = EMBED_KEEP_ALIVE,
 ) -> list[list[float]]:
     """Request batch embeddings from local Ollama ``/api/embed`` (loopback only)."""
     clean_url = validate_embed_url(url)
@@ -222,6 +228,8 @@ def call_ollama_embed(
         body: dict[str, Any] = {"model": model, "input": list(texts), "truncate": True}
         if dims is not None and dims > 0:
             body["dimensions"] = dims
+        if keep_alive is not None:
+            body["keep_alive"] = keep_alive
         req = urllib.request.Request(
             f"{clean_url}/api/embed",
             data=json.dumps(body).encode("utf-8"),
@@ -787,6 +795,55 @@ def vector_search_allowed(
     ranked = [(rp, round(sim, 6)) for rp, sim in best_sim.items() if sim >= min_sim]
     ranked.sort(key=lambda item: (-item[1], item[0]))
     return ranked[:top_k], {"vector": "on", "vector_model": model, "vector_dims": q_dims}
+
+
+def warm_embeddings(
+    vault: str | Path,
+    *,
+    timeout: float | None = None,
+    connect_timeout: float | None = None,
+    keep_alive: str | int = EMBED_KEEP_ALIVE,
+) -> dict[str, Any]:
+    """Send a tiny warm-up request to Ollama on SessionStart with fast connect gate; fail open."""
+    eff_timeout = EMBED_WARM_TIMEOUT_S if timeout is None else float(timeout)
+    eff_connect = EMBED_WARM_CONNECT_TIMEOUT_S if connect_timeout is None else float(connect_timeout)
+    try:
+        cfg = load_embed_config(vault)
+    except Exception:
+        return {"status": "SKIPPED", "sent": False, "reason": "config_error"}
+    if not cfg.get("enabled"):
+        return {"status": "DISABLED", "sent": False}
+    try:
+        clean_url = validate_embed_url(str(cfg.get("url") or DEFAULT_EMBED_URL))
+    except ValueError:
+        return {"status": "SKIPPED", "sent": False, "reason": "invalid_url"}
+
+    if _EMBED_FN_OVERRIDE is None:
+        parsed = urllib.parse.urlparse(clean_url)
+        host = (parsed.hostname or "127.0.0.1").strip()
+        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+        try:
+            with socket.create_connection((host, port), timeout=eff_connect):
+                pass
+        except OSError as exc:
+            return {"status": "SKIPPED", "sent": False, "reason": f"unreachable:{type(exc).__name__}"}
+
+    try:
+        call_ollama_embed(
+            [EMBED_WARM_TEXT],
+            url=clean_url,
+            model=str(cfg.get("model") or DEFAULT_EMBED_MODEL),
+            dims=cfg.get("dims"),
+            timeout=eff_timeout,
+            keep_alive=keep_alive,
+        )
+        return {"status": "WARM", "sent": True, "keep_alive": keep_alive}
+    except EmbedError as exc:
+        if exc.reason == "timeout":
+            return {"status": "WARMING", "sent": True, "keep_alive": keep_alive, "reason": "timeout"}
+        return {"status": "SKIPPED", "sent": False, "reason": exc.reason}
+    except Exception as exc:
+        return {"status": "SKIPPED", "sent": False, "reason": type(exc).__name__}
 
 
 def rrf_fuse(

@@ -394,22 +394,156 @@ def test_fixture_gate_unchanged_vectors_off_and_on(
     assert check_retrieval_gate(rep_on) == []
 
 
+def test_g32_session_start_warmup_keep_alive_timeout_and_disabled(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import threading
+    import time
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    import brain_eleven.vault.embeddings as emb_mod
+    from brain_eleven.vault import EMBED_KEEP_ALIVE, EMBED_WARM_CONNECT_TIMEOUT_S, EMBED_WARM_TIMEOUT_S, note_read
+
+    assert EMBED_KEEP_ALIVE == "30m"
+    assert EMBED_WARM_CONNECT_TIMEOUT_S == 0.2
+    assert EMBED_WARM_TIMEOUT_S == 1.8
+
+    vault = _setup_vault(tmp_path, monkeypatch)
+    core_cur = note_read(vault, "Companion/Core.md")
+    note_edit(
+        vault,
+        "Companion/Core.md",
+        expected_hash=core_cur["sha256"],
+        body="# Core\n\nDil: Türkçe. Kural test içeriği.\n",
+    )
+    note_create(
+        vault,
+        "Bilgi/Kavramlar/Warm-Target.md",
+        "# Sıcak Önbellek\n\nTekrarlanan hesaplama sonucu.\n",
+        frontmatter={"title": "Sıcak Önbellek", "type": "learning", "scope": "global"},
+        allow_similar=True,
+    )
+
+    recorded: list[dict] = []
+    delay_s = {"value": 0.0}
+
+    class _Handler(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            length = int(self.headers.get("Content-Length") or 0)
+            payload = json.loads(self.rfile.read(length).decode("utf-8"))
+            recorded.append(payload)
+            if delay_s["value"] > 0.0:
+                time.sleep(delay_s["value"])
+            n = len(payload.get("input") or [])
+            resp = json.dumps({"embeddings": [[1.0, 0.0, 0.0, 0.0] for _ in range(n)]}).encode("utf-8")
+            try:
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(resp)))
+                self.end_headers()
+                self.wfile.write(resp)
+            except OSError:
+                pass
+
+        def log_message(self, format: str, *args) -> None:
+            return
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+    port = server.server_address[1]
+    srv_thread = threading.Thread(target=server.serve_forever, daemon=True)
+    srv_thread.start()
+    try:
+        base_url = f"http://127.0.0.1:{port}"
+
+        # 1. Disabled embeddings -> SessionStart makes 0 HTTP requests
+        disable_embeddings(vault)
+        dispatch_hook(vault, "claude", "SessionStart", {"session_id": "s-off", "cwd": str(tmp_path)})
+        assert recorded == []
+
+        # 2. Enabled -> SessionStart sends 1 warm-up with keep_alive="30m"
+        enable_embeddings(vault, model="fake-embed", dims=4, url=base_url)
+        dispatch_hook(vault, "claude", "SessionStart", {"session_id": "s-warm", "cwd": str(tmp_path)})
+        assert len(recorded) == 1
+        assert recorded[0]["keep_alive"] == "30m"
+        assert recorded[0]["model"] == "fake-embed"
+
+        # 3. Sync and query calls also pass keep_alive="30m"
+        recorded.clear()
+        sync_res = sync_embeddings(vault)
+        assert sync_res["status"] == "SYNCED"
+        assert len(recorded) >= 1
+        assert all(req.get("keep_alive") == "30m" for req in recorded)
+
+        recorded.clear()
+        ctx = build_query_context(vault, "anlamsal sorgu")
+        assert ctx["vector"] == "on"
+        assert len(recorded) == 1
+        assert recorded[0]["keep_alive"] == "30m"
+
+        # 4. Warm-up timeout (> EMBED_WARM_TIMEOUT_S) on SessionStart is ignored cleanly without blocking hook
+        monkeypatch.setattr(emb_mod, "EMBED_WARM_TIMEOUT_S", 0.3)
+        recorded.clear()
+        delay_s["value"] = 0.65
+        t0 = time.perf_counter()
+        ss_timeout = dispatch_hook(vault, "claude", "SessionStart", {"session_id": "s-timeout", "cwd": str(tmp_path)})
+        elapsed = time.perf_counter() - t0
+        assert "hookSpecificOutput" in ss_timeout
+        assert len(recorded) == 1
+        assert recorded[0]["keep_alive"] == "30m"
+        assert elapsed < 1.0
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
 @pytest.mark.skipif(
     os.environ.get("BRAIN_ELEVEN_OLLAMA_TEST") != "1",
     reason="Set BRAIN_ELEVEN_OLLAMA_TEST=1 to run live local Ollama embedding smoke test",
 )
 def test_live_ollama_roundtrip(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import time
+    import urllib.request
+
     vault = _setup_vault(tmp_path, monkeypatch)
-    note_create(
+    note = note_create(
         vault,
         "Bilgi/Kavramlar/Live-Ollama.md",
-        "# Önbellek Mimarisi\n\nTekrarlayan sorgular RAM içinde saklanır.\n",
+        "# Önbellek Mimarisi\n\nTekrarlayan pahalı hesaplama sonuçları ara bellekte tutulur.\n",
         frontmatter={"title": "Önbellek Mimarisi", "type": "learning", "scope": "global"},
         allow_similar=True,
     )
     enable_embeddings(vault)
     sync_res = sync_embeddings(vault)
     assert sync_res["status"] == "SYNCED"
-    ctx = build_query_context(vault, "aynı işi iki kez yapmamak için hafızada tutma")
+
+    # Unload model explicitly and wait until /api/ps confirms unloaded
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    unload_req = urllib.request.Request(
+        "http://127.0.0.1:11434/api/embed",
+        data=json.dumps({"model": "bge-m3", "keep_alive": 0}).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    with opener.open(unload_req, timeout=10.0) as resp:
+        resp.read()
+    for _ in range(50):
+        ps_data = json.loads(opener.open("http://127.0.0.1:11434/api/ps", timeout=3.0).read())
+        if not any("bge-m3" in (m.get("name") or "") for m in (ps_data.get("models") or [])):
+            break
+        time.sleep(0.1)
+
+    t0 = time.perf_counter()
+    dispatch_hook(vault, "claude", "SessionStart", {"session_id": "s-live-warm", "cwd": str(vault)})
+    ctx = build_query_context(vault, "aynı işi iki kez yapmamak için bellek")
+    hook_res = dispatch_hook(
+        vault,
+        "claude",
+        "UserPromptSubmit",
+        {"session_id": "s-live-warm", "cwd": str(vault), "prompt": "aynı işi iki kez yapmamak için bellek"},
+    )
+    total_s = time.perf_counter() - t0
+
     assert ctx["vector"] == "on"
-    assert ctx["count"] >= 1
+    assert any(h["rel_path"] == note["path"] for h in ctx["hits"])
+    assert "Live-Ollama" in (hook_res.get("hookSpecificOutput") or {}).get("additionalContext", "")
+    assert total_s <= 2.0, f"cold SessionStart + first prompt took {total_s:.3f}s"
