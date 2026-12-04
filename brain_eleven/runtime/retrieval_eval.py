@@ -34,6 +34,7 @@ from brain_eleven.vault.search_text import normalize_turkish
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_FIXTURE_VAULT = REPO_ROOT / "evals" / "retrieval" / "fixture_vault"
 DEFAULT_FIXTURE_CASES = REPO_ROOT / "evals" / "retrieval" / "fixture_cases.json"
+DEFAULT_HARD_CASES = REPO_ROOT / "evals" / "retrieval" / "fixture_hard_cases.json"
 DEFAULT_BASELINE_PATH = REPO_ROOT / "evals" / "retrieval" / "baseline.json"
 OWNER_EXAM_REL_PATH = "Bilgi/Sınav/Hafıza-Sınavı.md"
 
@@ -285,6 +286,7 @@ def _evaluate_door(
                 per_case.append(
                     {
                         "id": case.get("id", f"case-{idx+1}"),
+                        "category": case.get("category"),
                         "silent": True,
                         "clean_silent": clean_silent,
                         "returned": returned_paths,
@@ -304,6 +306,7 @@ def _evaluate_door(
                 h1 = best_rank == 1
                 h3 = best_rank is not None and best_rank <= 3
                 rr = (1.0 / best_rank) if best_rank is not None else 0.0
+                case_recall = 0.0
                 if h1:
                     hit1_sum += 1
                 if h3:
@@ -311,14 +314,17 @@ def _evaluate_door(
                 mrr_sum += rr
                 if expected_fold:
                     returned_fold = {_norm_rel_fold(rp) for rp in returned_paths}
-                    pack_recall_sum += sum(1 for e in expected_fold if e in returned_fold) / len(expected_fold)
+                    case_recall = sum(1 for e in expected_fold if e in returned_fold) / len(expected_fold)
+                    pack_recall_sum += case_recall
                 per_case.append(
                     {
                         "id": case.get("id", f"case-{idx+1}"),
+                        "category": case.get("category"),
                         "silent": False,
                         "expected": expected,
                         "returned": returned_paths[:6],
                         "best_rank": best_rank,
+                        "expected_in_output": case_recall,
                         "scope_leaks": case_leaks,
                         "tokens": toks,
                         "latency_ms": round(elapsed_ms, 2),
@@ -371,6 +377,56 @@ def evaluate_vault_cases(
 
 def _strip_case_details(door_res: dict[str, Any]) -> dict[str, Any]:
     return {k: v for k, v in door_res.items() if k != "cases"}
+
+
+def _summarize_by_category(eval_res: dict[str, Any]) -> dict[str, Any]:
+    """Group active per-case metrics by ``category`` across all evaluated doors."""
+    categories = sorted(
+        {
+            str(c.get("category"))
+            for door in ("context", "hook", "pack")
+            for c in (eval_res.get(door) or {}).get("cases") or []
+            if c.get("category")
+        }
+    )
+    summary: dict[str, Any] = {}
+    for cat in categories:
+        entry: dict[str, Any] = {}
+        total_cat = 0
+        for door in ("context", "hook", "pack"):
+            cat_cases = [
+                c
+                for c in (eval_res.get(door) or {}).get("cases") or []
+                if c.get("category") == cat and not c.get("silent")
+            ]
+            total_cat = max(total_cat, len(cat_cases))
+            n = len(cat_cases)
+            entry[door] = {
+                "cases_total": n,
+                "hit_at_1": round(sum(1 for c in cat_cases if c.get("best_rank") == 1) / n, 4) if n else 0.0,
+                "hit_at_3": round(
+                    sum(1 for c in cat_cases if c.get("best_rank") is not None and c["best_rank"] <= 3) / n,
+                    4,
+                )
+                if n
+                else 0.0,
+                "mrr": round(
+                    sum((1.0 / c["best_rank"]) for c in cat_cases if c.get("best_rank") is not None) / n,
+                    4,
+                )
+                if n
+                else 0.0,
+                "expected_in_output": round(
+                    sum(float(c.get("expected_in_output") or 0.0) for c in cat_cases) / n,
+                    4,
+                )
+                if n
+                else 0.0,
+                "scope_leaks": sum(int(c.get("scope_leaks", 0)) for c in cat_cases),
+            }
+        entry["cases_total"] = total_cat
+        summary[cat] = entry
+    return summary
 
 
 def _history_path(state_vault: Path) -> Path:
@@ -437,19 +493,20 @@ def run_retrieval_eval(
     compare: str | None = None,
     fixture_dir: str | Path | None = None,
     cases_path: str | Path | None = None,
+    hard_cases_path: str | Path | None = None,
     owner_note_rel: str = OWNER_EXAM_REL_PATH,
 ) -> dict[str, Any]:
-    """Run G18 retrieval exam on ``fixture``, ``vault``, or ``both`` sets."""
-    if case_set not in {"fixture", "vault", "both"}:
-        raise ValueError("eval-retrieval --set must be 'fixture', 'vault', or 'both'")
+    """Run G18 retrieval exam on ``fixture``, ``hard``, ``vault``, or ``both`` sets."""
+    if case_set not in {"fixture", "hard", "vault", "both"}:
+        raise ValueError("eval-retrieval --set must be 'fixture', 'hard', 'vault', or 'both'")
     if compare is not None and compare != "last":
         raise ValueError("eval-retrieval --compare currently supports only 'last'")
 
     sets_out: dict[str, Any] = {}
     state_target: Path | None = None
+    f_vault = Path(fixture_dir or DEFAULT_FIXTURE_VAULT)
 
     if case_set in {"fixture", "both"}:
-        f_vault = Path(fixture_dir or DEFAULT_FIXTURE_VAULT)
         f_cases_path = Path(cases_path or DEFAULT_FIXTURE_CASES)
         if not f_vault.is_dir() or not f_cases_path.is_file():
             raise FileNotFoundError("Fixture vault or fixture_cases.json not found")
@@ -464,7 +521,25 @@ def run_retrieval_eval(
         }
         state_target = f_vault
 
-    if case_set in {"vault", "both"}:
+    if case_set in {"hard", "both"}:
+        h_cases_path = Path(hard_cases_path or DEFAULT_HARD_CASES)
+        if not f_vault.is_dir() or not h_cases_path.is_file():
+            raise FileNotFoundError("Fixture vault or fixture_hard_cases.json not found")
+        raw_hard = json.loads(h_cases_path.read_text(encoding="utf-8-sig"))
+        h_cases = raw_hard["cases"] if isinstance(raw_hard, dict) else raw_hard
+        res_hard = evaluate_vault_cases(f_vault, h_cases, stale_count=0)
+        sets_out["hard"] = {
+            "vault": res_hard["vault"],
+            "gated": False,
+            "context": _strip_case_details(res_hard["context"]),
+            "hook": _strip_case_details(res_hard["hook"]),
+            "pack": _strip_case_details(res_hard["pack"]),
+            "by_category": _summarize_by_category(res_hard),
+        }
+        if state_target is None:
+            state_target = f_vault
+
+    if case_set == "vault" or (case_set == "both" and vault):
         if not vault:
             raise ValueError("--vault is required when --set includes 'vault'")
         v_root = validate_vault_root(vault)
@@ -537,7 +612,8 @@ def format_retrieval_eval_text(result: dict[str, Any]) -> str:
     """Render concise human-readable summary of ``eval-retrieval`` output."""
     lines = [f"Retrieval Eval ({result.get('case_set')})"]
     for sname, sdata in (result.get("sets") or {}).items():
-        lines.append(f"\n[{sname}] {sdata.get('vault')}")
+        tag = " (not gated)" if sname == "hard" else ""
+        lines.append(f"\n[{sname}]{tag} {sdata.get('vault')}")
         if sname == "vault":
             stale = sdata.get("stale_cases") or []
             lines.append(f"  exam: {sdata.get('exam_note')} (exists={sdata.get('exam_exists')}, stale={len(stale)})")
@@ -551,6 +627,19 @@ def format_retrieval_eval_text(result: dict[str, Any]) -> str:
                 f"tok(mean/p95)={m.get('tokens_mean')}/{m.get('tokens_p95')} "
                 f"lat(med/p95)={m.get('latency_median_ms')}/{m.get('latency_p95_ms')} ms"
             )
+        by_cat = sdata.get("by_category") or {}
+        if by_cat:
+            lines.append("  by_category:")
+            for cat, cdata in by_cat.items():
+                cc = cdata.get("context") or {}
+                ch = cdata.get("hook") or {}
+                cp = cdata.get("pack") or {}
+                lines.append(
+                    f"    - {cat} ({cdata.get('cases_total')}): "
+                    f"context(h@1={cc.get('hit_at_1')}, h@3={cc.get('hit_at_3')}, mrr={cc.get('mrr')}) "
+                    f"hook(h@1={ch.get('hit_at_1')}, h@3={ch.get('hit_at_3')}, mrr={ch.get('mrr')}) "
+                    f"pack(in_out={cp.get('expected_in_output')}, leaks={cp.get('scope_leaks')})"
+                )
     comp = result.get("comparison")
     if isinstance(comp, dict) and comp.get("status") == "OK":
         lines.append(f"\nCompare vs {comp.get('previous_at')}: {json.dumps(comp.get('deltas'), ensure_ascii=False)}")

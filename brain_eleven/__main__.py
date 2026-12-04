@@ -297,7 +297,7 @@ def main(argv: list[str] | None = None) -> int:
     probe_cmd.add_argument("--mode", choices=["bootstrap", "prompt"], default="bootstrap")
 
     eval_cmd = sub.add_parser("eval-retrieval", help="measure retrieval hit@1/hit@3/MRR, silence, scope leaks, and latency")
-    eval_cmd.add_argument("--set", dest="case_set", choices=["fixture", "vault", "both"], default="fixture")
+    eval_cmd.add_argument("--set", dest="case_set", choices=["fixture", "hard", "vault", "both"], default="fixture")
     eval_cmd.add_argument("--json", action="store_true")
     eval_cmd.add_argument("--save", action="store_true")
     eval_cmd.add_argument("--compare", default=None)
