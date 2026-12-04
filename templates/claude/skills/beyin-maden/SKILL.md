@@ -1,0 +1,38 @@
+---
+name: beyin-maden
+description: Biten uzun oturumlardan (oturum madenciliği kuyruğu) kalıcı kararları, dersleri, hataları ve açık soruları kanıta dayalı olarak çıkarıp Brain-Eleven kasasına işlemek gerektiğinde kullan.
+---
+
+# Beyin Maden (v2)
+
+Amaç: Tamamlanan oturum transkriptlerinden gürültü ve sır üretmeden yalnızca kanıtlı, tekrar kullanılabilir öğrenimleri çıkarmaktır (`{{VAULT_PATH}}`).
+
+```text
+"{{PYTHON}}" -m brain_eleven --vault "{{VAULT_PATH}}" <komut>
+```
+
+## İş Akışı
+
+1. **Özeti hazırla:**
+   `mine prepare --next --json` (veya `--job <job_id> --json`).
+   Komut ham araç çıktılarını, dosya içeriklerini ve olası sırları eler; yaklaşık 6.000 token sınırı içinde güvenli bir özet döndürür.
+2. **En fazla 5 öğe çıkar (sabit JSON şeması):**
+   ```json
+   [
+     {
+       "kind": "decision | lesson | mistake | question",
+       "title": "Kısa ve net başlık",
+       "body": "En fazla 600 karakter kalıcı özet veya soru",
+       "project": "<proje-adı veya boş>",
+       "evidence": "Özette birebir geçen en fazla 200 karakter alıntı",
+       "confidence": "low | medium | high"
+     }
+   ]
+   ```
+   - `evidence` alanı `mine prepare` çıktısından birebir alıntı olmalıdır; tahmine dayalı kanıt yazma.
+   - Emin olmadığın çıkarımlara `low` ver (otomatik elenir).
+3. **Doğrula ve kasaya işle:**
+   `mine apply --job <job_id> --file <sonuc.json>`
+   Benzer not varsa otomatik `Ek Kanıt` ekler; `question` öğelerini `Açık-Sorular.md`ye yazar; günlükte tek özet satır açar.
+4. **Hızlı denetim:**
+   `mine report --last 10` ile son çıkarılan notları kontrol et.

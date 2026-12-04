@@ -179,8 +179,10 @@ def doctor(
     )
     unknown_tags: list[dict[str, Any]] = []
     compilation_candidates: list[dict[str, Any]] = []
+    stale_mined_notes: list[dict[str, Any]] = []
     if index_ok:
         from .compilations import compile_candidates
+        from .mining import find_stale_mined_notes
         from .tags import list_tags
 
         tag_info = list_tags(vault_root)
@@ -194,6 +196,11 @@ def doctor(
         if compilation_candidates:
             advice.append(
                 f"{len(compilation_candidates)} lesson cluster(s) ready to compile; run `compile-candidates`."
+            )
+        stale_mined_notes = find_stale_mined_notes(vault_root, days=60)
+        if stale_mined_notes:
+            advice.append(
+                f"{len(stale_mined_notes)} mined note(s) older than 60 days have 0 backlinks and are uncompiled; review with `mine report`."
             )
     if quality["unresolved_links"]:
         advice.append(
@@ -309,6 +316,8 @@ def doctor(
             "unknown_tags_count": len(unknown_tags),
             "compilation_candidates": compilation_candidates[:5],
             "compilation_candidates_count": len(compilation_candidates),
+            "stale_mined_notes": stale_mined_notes[:20],
+            "stale_mined_notes_count": len(stale_mined_notes),
         },
         "advice": advice,
     }

@@ -24,6 +24,14 @@ from .hooks import (
 )
 from .index import build_match_excerpt, build_query_context, find_similar_notes, get_note_links, search_notes, sync_vault
 from .init_vault import ensure_project_companion_files, init_vault
+from .mining import (
+    enqueue_mining_job,
+    find_stale_mined_notes,
+    mine_apply,
+    mine_prepare,
+    mine_report,
+    parse_transcript_jsonl,
+)
 from .paths import (
     VAULT_DIRS,
     default_vault_config_path,
@@ -78,11 +86,13 @@ __all__ = [
     "default_vault_config_path",
     "dispatch_hook",
     "doctor",
+    "enqueue_mining_job",
     "ensure_project_companion_files",
     "extract_links",
     "extract_title",
     "extract_wikilinks",
     "find_similar_notes",
+    "find_stale_mined_notes",
     "fix_vault_tags",
     "generate_all_project_maps",
     "generate_project_map",
@@ -97,6 +107,9 @@ __all__ = [
     "load_tag_dictionary",
     "log_daily_activity",
     "meaningful_tokens",
+    "mine_apply",
+    "mine_prepare",
+    "mine_report",
     "normalize_turkish",
     "note_create",
     "note_edit",
@@ -104,6 +117,7 @@ __all__ = [
     "note_read",
     "parse_note",
     "parse_questions_markdown",
+    "parse_transcript_jsonl",
     "recover_intents",
     "render_note",
     "resolve_project_label",
