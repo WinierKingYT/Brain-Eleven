@@ -1,0 +1,840 @@
+"""G24 Session mining: queue Hook jobs, parse transcripts safely, validate & apply extractions."""
+
+from __future__ import annotations
+
+from contextlib import closing
+from datetime import datetime, timezone
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+from typing import Any
+
+from brain_eleven.infrastructure.locking import file_lock
+from brain_eleven.projects.registry import ProjectRegistry
+from brain_eleven.runtime.capture_safety import contains_any_secret
+from brain_eleven.runtime.secret_check import contains_secret
+from brain_eleven.runtime.token_estimate import ConservativeTokenEstimator
+
+from .index import (
+    _connect,
+    _ensure_schema,
+    _norm_rel_fold,
+    find_similar_notes,
+    index_db_path,
+    sync_vault,
+)
+from .paths import state_dir_for_vault, validate_vault_root
+from .questions import ask_question
+from .records import _local_now, log_daily_activity, write_learning
+from .writer import note_edit, note_read
+
+MIN_USER_TURNS = 6
+DEFAULT_EXTRACT_TOKEN_CAP = 6000
+STALE_MINED_DAYS = 60
+MAX_MINED_ITEMS = 5
+VALID_MINED_KINDS = frozenset({"decision", "lesson", "mistake", "question"})
+VALID_CONFIDENCES = frozenset({"low", "medium", "high"})
+
+_EDIT_TOOL_NAMES = frozenset(
+    {
+        "edit",
+        "write",
+        "multiedit",
+        "notebookedit",
+        "write_file",
+        "edit_file",
+        "create_file",
+        "apply_patch",
+        "patch_file",
+    }
+)
+
+
+def _clean_line(text: str) -> str:
+    return " ".join((text or "").replace("\r", " ").replace("\n", " ").replace("\t", " ").split()).strip()
+
+
+def _has_secret(text: str) -> bool:
+    s = str(text or "")
+    return bool(contains_secret(s) or contains_any_secret(s))
+
+
+def _mining_dir(vault_root: Path) -> Path:
+    return state_dir_for_vault(vault_root) / "mining"
+
+
+def _queue_path(vault_root: Path) -> Path:
+    return _mining_dir(vault_root) / "queue.jsonl"
+
+
+def _extract_cache_path(vault_root: Path, job_id: str) -> Path:
+    return _mining_dir(vault_root) / "extracts" / f"{job_id}.json"
+
+
+def _reminder_state_path(vault_root: Path) -> Path:
+    return _mining_dir(vault_root) / "reminder_state.json"
+
+
+def _atomic_write_text(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    tmp.write_text(text, encoding="utf-8")
+    tmp.replace(path)
+
+
+def _read_queue_unlocked(q_path: Path) -> list[dict[str, Any]]:
+    if not q_path.is_file():
+        return []
+    jobs: list[dict[str, Any]] = []
+    for raw in q_path.read_text(encoding="utf-8-sig", errors="replace").splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        try:
+            obj = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(obj, dict) and obj.get("job_id"):
+            jobs.append(obj)
+    return jobs
+
+
+def _write_queue_unlocked(q_path: Path, jobs: list[dict[str, Any]]) -> None:
+    body = "".join(json.dumps(j, ensure_ascii=False) + "\n" for j in jobs)
+    _atomic_write_text(q_path, body)
+
+
+def _quick_count_user_turns(transcript_path: Path, *, max_bytes: int = 2_000_000) -> int:
+    if not transcript_path.is_file():
+        return 0
+    count = 0
+    read_bytes = 0
+    with transcript_path.open("r", encoding="utf-8-sig", errors="replace") as stream:
+        for line in stream:
+            read_bytes += len(line.encode("utf-8", errors="replace"))
+            if read_bytes > max_bytes:
+                break
+            s = line.strip()
+            if not s:
+                continue
+            try:
+                obj = json.loads(s)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(obj, dict):
+                continue
+            typ = str(obj.get("type") or "").strip().lower()
+            role = str(obj.get("role") or (obj.get("message") or {}).get("role") or "").strip().lower()
+            if typ == "user" or role == "user":
+                count += 1
+    return count
+
+
+def enqueue_mining_job(
+    vault: str | Path,
+    payload: dict[str, Any],
+    *,
+    project: str = "",
+    client: str = "claude",
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """Queue a session mining job under ``<state>/mining/queue.jsonl`` (skipping short/orchestra runs)."""
+    if os.environ.get("BRAIN_ELEVEN_MODE", "").strip().lower() == "orchestra":
+        return {"status": "SKIPPED", "reason": "orchestra_mode"}
+    if not isinstance(payload, dict):
+        return {"status": "SKIPPED", "reason": "invalid_payload"}
+
+    vault_root = validate_vault_root(vault)
+    session_id = str(payload.get("session_id") or "").strip()
+    transcript_raw = str(payload.get("transcript_path") or "").strip()
+    if not session_id or not transcript_raw:
+        return {"status": "SKIPPED", "reason": "missing_transcript"}
+
+    clean_client = _clean_line(client) or "claude"
+    t_path = Path(transcript_raw).expanduser()
+
+    raw_turns = payload.get("turn_count")
+    if isinstance(raw_turns, int) and not isinstance(raw_turns, bool) and raw_turns >= 0:
+        turn_count = raw_turns
+    else:
+        turn_count = _quick_count_user_turns(t_path)
+
+    if turn_count < MIN_USER_TURNS:
+        return {"status": "SKIPPED", "reason": "too_short", "turn_count": turn_count}
+
+    session_hash = hashlib.sha256(f"{clean_client}:{session_id}".encode("utf-8")).hexdigest()[:16]
+    job_id = f"mine-{session_hash}"
+    stamp = now if now is not None else _local_now()
+
+    job = {
+        "job_id": job_id,
+        "session_hash": session_hash,
+        "transcript_path": str(t_path),
+        "project": _clean_line(project),
+        "client": clean_client,
+        "ended_at": stamp.isoformat(timespec="seconds"),
+        "turn_count": turn_count,
+        "status": "pending",
+        "applied_at": None,
+        "summary": None,
+    }
+
+    q_path = _queue_path(vault_root)
+    q_path.parent.mkdir(parents=True, exist_ok=True)
+    with file_lock(q_path):
+        jobs = _read_queue_unlocked(q_path)
+        for existing in jobs:
+            if existing.get("job_id") == job_id:
+                return {"status": "ALREADY_QUEUED", "job": existing}
+        jobs.append(job)
+        _write_queue_unlocked(q_path, jobs)
+
+    return {"status": "QUEUED", "job": job}
+
+
+def _extract_claude_blocks(blocks: Any) -> tuple[list[str], list[str], list[str]]:
+    """Return ``(texts, tool_errors, changed_files)`` from Claude message content blocks."""
+    texts: list[str] = []
+    errors: list[str] = []
+    files: list[str] = []
+    if isinstance(blocks, str):
+        if blocks.strip():
+            texts.append(blocks.strip())
+        return texts, errors, files
+    if not isinstance(blocks, list):
+        return texts, errors, files
+
+    for blk in blocks:
+        if not isinstance(blk, dict):
+            continue
+        btype = str(blk.get("type") or "").strip().lower()
+        if btype == "text":
+            txt = str(blk.get("text") or "").strip()
+            if txt:
+                texts.append(txt)
+        elif btype == "tool_use":
+            tname = str(blk.get("name") or "").strip().lower()
+            tin = blk.get("input")
+            if tname in _EDIT_TOOL_NAMES and isinstance(tin, dict):
+                fp = tin.get("file_path") or tin.get("path") or tin.get("target_file")
+                if isinstance(fp, str) and fp.strip():
+                    files.append(Path(fp.strip()).name)
+        elif btype == "tool_result":
+            # Drop normal tool outputs/file contents completely; keep short error summary only on is_error
+            if blk.get("is_error") is True:
+                rc = blk.get("content")
+                err_txt = rc if isinstance(rc, str) else json.dumps(rc, ensure_ascii=False)
+                clean_err = _clean_line(err_txt)[:200]
+                if clean_err:
+                    errors.append(clean_err)
+    return texts, errors, files
+
+
+def parse_transcript_jsonl(
+    transcript_path: str | Path,
+    *,
+    token_cap: int = DEFAULT_EXTRACT_TOKEN_CAP,
+) -> dict[str, Any]:
+    """Defensively parse Claude/OpenAI/event JSONL into a compact, secret-scrubbed extract."""
+    t_path = Path(transcript_path).expanduser()
+    if not t_path.is_file():
+        raise FileNotFoundError(f"Transkript dosyası bulunamadı: {transcript_path}")
+
+    turns: list[dict[str, str]] = []
+    current_user = ""
+    current_assistant_final = ""
+    decisions: list[str] = []
+    tool_errors: list[str] = []
+    changed_files: list[str] = []
+    seen_files: set[str] = set()
+    user_turns = 0
+    skipped_entries = 0
+
+    def _add_file(name: str) -> None:
+        clean_name = Path(_clean_line(name)).name if name else ""
+        if clean_name and not _has_secret(clean_name) and clean_name not in seen_files:
+            seen_files.add(clean_name)
+            changed_files.append(clean_name)
+
+    def _add_error(err: str) -> None:
+        clean_err = _clean_line(err)[:200]
+        if clean_err and not _has_secret(clean_err) and clean_err not in tool_errors:
+            tool_errors.append(clean_err)
+
+    def _flush_turn() -> None:
+        nonlocal current_user, current_assistant_final
+        if current_user or current_assistant_final:
+            turns.append({"user": current_user, "assistant": current_assistant_final})
+            current_user = ""
+            current_assistant_final = ""
+
+    with t_path.open("r", encoding="utf-8-sig", errors="replace") as stream:
+        for raw_line in stream:
+            line = raw_line.strip()
+            if not line:
+                continue
+            try:
+                entry = json.loads(line)
+            except json.JSONDecodeError:
+                skipped_entries += 1
+                continue
+            if not isinstance(entry, dict):
+                skipped_entries += 1
+                continue
+
+            etype = str(entry.get("type") or "").strip().lower()
+            msg = entry.get("message") if isinstance(entry.get("message"), dict) else None
+            role = str(entry.get("role") or (msg.get("role") if msg else "") or "").strip().lower()
+
+            if etype == "decision":
+                dec_txt = _clean_line(str(entry.get("text") or entry.get("content") or entry.get("summary") or ""))
+                if dec_txt and not _has_secret(dec_txt):
+                    decisions.append(dec_txt[:300])
+                continue
+            if etype == "tool_error":
+                _add_error(str(entry.get("error") or entry.get("message") or entry.get("content") or ""))
+                continue
+            if etype == "file_change":
+                fp = entry.get("path") or entry.get("file_path") or entry.get("file") or ""
+                if isinstance(fp, str):
+                    _add_file(fp)
+                continue
+
+            # Claude/OpenAI conversation entries
+            if etype == "user" or (not etype and role == "user"):
+                _flush_turn()
+                user_turns += 1
+                content = msg.get("content") if msg is not None else entry.get("content")
+                texts, errs, files = _extract_claude_blocks(content)
+                for fn in files:
+                    _add_file(fn)
+                for er in errs:
+                    _add_error(er)
+                safe_texts = [_clean_line(t) for t in texts if t.strip() and not _has_secret(t)]
+                current_user = " ".join(safe_texts).strip()
+                continue
+
+            if etype == "assistant" or (not etype and role == "assistant"):
+                content = msg.get("content") if msg is not None else entry.get("content")
+                texts, errs, files = _extract_claude_blocks(content)
+                for fn in files:
+                    _add_file(fn)
+                for er in errs:
+                    _add_error(er)
+                # OpenAI tool_calls support (filename only, drop arguments)
+                tool_calls = entry.get("tool_calls")
+                if isinstance(tool_calls, list):
+                    for tc in tool_calls:
+                        if not isinstance(tc, dict):
+                            continue
+                        fn_obj = tc.get("function") or {}
+                        tname = str(fn_obj.get("name") or tc.get("name") or "").strip().lower()
+                        if tname in _EDIT_TOOL_NAMES:
+                            raw_args = fn_obj.get("arguments")
+                            if isinstance(raw_args, str):
+                                try:
+                                    raw_args = json.loads(raw_args)
+                                except json.JSONDecodeError:
+                                    raw_args = {}
+                            if isinstance(raw_args, dict):
+                                fp = raw_args.get("file_path") or raw_args.get("path")
+                                if isinstance(fp, str):
+                                    _add_file(fp)
+                safe_texts = [_clean_line(t) for t in texts if t.strip() and not _has_secret(t)]
+                if safe_texts:
+                    # Keep ONLY assistant's final text message per turn
+                    current_assistant_final = " ".join(safe_texts).strip()
+                continue
+
+            if etype == "tool_result" or role == "tool":
+                # Drop raw tool outputs; record short error only if flagged error
+                if entry.get("is_error") is True:
+                    _add_error(str(entry.get("error") or entry.get("content") or ""))
+                continue
+
+            # Unknown entry types are silently skipped
+            skipped_entries += 1
+
+    _flush_turn()
+
+    est = ConservativeTokenEstimator()
+    blocks: list[str] = []
+    used_tokens = 0
+
+    meta_lines: list[str] = []
+    if changed_files:
+        meta_lines.append("Değişen dosyalar: " + ", ".join(changed_files))
+    if tool_errors:
+        meta_lines.append("Araç hataları:\n" + "\n".join(f"- {e}" for e in tool_errors))
+    if decisions:
+        meta_lines.append("Açık kararlar:\n" + "\n".join(f"- {d}" for d in decisions))
+    if meta_lines:
+        meta_block = "\n".join(meta_lines)
+        meta_tok = est.estimate(meta_block).count
+        if meta_tok <= token_cap:
+            blocks.append(meta_block)
+            used_tokens += meta_tok
+
+    for idx, tr in enumerate(turns, start=1):
+        parts: list[str] = []
+        if tr["user"]:
+            parts.append(f"[Kullanıcı {idx}] {tr['user']}")
+        if tr["assistant"]:
+            parts.append(f"[Asistan {idx}] {tr['assistant']}")
+        if not parts:
+            continue
+        turn_block = "\n".join(parts)
+        tok = est.estimate(turn_block).count + 2
+        if used_tokens + tok > token_cap:
+            break
+        blocks.append(turn_block)
+        used_tokens += tok
+
+    extract_text = "\n\n".join(blocks).strip()
+    return {
+        "extract_text": extract_text,
+        "used_tokens": used_tokens,
+        "token_cap": token_cap,
+        "user_turns": user_turns,
+        "changed_files": changed_files,
+        "tool_errors": tool_errors,
+        "skipped_entries": skipped_entries,
+    }
+
+
+def mine_prepare(
+    vault: str | Path,
+    *,
+    job_id: str | None = None,
+    pick_next: bool = False,
+    token_cap: int = DEFAULT_EXTRACT_TOKEN_CAP,
+) -> dict[str, Any]:
+    """Prepare a compact, secret-scrubbed transcript extract for an agent using ``beyin-maden``."""
+    vault_root = validate_vault_root(vault)
+    q_path = _queue_path(vault_root)
+    with file_lock(q_path):
+        jobs = _read_queue_unlocked(q_path)
+
+    target: dict[str, Any] | None = None
+    if job_id:
+        for j in jobs:
+            if j.get("job_id") == job_id:
+                target = j
+                break
+        if target is None:
+            raise KeyError(f"Maden işi bulunamadı: {job_id}")
+    else:
+        for j in jobs:
+            if j.get("status") == "pending":
+                target = j
+                break
+        if target is None:
+            return {
+                "status": "EMPTY",
+                "job": None,
+                "extract": "",
+                "used_tokens": 0,
+                "token_cap": token_cap,
+                "changed_files": [],
+                "tool_errors": [],
+                "skipped_entries": 0,
+            }
+
+    parsed = parse_transcript_jsonl(target["transcript_path"], token_cap=token_cap)
+    cache_path = _extract_cache_path(vault_root, target["job_id"])
+    _atomic_write_text(
+        cache_path,
+        json.dumps(
+            {
+                "job_id": target["job_id"],
+                "extract_text": parsed["extract_text"],
+                "used_tokens": parsed["used_tokens"],
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+        + "\n",
+    )
+
+    return {
+        "status": "OK",
+        "job": target,
+        "extract": parsed["extract_text"],
+        "used_tokens": parsed["used_tokens"],
+        "token_cap": token_cap,
+        "changed_files": parsed["changed_files"],
+        "tool_errors": parsed["tool_errors"],
+        "skipped_entries": parsed["skipped_entries"],
+    }
+
+
+def _norm_ws_fold(text: str) -> str:
+    return " ".join((text or "").split()).casefold()
+
+
+def _validate_apply_items(raw_payload: Any, job_project: str) -> list[dict[str, Any]]:
+    if isinstance(raw_payload, dict) and "items" in raw_payload:
+        items = raw_payload["items"]
+    elif isinstance(raw_payload, list):
+        items = raw_payload
+    else:
+        raise ValueError("Maden JSON çıktısı bir liste veya `items` anahtarlı nesne olmalıdır")
+
+    if not isinstance(items, list):
+        raise ValueError("`items` bir liste olmalıdır")
+    if len(items) > MAX_MINED_ITEMS:
+        raise ValueError(f"Tek oturumda en fazla {MAX_MINED_ITEMS} maden öğesi olabilir (gelen: {len(items)})")
+
+    validated: list[dict[str, Any]] = []
+    for idx, item in enumerate(items):
+        if not isinstance(item, dict):
+            raise ValueError(f"Öğe #{idx} sözlük değil")
+        kind = str(item.get("kind") or "").strip().lower()
+        if kind not in VALID_MINED_KINDS:
+            raise ValueError(f"Geçersiz kind: {kind!r}")
+        title = _clean_line(str(item.get("title") or ""))
+        if not title:
+            raise ValueError(f"Öğe #{idx} title boş olamaz")
+        body = str(item.get("body") or "").strip()
+        if not body or len(body) > 600:
+            raise ValueError(f"Öğe #{idx} body 1..600 karakter olmalıdır")
+        evidence = _clean_line(str(item.get("evidence") or ""))
+        if not evidence or len(evidence) > 200:
+            raise ValueError(f"Öğe #{idx} evidence 1..200 karakter olmalıdır")
+        confidence = str(item.get("confidence") or "").strip().lower()
+        if confidence not in VALID_CONFIDENCES:
+            raise ValueError(f"Geçersiz confidence: {confidence!r}")
+        item_proj = _clean_line(str(item.get("project") if item.get("project") is not None else job_project))
+        if job_project and item_proj and item_proj.casefold() != job_project.casefold():
+            raise ValueError(f"Öğe #{idx} proje kapsamı ({item_proj}) iş projesiyle ({job_project}) uyuşmuyor")
+
+        validated.append(
+            {
+                "kind": kind,
+                "title": title,
+                "body": body,
+                "project": item_proj or job_project,
+                "evidence": evidence,
+                "confidence": confidence,
+            }
+        )
+    return validated
+
+
+def mine_apply(
+    vault: str | Path,
+    *,
+    job_id: str,
+    file_path: str | Path,
+    client: str = "",
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """Validate and apply agent-extracted session notes with anti-hallucination, safety, and scope guards."""
+    vault_root = validate_vault_root(vault)
+    q_path = _queue_path(vault_root)
+    with file_lock(q_path):
+        jobs = _read_queue_unlocked(q_path)
+    job = next((j for j in jobs if j.get("job_id") == job_id), None)
+    if job is None:
+        raise KeyError(f"Maden işi bulunamadı: {job_id}")
+
+    in_path = Path(file_path).expanduser()
+    if not in_path.is_file():
+        raise FileNotFoundError(f"Maden JSON dosyası bulunamadı: {file_path}")
+    raw_payload = json.loads(in_path.read_text(encoding="utf-8-sig"))
+
+    job_proj = _clean_line(str(job.get("project") or ""))
+    items = _validate_apply_items(raw_payload, job_proj)
+    effective_client = _clean_line(client or str(job.get("client") or "manual")) or "manual"
+
+    # Client-project gate: refuse free: models on client projects
+    reg = ProjectRegistry(state_dir_for_vault(vault_root) / "project-registry.json")
+    proj_refs = {p for p in [job_proj, *(it["project"] for it in items)] if p}
+    if effective_client.lower().startswith("free:") and any(reg.is_client_project(p) for p in proj_refs):
+        raise PermissionError(
+            f"Müşteri projesi için `{effective_client}` (free:) istemcisinin maden çıktısı reddedildi."
+        )
+
+    cache_path = _extract_cache_path(vault_root, job_id)
+    if cache_path.is_file():
+        cached = json.loads(cache_path.read_text(encoding="utf-8-sig"))
+        extract_text = str(cached.get("extract_text") or "")
+    else:
+        extract_text = parse_transcript_jsonl(job["transcript_path"])["extract_text"]
+    norm_extract = _norm_ws_fold(extract_text)
+
+    stamp = now if now is not None else _local_now()
+    date_str = stamp.strftime("%Y-%m-%d")
+    session_hash = str(job.get("session_hash") or job_id.removeprefix("mine-"))
+    miner_author = f"miner:{effective_client}"
+
+    created: list[str] = []
+    updated: list[str] = []
+    questions: list[dict[str, Any]] = []
+    dropped: list[dict[str, str]] = []
+
+    for it in items:
+        if it["confidence"] == "low":
+            dropped.append({"title": it["title"], "reason": "low_confidence"})
+            continue
+        norm_ev = _norm_ws_fold(it["evidence"])
+        if not norm_ev or norm_ev not in norm_extract:
+            dropped.append({"title": it["title"], "reason": "evidence_not_in_extract"})
+            continue
+        if _has_secret(it["title"]) or _has_secret(it["body"]) or _has_secret(it["evidence"]):
+            dropped.append({"title": it["title"], "reason": "secret_detected"})
+            continue
+
+        item_proj = it["project"]
+        if it["kind"] == "question":
+            q_body = it["body"]
+            q_title = it["title"]
+            q_text = q_title if q_title.endswith("?") and q_title in q_body else (
+                f"{q_title}: {q_body}" if q_title.casefold() not in q_body.casefold() else q_body
+            )
+            q_res = ask_question(
+                vault_root,
+                q_text,
+                project=item_proj,
+                client=miner_author,
+                now=stamp,
+            )
+            questions.append(q_res)
+            continue
+
+        similar = find_similar_notes(vault_root, it["title"], it["body"], project=item_proj, limit=1)
+        if similar:
+            target_rel = similar[0]["rel_path"]
+            cur = note_read(vault_root, target_rel)
+            ek = (
+                f"## Ek Kanıt ({date_str})\n\n{it['body']}\n\n"
+                f"> Kanıt: {it['evidence']}\n"
+                f"- Maden: {miner_author} ({session_hash})\n"
+            )
+            note_edit(vault_root, target_rel, expected_hash=cur["sha256"], append=ek)
+            updated.append(target_rel)
+        else:
+            w_res = write_learning(
+                vault_root,
+                it["title"],
+                f"{it['body']}\n\n> Kanıt: {it['evidence']}",
+                project=item_proj,
+                tags=[it["kind"]],
+                source="",
+                allow_similar=True,
+                client=effective_client,
+                author=miner_author,
+                mined_from=session_hash,
+                scope="project" if item_proj else "shared",
+                log_daily=False,
+            )
+            created.append(w_res["path"])
+
+    summary_parts = [f"{len(created)} not", f"{len(updated)} güncelleme"]
+    if questions:
+        summary_parts.append(f"{len(questions)} soru")
+    summary_text = f"maden: {', '.join(summary_parts)}"
+
+    with file_lock(q_path):
+        jobs_now = _read_queue_unlocked(q_path)
+        for j in jobs_now:
+            if j.get("job_id") == job_id:
+                j["status"] = "done"
+                j["applied_at"] = stamp.isoformat(timespec="seconds")
+                j["summary"] = summary_text
+        _write_queue_unlocked(q_path, jobs_now)
+
+    daily_rel = "skipped"
+    if created or updated or questions:
+        first_rel = created[0] if created else (updated[0] if updated else questions[0].get("path", ""))
+        try:
+            daily_rel = log_daily_activity(
+                vault_root,
+                rel_path=first_rel,
+                summary=summary_text,
+                project=job_proj,
+                action="maden",
+                now=stamp,
+            )
+        except Exception:
+            daily_rel = "skipped"
+
+    return {
+        "status": "APPLIED",
+        "job_id": job_id,
+        "created": created,
+        "updated": updated,
+        "questions": questions,
+        "dropped": dropped,
+        "summary": summary_text,
+        "daily_note": daily_rel,
+    }
+
+
+def _parse_fm_json(raw: Any) -> dict[str, Any]:
+    if isinstance(raw, dict):
+        return raw
+    if isinstance(raw, str) and raw.strip():
+        try:
+            parsed = json.loads(raw)
+            return parsed if isinstance(parsed, dict) else {}
+        except json.JSONDecodeError:
+            return {}
+    return {}
+
+
+def _parse_note_dt(updated_at: str, abs_path: Path) -> datetime:
+    raw = str(updated_at or "").strip()
+    if raw:
+        try:
+            dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+            if dt.tzinfo is not None:
+                dt = dt.astimezone().replace(tzinfo=None)
+            return dt
+        except ValueError:
+            pass
+    if abs_path.is_file():
+        return datetime.fromtimestamp(abs_path.stat().st_mtime)
+    return _local_now()
+
+
+def _content_backlink_counts(conn: Any) -> dict[str, int]:
+    """Count resolved incoming links excluding daily activity logs and archive notes."""
+    counts: dict[str, int] = {}
+    for lrow in conn.execute(
+        "SELECT src_rel, target_rel FROM links WHERE status = 'resolved' AND target_rel IS NOT NULL"
+    ).fetchall():
+        src_fold = _norm_rel_fold(lrow["src_rel"])
+        if src_fold.startswith("günlük/") or src_fold.startswith("arşiv/"):
+            continue
+        tgt = lrow["target_rel"]
+        counts[tgt] = counts.get(tgt, 0) + 1
+    return counts
+
+
+def mine_report(vault: str | Path, *, last: int = 10) -> dict[str, Any]:
+    """List recent mined notes for quick owner review."""
+    vault_root = validate_vault_root(vault)
+    sync_vault(vault_root)
+    q_path = _queue_path(vault_root)
+    with file_lock(q_path):
+        jobs = _read_queue_unlocked(q_path)
+    pending_count = sum(1 for j in jobs if j.get("status") == "pending")
+
+    db_path = index_db_path(vault_root)
+    with closing(_connect(db_path)) as conn:
+        _ensure_schema(conn, vault_root)
+        rows = conn.execute(
+            "SELECT rel_path, title, project, frontmatter_json, updated_at FROM notes ORDER BY updated_at DESC, rel_path ASC"
+        ).fetchall()
+        backlink_counts = _content_backlink_counts(conn)
+
+    mined_notes: list[dict[str, Any]] = []
+    for r in rows:
+        fm = _parse_fm_json(r["frontmatter_json"])
+        author = str(fm.get("author") or "").strip()
+        mined_from = str(fm.get("mined_from") or "").strip()
+        if not mined_from and not author.startswith("miner:"):
+            continue
+        rel = r["rel_path"]
+        mined_notes.append(
+            {
+                "rel_path": rel,
+                "title": str(r["title"] or ""),
+                "project": str(r["project"] or ""),
+                "author": author,
+                "mined_from": mined_from,
+                "updated_at": str(r["updated_at"] or ""),
+                "compiled_into": str(fm.get("compiled_into") or "").strip() or None,
+                "backlinks_count": int(backlink_counts.get(rel, 0)),
+            }
+        )
+        if len(mined_notes) >= max(1, last):
+            break
+
+    return {
+        "status": "OK",
+        "count": len(mined_notes),
+        "pending_jobs_count": pending_count,
+        "notes": mined_notes,
+    }
+
+
+def find_stale_mined_notes(
+    vault: str | Path,
+    *,
+    days: int = STALE_MINED_DAYS,
+    now: datetime | None = None,
+) -> list[dict[str, Any]]:
+    """Return mined notes older than ``days`` with 0 incoming backlinks and not compiled."""
+    vault_root = validate_vault_root(vault)
+    ref_now = now if now is not None else _local_now()
+    if ref_now.tzinfo is not None:
+        ref_now = ref_now.astimezone().replace(tzinfo=None)
+
+    db_path = index_db_path(vault_root)
+    if not db_path.is_file():
+        return []
+    with closing(_connect(db_path)) as conn:
+        _ensure_schema(conn, vault_root)
+        rows = conn.execute(
+            "SELECT rel_path, title, project, frontmatter_json, updated_at FROM notes ORDER BY rel_path ASC"
+        ).fetchall()
+        backlink_counts = _content_backlink_counts(conn)
+
+    stale: list[dict[str, Any]] = []
+    for r in rows:
+        fm = _parse_fm_json(r["frontmatter_json"])
+        author = str(fm.get("author") or "").strip()
+        mined_from = str(fm.get("mined_from") or "").strip()
+        if not mined_from and not author.startswith("miner:"):
+            continue
+        compiled_into = fm.get("compiled_into")
+        if isinstance(compiled_into, list) and any(str(x).strip() for x in compiled_into):
+            continue
+        if isinstance(compiled_into, str) and compiled_into.strip():
+            continue
+        rel = r["rel_path"]
+        if int(backlink_counts.get(rel, 0)) > 0:
+            continue
+        dt = _parse_note_dt(str(r["updated_at"] or ""), vault_root / rel)
+        age_days = (ref_now - dt).days
+        if age_days >= days:
+            stale.append(
+                {
+                    "rel_path": rel,
+                    "title": str(r["title"] or ""),
+                    "age_days": age_days,
+                    "mined_from": mined_from,
+                }
+            )
+    return stale
+
+
+def session_start_mining_reminder(vault: str | Path, *, now: datetime | None = None) -> str | None:
+    """Return once-per-day SessionStart reminder when mined jobs wait in queue."""
+    vault_root = validate_vault_root(vault)
+    q_path = _queue_path(vault_root)
+    if not q_path.is_file():
+        return None
+    with file_lock(q_path):
+        jobs = _read_queue_unlocked(q_path)
+    pending = sum(1 for j in jobs if j.get("status") == "pending")
+    if pending <= 0:
+        return None
+
+    stamp = now if now is not None else _local_now()
+    today = stamp.strftime("%Y-%m-%d")
+    rem_path = _reminder_state_path(vault_root)
+    with file_lock(rem_path):
+        if rem_path.is_file():
+            try:
+                prev = json.loads(rem_path.read_text(encoding="utf-8-sig"))
+                if isinstance(prev, dict) and prev.get("last_date") == today:
+                    return None
+            except (OSError, json.JSONDecodeError):
+                pass
+        _atomic_write_text(rem_path, json.dumps({"last_date": today, "pending": pending}) + "\n")
+    return f"{pending} oturum madencilik bekliyor: `beyin-maden`"

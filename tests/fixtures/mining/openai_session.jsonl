@@ -1,0 +1,16 @@
+{"type": "custom_vendor_event", "payload": {"ignored": true}}
+{"role": "user", "content": "Codex oturumu: API hız sınırını incele."}
+{"role": "assistant", "content": "Önce mevcut limiter dosyasına bakıyorum.", "tool_calls": [{"function": {"name": "write_file", "arguments": "{\"path\": \"api/rate_limiter.py\", \"content\": \"RAW_FILE_SHOULD_NOT_APPEAR_OPENAI\"}"}}]}
+{"role": "tool", "content": "RAW_OPENAI_TOOL_OUTPUT_MUST_DROP"}
+{"role": "assistant", "content": "Sabit pencere yerine kayan pencere algoritması patlamaları engelledi."}
+{"role": "user", "content": "Anahtar sk-proj-ABCDEFGHIJKLMNOPQRSTUVWXYZ123456 testte geçti mi?"}
+{"role": "assistant", "content": "Ortam değişkeni üzerinden güvenli okuma doğrulandı."}
+{"role": "user", "content": "Yeniden deneme limiti?"}
+{"role": "assistant", "content": "En fazla üç yeniden deneme uygulanmalı."}
+{"role": "user", "content": "Hata kodu eşlemesi?"}
+{"role": "tool", "is_error": true, "content": "HTTP 429 retry-after header missing in mock server"}
+{"role": "assistant", "content": "429 yanıtında Retry-After başlığı eksikse varsayılan 2 saniye beklenir."}
+{"role": "user", "content": "Dokümantasyon?"}
+{"role": "assistant", "content": "Rate limiter davranış notları hazırlandı."}
+{"role": "user", "content": "Son kontrolü tamamla."}
+{"role": "assistant", "content": "Tüm OpenAI oturum testleri tamamlandı."}

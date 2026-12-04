@@ -630,6 +630,15 @@ def handle_session_start(vault: str | Path, payload: dict[str, Any], *, client: 
     if receipts_block:
         candidates.append((receipts_block, {}))
 
+    try:
+        from .mining import session_start_mining_reminder
+
+        mine_msg = session_start_mining_reminder(vault_root)
+        if mine_msg:
+            candidates.append((mine_msg, {}))
+    except Exception:
+        pass
+
     kept_sections: list[str] = []
     injected = dict(sess.get("injected", {}))
     used_chars = 0
@@ -823,6 +832,13 @@ def handle_stop_or_end(vault: str | Path, event: str, payload: dict[str, Any], *
     session_id = str(payload.get("session_id") or "default")
     project = resolve_project_label(vault_root, cwd)
     state_path, sess = _load_session_state(vault_root, client, session_id, project)
+
+    try:
+        from .mining import enqueue_mining_job
+
+        enqueue_mining_job(vault_root, payload, project=project, client=client)
+    except Exception:
+        pass
 
     if sess.get("stop_reminded"):
         return {}

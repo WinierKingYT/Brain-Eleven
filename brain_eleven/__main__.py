@@ -81,6 +81,11 @@ def _build_contract_payload() -> dict[str, object]:
             {"name": "compile-candidates", "flags": ["--project", "--min", "--all-projects", "--json"]},
             {"name": "compile-prepare", "flags": ["--tag", "--cluster", "--project", "--budget", "--all-projects", "--json"]},
             {"name": "compile-apply", "flags": ["--tag", "--file", "--project"]},
+            {
+                "name": "mine",
+                "args": ["<prepare|apply|report>"],
+                "flags": ["--job", "--next", "--file", "--client", "--last", "--budget", "--json"],
+            },
             {"name": "sync", "flags": ["--force"]},
             {"name": "doctor", "flags": ["--home", "--fix", "--fix-tags"]},
             {
@@ -243,6 +248,7 @@ def main(argv: list[str] | None = None) -> int:
     proj_cmd.add_argument("action", choices=["add"])
     proj_cmd.add_argument("root")
     proj_cmd.add_argument("--label", default=None)
+    proj_cmd.add_argument("--client-project", action="store_true", help="mark as client project (blocks free: miners)")
 
     karne_cmd = sub.add_parser("karne", help="print active Model karnesi notes")
     karne_cmd.add_argument("--project-root", default=None)
@@ -336,6 +342,23 @@ def main(argv: list[str] | None = None) -> int:
     sr_cmd.add_argument("--tokens", type=int, default=None)
     sr_cmd.add_argument("--turns", type=int, default=None)
     sr_cmd.add_argument("--diff-note", default="")
+
+    mine_cmd = sub.add_parser("mine", help="prepare, apply, and report session mining jobs")
+    mine_sub = mine_cmd.add_subparsers(dest="mine_action", required=True)
+    mp_cmd = mine_sub.add_parser("prepare", help="prepare bounded transcript extract for an agent")
+    mp_cmd.add_argument("--job", default=None, dest="job_id")
+    mp_cmd.add_argument("--next", action="store_true", dest="pick_next")
+    mp_cmd.add_argument("--budget", type=int, default=6000)
+    mp_cmd.add_argument("--json", action="store_true")
+
+    ma_cmd = mine_sub.add_parser("apply", help="validate and apply mined items JSON to the vault")
+    ma_cmd.add_argument("--job", required=True, dest="job_id")
+    ma_cmd.add_argument("--file", required=True, dest="file_path")
+    ma_cmd.add_argument("--client", default="")
+
+    mr_cmd = mine_sub.add_parser("report", help="list recent mined notes and pending queue count")
+    mr_cmd.add_argument("--last", type=int, default=10)
+    mr_cmd.add_argument("--json", action="store_true")
 
     args = parser.parse_args(argv)
     try:
@@ -583,11 +606,18 @@ def main(argv: list[str] | None = None) -> int:
                 reg = ProjectRegistry(sd / "project-registry.json")
                 existing = reg.resolve(args.root)
                 if existing:
+                    if args.client_project and not existing.get("client_project"):
+                        existing = reg.set_client_project(existing["project_id"], True)
                     proj_label = str(existing.get("project_label") or Path(args.root).resolve().name)
                     ensure_project_companion_files(vault, proj_label)
                     result = {"status": "ALREADY_ENROLLED", **existing}
                 else:
-                    entry = reg.register(args.root, project_label=args.label, proactive_capture=True)
+                    entry = reg.register(
+                        args.root,
+                        project_label=args.label,
+                        proactive_capture=True,
+                        client_project=args.client_project,
+                    )
                     proj_label = str(entry.get("project_label") or Path(args.root).resolve().name)
                     ensure_project_companion_files(vault, proj_label)
                     result = {"status": "ENROLLED", **entry}
@@ -741,6 +771,34 @@ def main(argv: list[str] | None = None) -> int:
                     turns=args.turns,
                     diff_note=args.diff_note,
                 )
+            elif args.command == "mine":
+                from .vault import mine_apply, mine_prepare, mine_report
+
+                if args.mine_action == "prepare":
+                    result = mine_prepare(
+                        vault,
+                        job_id=args.job_id,
+                        pick_next=args.pick_next,
+                        token_cap=args.budget,
+                    )
+                    if not args.json and result["status"] == "OK":
+                        print(result["extract"])
+                        return 0
+                elif args.mine_action == "apply":
+                    result = mine_apply(
+                        vault,
+                        job_id=args.job_id,
+                        file_path=args.file_path,
+                        client=args.client,
+                    )
+                elif args.mine_action == "report":
+                    result = mine_report(vault, last=args.last)
+                    if not args.json:
+                        lines = [f"Bekleyen maden işi: {result['pending_jobs_count']}"]
+                        for n in result["notes"]:
+                            lines.append(f"  - {n['rel_path']} ({n['author']}, geri bağlantı: {n['backlinks_count']})")
+                        print("\n".join(lines))
+                        return 0
             else:
                 raise ValueError(f"Unknown command: {args.command}")
 

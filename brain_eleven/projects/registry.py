@@ -158,6 +158,8 @@ class ProjectRegistry:
                 raise ProjectRegistryError(f"Unsupported project status: {status}")
             if not isinstance(project.get("proactive_capture", False), bool):
                 raise ProjectRegistryError("proactive_capture must be boolean")
+            if not isinstance(project.get("client_project", False), bool):
+                raise ProjectRegistryError("client_project must be boolean")
             seen_ids.add(project_id)
             seen_roots.add(root)
 
@@ -270,6 +272,7 @@ class ProjectRegistry:
         project_id: Optional[str] = None,
         status: str = "active",
         proactive_capture: bool = False,
+        client_project: bool = False,
         expected_revision: Optional[int] = None,
     ) -> Dict:
         """Register or return a project identity, rejecting conflicting IDs."""
@@ -292,6 +295,8 @@ class ProjectRegistry:
                     if by_root["status"] != "active":
                         raise ProjectRegistryError("Archived projects cannot enable proactive capture")
                     by_root["proactive_capture"] = True
+                if client_project:
+                    by_root["client_project"] = True
                 return dict(by_root)
 
             resolved_id = str(project_id or "").strip() or f"proj_{secrets.token_hex(12)}"
@@ -304,6 +309,7 @@ class ProjectRegistry:
                 "root": normalized_root,
                 "status": status,
                 "proactive_capture": bool(proactive_capture),
+                "client_project": bool(client_project),
                 "created_at": _utc_now(),
                 "updated_at": _utc_now(),
             }
@@ -394,6 +400,36 @@ class ProjectRegistry:
             return dict(record)
 
         return self._mutate(mutate, expected_revision=expected_revision)
+
+    def set_client_project(
+        self,
+        project_id: str,
+        client_project: bool,
+        expected_revision: Optional[int] = None,
+    ) -> Dict:
+        """Mark or unmark a project as a client project (blocks ``free:`` miners)."""
+        def mutate(data):
+            record = next((item for item in data["projects"] if item["project_id"] == project_id), None)
+            if record is None:
+                raise ProjectRegistryError(f"Unknown project_id: {project_id}")
+            record["client_project"] = bool(client_project)
+            record["updated_at"] = _utc_now()
+            return dict(record)
+
+        return self._mutate(mutate, expected_revision=expected_revision)
+
+    def is_client_project(self, project_ref: str) -> bool:
+        """Return True if *project_ref* (project_id or Turkish-normalized label) is a client project."""
+        clean = str(project_ref or "").strip()
+        if not clean or not self.path.exists():
+            return False
+        from brain_eleven.vault.search_text import normalize_turkish
+
+        fold = normalize_turkish(clean)
+        for item in self.load()["projects"]:
+            if item.get("project_id") == clean or normalize_turkish(str(item.get("project_label") or "")) == fold:
+                return bool(item.get("client_project", False))
+        return False
 
     def migrate_legacy_opt_in_config(
         self,

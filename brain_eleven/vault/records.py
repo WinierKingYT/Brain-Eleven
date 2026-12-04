@@ -322,6 +322,10 @@ def write_learning(
     trace_id: str | None = None,
     allow_similar: bool = False,
     client: str = "",
+    author: str = "",
+    mined_from: str = "",
+    scope: str | None = None,
+    log_daily: bool = True,
 ) -> dict[str, Any]:
     """Record an immature learning note under ``Bilgi/Kavramlar/``."""
     vault_root = validate_vault_root(vault)
@@ -336,6 +340,13 @@ def write_learning(
     clean_client = " ".join((client or "").split()).strip()
     if clean_client:
         validate_note_content_safe(clean_client)
+    clean_author = " ".join((author or "").split()).strip()
+    if clean_author:
+        validate_note_content_safe(clean_author)
+    clean_mined = " ".join((mined_from or "").split()).strip()
+    if clean_mined:
+        validate_note_content_safe(clean_mined)
+    target_scope = (scope or "shared").strip() or "shared"
     clean_trace_id = resolve_trace_id(trace_id)
 
     slug = _slug(clean_title, limit=48)
@@ -355,9 +366,13 @@ def write_learning(
             section = f"## Öğrenim ({now_iso[:10]})\n\n{clean_content}\n"
             if source:
                 section += f"\n- Kaynak: {source}\n"
-            updates: dict[str, Any] = {"updated_at": now_iso, "scope": "shared"}
+            updates: dict[str, Any] = {"updated_at": now_iso, "scope": target_scope}
             if clean_client:
                 updates["client"] = clean_client
+            if clean_author:
+                updates["author"] = clean_author
+            if clean_mined:
+                updates["mined_from"] = clean_mined
             if clean_trace_id:
                 updates["trace_id"] = clean_trace_id
             if clean_tags:
@@ -376,14 +391,18 @@ def write_learning(
                 append=section,
                 frontmatter_updates=updates,
             )
-            daily_status = log_daily_activity(
-                vault_root,
-                rel_path=res["path"],
-                summary=clean_title,
-                project=(project or "").strip(),
-                action="ders",
-                trace_id=clean_trace_id,
-                now=now_local,
+            daily_status = (
+                log_daily_activity(
+                    vault_root,
+                    rel_path=res["path"],
+                    summary=clean_title,
+                    project=(project or "").strip(),
+                    action="ders",
+                    trace_id=clean_trace_id,
+                    now=now_local,
+                )
+                if log_daily
+                else "ok"
             )
             out_upd: dict[str, Any] = {"status": "UPDATED", "path": res["path"], "sha256": res["sha256"]}
             if clean_trace_id:
@@ -397,7 +416,7 @@ def write_learning(
                 "type": "learning",
                 "status": "draft",
                 "maturity": "learning",
-                "scope": "shared",
+                "scope": target_scope,
                 "project": (project or "").strip(),
                 "tags": clean_tags,
                 "updated_at": now_iso,
@@ -406,6 +425,10 @@ def write_learning(
                 fm["source"] = source
             if clean_client:
                 fm["client"] = clean_client
+            if clean_author:
+                fm["author"] = clean_author
+            if clean_mined:
+                fm["mined_from"] = clean_mined
             if clean_trace_id:
                 fm["trace_id"] = clean_trace_id
             body = f"# {clean_title}\n\n{clean_content}\n"
@@ -422,14 +445,18 @@ def write_learning(
                 )
                 if res.get("status") == "SIMILAR_EXISTS":
                     return res
-                daily_status = log_daily_activity(
-                    vault_root,
-                    rel_path=res["path"],
-                    summary=clean_title,
-                    project=(project or "").strip(),
-                    action="ders",
-                    trace_id=clean_trace_id,
-                    now=now_local,
+                daily_status = (
+                    log_daily_activity(
+                        vault_root,
+                        rel_path=res["path"],
+                        summary=clean_title,
+                        project=(project or "").strip(),
+                        action="ders",
+                        trace_id=clean_trace_id,
+                        now=now_local,
+                    )
+                    if log_daily
+                    else "ok"
                 )
                 out_new: dict[str, Any] = {"status": "CREATED", "path": res["path"], "sha256": res["sha256"]}
                 if res.get("similar_to"):
