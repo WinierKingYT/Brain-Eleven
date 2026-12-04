@@ -348,6 +348,7 @@ def main(argv: list[str] | None = None) -> int:
     mp_cmd = mine_sub.add_parser("prepare", help="prepare bounded transcript extract for an agent")
     mp_cmd.add_argument("--job", default=None, dest="job_id")
     mp_cmd.add_argument("--next", action="store_true", dest="pick_next")
+    mp_cmd.add_argument("--client", required=True)
     mp_cmd.add_argument("--budget", type=int, default=6000)
     mp_cmd.add_argument("--json", action="store_true")
 
@@ -777,6 +778,7 @@ def main(argv: list[str] | None = None) -> int:
                 if args.mine_action == "prepare":
                     result = mine_prepare(
                         vault,
+                        client=args.client,
                         job_id=args.job_id,
                         pick_next=args.pick_next,
                         token_cap=args.budget,

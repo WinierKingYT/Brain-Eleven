@@ -193,7 +193,7 @@ def test_mine_apply_validation_client_guard_routing_and_daily_line(
         client="claude",
     )
     job_id = q_res["job"]["job_id"]
-    prep = mine_prepare(vault, pick_next=True)
+    prep = mine_prepare(vault, client="claude", pick_next=True)
     assert prep["status"] == "OK"
     assert prep["job"]["job_id"] == job_id
 
@@ -298,20 +298,38 @@ def test_mine_apply_validation_client_guard_routing_and_daily_line(
     assert len(maden_lines) == 1
     assert "1 not, 1 güncelleme, 1 soru" in maden_lines[0]
 
-    # Client project refuses free: clients
+    # Client project refuses free: clients at prepare time (before any extract or cache)
     c_job = enqueue_mining_job(
         vault,
         {"session_id": "client-s1", "transcript_path": str(FIXTURES_DIR / "openai_session.jsonl")},
         project="ClientCo",
-        client="free:deepseek-r1",
+        client="claude",
     )
+    cid = c_job["job"]["job_id"]
+    cache_file = state_dir_for_vault(vault) / "mining" / "extracts" / f"{cid}.json"
+    with pytest.raises(PermissionError):
+        mine_prepare(vault, client="free:deepseek-r1", job_id=cid)
+    assert not cache_file.exists()
+    q_entries = [
+        json.loads(x)
+        for x in (state_dir_for_vault(vault) / "mining" / "queue.jsonl").read_text(encoding="utf-8").splitlines()
+        if x.strip()
+    ]
+    assert next(j for j in q_entries if j["job_id"] == cid)["status"] == "pending"
+
+    # Normal client prepares extract & records prepared_by_client
+    c_prep = mine_prepare(vault, client="claude", job_id=cid)
+    assert c_prep["status"] == "OK"
+    assert "kayan pencere" in c_prep["extract"]
+    assert json.loads(cache_file.read_text(encoding="utf-8"))["prepared_by_client"] == "claude"
+
     c_file = tmp_path / "client.json"
     c_file.write_text(
         json.dumps(
             [
                 {
                     "kind": "lesson",
-                    "title": "Kayan Pencere",
+                    "title": "Kayan Pencere Hız Limiti",
                     "body": "Kayan pencere algoritması patlamaları engelledi.",
                     "project": "ClientCo",
                     "evidence": "Sabit pencere yerine kayan pencere algoritması patlamaları engelledi.",
@@ -322,8 +340,51 @@ def test_mine_apply_validation_client_guard_routing_and_daily_line(
         ),
         encoding="utf-8",
     )
-    with pytest.raises(PermissionError):
-        mine_apply(vault, job_id=c_job["job"]["job_id"], file_path=c_file, client="free:deepseek-r1")
+    # Apply mismatch (prepared by claude, applied by free:x or codex) -> refused, stays pending
+    for bad_client in ("free:deepseek-r1", "codex"):
+        with pytest.raises(PermissionError):
+            mine_apply(vault, job_id=cid, file_path=c_file, client=bad_client)
+    q_after = [
+        json.loads(x)
+        for x in (state_dir_for_vault(vault) / "mining" / "queue.jsonl").read_text(encoding="utf-8").splitlines()
+        if x.strip()
+    ]
+    assert next(j for j in q_after if j["job_id"] == cid)["status"] == "pending"
+
+    # Non-client project + free: client is allowed cleanly
+    free_job = enqueue_mining_job(
+        vault,
+        {"session_id": "alpha-free-s1", "transcript_path": str(FIXTURES_DIR / "openai_session.jsonl")},
+        project="Alpha",
+        client="free:gemini",
+    )
+    fid = free_job["job"]["job_id"]
+    free_prep = mine_prepare(vault, client="free:gemini", job_id=fid)
+    assert "kayan pencere" in free_prep["extract"]
+    free_file = tmp_path / "alpha_free.json"
+    free_file.write_text(
+        json.dumps(
+            [
+                {
+                    "kind": "lesson",
+                    "title": "Alpha Kayan Pencere Kuralı",
+                    "body": "Sabit pencere yerine kayan pencere algoritması patlamaları engelledi.",
+                    "project": "Alpha",
+                    "evidence": "Sabit pencere yerine kayan pencere algoritması patlamaları engelledi.",
+                    "confidence": "high",
+                }
+            ],
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    free_app = mine_apply(vault, job_id=fid, file_path=free_file, client="free:gemini")
+    assert free_app["status"] == "APPLIED"
+
+    # CLI `mine prepare` requires `--client`
+    with pytest.raises(SystemExit) as exc_info:
+        main(["--vault", str(vault), "mine", "prepare", "--next"])
+    assert exc_info.value.code == 2
 
 
 def test_mine_report_doctor_stale_notes_skill_and_contract(
@@ -423,7 +484,7 @@ def test_g24_retrieval_gate_after_mining_notes_added(
         client="codex",
     )
     job_id = q_res["job"]["job_id"]
-    mine_prepare(copy_vault, job_id=job_id)
+    mine_prepare(copy_vault, client="codex", job_id=job_id)
     out_file = tmp_path / "mined.json"
     out_file.write_text(
         json.dumps(
