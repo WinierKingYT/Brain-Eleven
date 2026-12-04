@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 import json
+import os
 import re
 from pathlib import Path
 from typing import Any
@@ -14,6 +16,7 @@ _H1 = re.compile(r"^\s*#\s+(.+?)\s*$", re.MULTILINE)
 _YAML_KEY = re.compile(r"^([^\s:#][^:\n]*?)\s*:\s*(.*)$")
 _OPEN_FENCE = re.compile(r"^---(json)?[ \t]*\n")
 _CLOSE_FENCE = re.compile(r"\n---[ \t]*(?:\n|$)")
+_TRACE_ID_RE = re.compile(r"tr-(\d{8})-[0-9a-fA-F]{8}")
 
 
 def _strip_bom_and_crlf(text: str) -> str:
@@ -287,3 +290,28 @@ def extract_title(rel_path: str, frontmatter: dict[str, Any], body: str) -> str:
     if h1:
         return h1.group(1).strip()
     return Path(rel_path).stem
+
+
+def validate_trace_id(value: str) -> str:
+    """Validate and normalize a ``tr-<YYYYMMDD>-<8 hex>`` orchestration trace id."""
+    if not isinstance(value, str):
+        raise ValueError(f"Invalid trace_id {value!r}; expected format tr-<YYYYMMDD>-<8 hex>")
+    raw = value.strip()
+    match = _TRACE_ID_RE.fullmatch(raw)
+    if not match:
+        raise ValueError(f"Invalid trace_id {value!r}; expected format tr-<YYYYMMDD>-<8 hex>")
+    try:
+        datetime.strptime(match.group(1), "%Y%m%d")
+    except ValueError as exc:
+        raise ValueError(f"Invalid trace_id {value!r}; expected format tr-<YYYYMMDD>-<8 hex>") from exc
+    return raw
+
+
+def resolve_trace_id(trace_id: str | None) -> str | None:
+    """Resolve an explicit CLI/API ``trace_id`` or fall back to ``ORCHESTRA_TRACE_ID``."""
+    if trace_id is not None:
+        return validate_trace_id(trace_id)
+    env_val = os.environ.get("ORCHESTRA_TRACE_ID")
+    if env_val is None or env_val == "":
+        return None
+    return validate_trace_id(env_val)

@@ -18,18 +18,25 @@ def _build_contract_payload() -> dict[str, object]:
         "contract": 1,
         "version": __version__,
         "mode_env": {"var": "BRAIN_ELEVEN_MODE", "silent_value": "orchestra"},
+        "trace_env": "ORCHESTRA_TRACE_ID",
         "commands": [
             {"name": "contract", "flags": ["--json"], "vault_required": False},
             {
                 "name": "context",
                 "args": ["<request>"],
-                "flags": ["--project", "--all-projects", "--type", "--tag", "--limit", "--max-chars"],
-                "hit_fields": ["rel_path", "title", "note_type", "project", "sha256", "score", "snippet"],
+                "flags": ["--project", "--all-projects", "--type", "--tag", "--trace-id", "--limit", "--max-chars"],
+                "hit_fields": ["rel_path", "title", "note_type", "project", "trace_id", "sha256", "score", "snippet"],
+            },
+            {
+                "name": "search",
+                "args": ["<query>"],
+                "flags": ["--project", "--all-projects", "--type", "--tag", "--trace-id", "--limit"],
+                "hit_fields": ["rel_path", "title", "note_type", "project", "trace_id", "sha256", "score", "snippet"],
             },
             {
                 "name": "receipt",
                 "args": ["<summary>"],
-                "flags": ["--next", "--source", "--project-root", "--project", "--client", "--event-id"],
+                "flags": ["--next", "--source", "--project-root", "--project", "--client", "--event-id", "--trace-id"],
                 "clients": ["claude", "manual", "orchestra"],
             },
             {
@@ -56,7 +63,7 @@ def _build_contract_payload() -> dict[str, object]:
             },
             {"name": "task-create", "args": ["<title>"], "flags": ["--project", "--priority", "--status", "--body"]},
             {"name": "task-update", "args": ["<task_ref>"], "flags": ["--expected-revision", "--status", "--priority", "--title", "--body", "--append"]},
-            {"name": "learn", "args": ["<title>", "<content>"], "flags": ["--project", "--tag", "--source"]},
+            {"name": "learn", "args": ["<title>", "<content>"], "flags": ["--project", "--tag", "--source", "--trace-id"]},
             {"name": "recap", "flags": ["--days", "--since", "--until", "--project", "--limit", "--json"]},
             {"name": "sync", "flags": ["--force"]},
             {"name": "doctor", "flags": ["--home"]},
@@ -82,13 +89,23 @@ def main(argv: list[str] | None = None) -> int:
     sync_cmd.add_argument("--force", action="store_true")
 
     ctx_cmd = sub.add_parser("context", help="search vault notes for a query")
-    ctx_cmd.add_argument("request")
+    ctx_cmd.add_argument("request", nargs="?", default="")
     ctx_cmd.add_argument("--project", default=None)
     ctx_cmd.add_argument("--all-projects", action="store_true")
     ctx_cmd.add_argument("--type", action="append", dest="note_types", default=[])
     ctx_cmd.add_argument("--tag", action="append", dest="tags", default=[])
+    ctx_cmd.add_argument("--trace-id", default=None)
     ctx_cmd.add_argument("--limit", type=int, default=6)
     ctx_cmd.add_argument("--max-chars", type=int, default=3500)
+
+    srch_cmd = sub.add_parser("search", help="search indexed vault notes and return JSON hits")
+    srch_cmd.add_argument("query", nargs="?", default="")
+    srch_cmd.add_argument("--project", default=None)
+    srch_cmd.add_argument("--all-projects", action="store_true")
+    srch_cmd.add_argument("--type", action="append", dest="note_types", default=[])
+    srch_cmd.add_argument("--tag", action="append", dest="tags", default=[])
+    srch_cmd.add_argument("--trace-id", default=None)
+    srch_cmd.add_argument("--limit", type=int, default=8)
 
     nr_cmd = sub.add_parser("note-read", help="read a vault note with its sha256 hash")
     nr_cmd.add_argument("path")
@@ -132,6 +149,7 @@ def main(argv: list[str] | None = None) -> int:
     rcpt_cmd.add_argument("--project", default=None)
     rcpt_cmd.add_argument("--client", default="manual", choices=["claude", "manual", "orchestra"])
     rcpt_cmd.add_argument("--event-id", default=None)
+    rcpt_cmd.add_argument("--trace-id", default=None)
 
     learn_cmd = sub.add_parser("learn", help="record an immature learning note under Bilgi/Kavramlar/")
     learn_cmd.add_argument("title")
@@ -139,6 +157,7 @@ def main(argv: list[str] | None = None) -> int:
     learn_cmd.add_argument("--project", default="")
     learn_cmd.add_argument("--tag", action="append", default=[])
     learn_cmd.add_argument("--source", default="")
+    learn_cmd.add_argument("--trace-id", default=None)
 
     recap_cmd = sub.add_parser("recap", help="summarize recent Markdown receipts")
     recap_cmd.add_argument("--days", type=int, default=None)
@@ -243,7 +262,30 @@ def main(argv: list[str] | None = None) -> int:
                     all_projects=args.all_projects,
                     note_types=args.note_types or None,
                     tags=args.tags or None,
+                    trace_id=args.trace_id,
                 )
+            elif args.command == "search":
+                from .vault import search_notes, validate_trace_id
+
+                clean_trace = validate_trace_id(args.trace_id) if args.trace_id is not None else None
+                hits = search_notes(
+                    vault,
+                    args.query,
+                    project=args.project,
+                    limit=args.limit,
+                    all_projects=args.all_projects,
+                    note_types=args.note_types or None,
+                    tags=args.tags or None,
+                    trace_id=clean_trace,
+                )
+                result = {
+                    "status": "OK",
+                    "query": args.query,
+                    "project": args.project,
+                    "trace_id": clean_trace,
+                    "count": len(hits),
+                    "hits": [{k: v for k, v in hit.items() if k != "body"} for hit in hits],
+                }
             elif args.command == "note-read":
                 from .vault import note_read
 
@@ -304,12 +346,19 @@ def main(argv: list[str] | None = None) -> int:
                     sources=args.source,
                     client=args.client,
                     event_id=args.event_id,
+                    trace_id=args.trace_id,
                 )
             elif args.command == "learn":
                 from .vault import write_learning
 
                 result = write_learning(
-                    vault, args.title, args.content, project=args.project, tags=args.tag, source=args.source
+                    vault,
+                    args.title,
+                    args.content,
+                    project=args.project,
+                    tags=args.tag,
+                    source=args.source,
+                    trace_id=args.trace_id,
                 )
             elif args.command == "recap":
                 from .vault import vault_recap

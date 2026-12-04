@@ -17,7 +17,7 @@ import subprocess
 import sys
 from typing import Any
 
-from .frontmatter import parse_note
+from .frontmatter import parse_note, resolve_trace_id
 from .paths import is_safe_vault_file, state_dir_for_vault, validate_vault_root
 from .search_text import normalize_turkish
 from .writer import (
@@ -99,6 +99,7 @@ def write_receipt(
     sources: list[str] | None = None,
     client: str = "claude",
     event_id: str | None = None,
+    trace_id: str | None = None,
 ) -> dict[str, Any]:
     """Create an idempotent Markdown receipt in ``Sonuçlar/`` and append to ``Günlük/``."""
     vault_root = validate_vault_root(vault)
@@ -113,6 +114,7 @@ def write_receipt(
     clean_event_id = " ".join((event_id or "").split()).strip()
     if clean_event_id:
         validate_note_content_safe(clean_event_id)
+    clean_trace_id = resolve_trace_id(trace_id)
     clean_sources = _clean_sources(sources)
     clean_project = (project or "").strip()
 
@@ -171,6 +173,8 @@ def write_receipt(
     }
     if clean_event_id:
         fm["event_id"] = clean_event_id
+    if clean_trace_id:
+        fm["trace_id"] = clean_trace_id
     if clean_next:
         fm["next"] = clean_next
 
@@ -206,6 +210,8 @@ def write_receipt(
     }
     if clean_event_id:
         out["event_id"] = clean_event_id
+    if clean_trace_id:
+        out["trace_id"] = clean_trace_id
     return out
 
 
@@ -217,6 +223,7 @@ def write_learning(
     project: str = "",
     tags: list[str] | None = None,
     source: str = "",
+    trace_id: str | None = None,
 ) -> dict[str, Any]:
     """Record an immature learning note under ``Bilgi/Kavramlar/``."""
     vault_root = validate_vault_root(vault)
@@ -228,6 +235,7 @@ def write_learning(
     validate_note_content_safe(clean_content)
     if source:
         validate_note_content_safe(source)
+    clean_trace_id = resolve_trace_id(trace_id)
 
     slug = _slug(clean_title, limit=48)
     title_hash = hashlib.sha256(normalize_turkish(clean_title).encode("utf-8")).hexdigest()[:6]
@@ -246,6 +254,8 @@ def write_learning(
             if source:
                 section += f"\n- Kaynak: {source}\n"
             updates: dict[str, Any] = {"updated_at": now_iso, "scope": "shared"}
+            if clean_trace_id:
+                updates["trace_id"] = clean_trace_id
             if clean_tags:
                 existing_raw = current["frontmatter"].get("tags")
                 if isinstance(existing_raw, list):
@@ -262,7 +272,10 @@ def write_learning(
                 append=section,
                 frontmatter_updates=updates,
             )
-            return {"status": "UPDATED", "path": res["path"], "sha256": res["sha256"]}
+            out_upd: dict[str, Any] = {"status": "UPDATED", "path": res["path"], "sha256": res["sha256"]}
+            if clean_trace_id:
+                out_upd["trace_id"] = clean_trace_id
+            return out_upd
         except FileNotFoundError:
             fm: dict[str, Any] = {
                 "title": clean_title,
@@ -276,12 +289,17 @@ def write_learning(
             }
             if source:
                 fm["source"] = source
+            if clean_trace_id:
+                fm["trace_id"] = clean_trace_id
             body = f"# {clean_title}\n\n{clean_content}\n"
             if source:
                 body += f"\n- Kaynak: {source}\n"
             try:
                 res = note_create(vault_root, rel_path, body, frontmatter=fm)
-                return {"status": "CREATED", "path": res["path"], "sha256": res["sha256"]}
+                out_new: dict[str, Any] = {"status": "CREATED", "path": res["path"], "sha256": res["sha256"]}
+                if clean_trace_id:
+                    out_new["trace_id"] = clean_trace_id
+                return out_new
             except NoteExistsError:
                 continue
         except NoteConflictError:

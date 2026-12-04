@@ -2,7 +2,14 @@
 
 from .compact import companion_compact
 from .doctor import doctor
-from .frontmatter import extract_title, extract_wikilinks, parse_note, render_note
+from .frontmatter import (
+    extract_title,
+    extract_wikilinks,
+    parse_note,
+    render_note,
+    resolve_trace_id,
+    validate_trace_id,
+)
 from .hooks import (
     MAX_PROMPT_CHARS,
     MAX_SESSION_START_CHARS,
@@ -77,6 +84,7 @@ __all__ = [
     "recover_intents",
     "render_note",
     "resolve_project_label",
+    "resolve_trace_id",
     "resolve_vault_note",
     "search_notes",
     "set_default_vault",
@@ -89,6 +97,7 @@ __all__ = [
     "task_update",
     "token_matches",
     "tokenize",
+    "validate_trace_id",
     "vault_recap",
     "vault_yakala",
     "write_learning",
