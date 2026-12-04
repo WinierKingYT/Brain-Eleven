@@ -502,6 +502,28 @@ def _build_tail_section(
 def handle_session_start(vault: str | Path, payload: dict[str, Any], *, client: str = "claude") -> dict[str, Any]:
     """Build bounded SessionStart context from vault notes."""
     vault_root = validate_vault_root(vault)
+    warm_thread: threading.Thread | None = None
+    warm_started = time.monotonic()
+    warm_deadline_s = 0.0
+    try:
+        from . import embeddings as _emb_mod
+
+        if _emb_mod.load_embed_config(vault_root).get("enabled"):
+            warm_deadline_s = float(_emb_mod.EMBED_WARM_TIMEOUT_S)
+            warm_thread = threading.Thread(target=_emb_mod.warm_embeddings, args=(vault_root,), daemon=True)
+            warm_thread.start()
+    except Exception:
+        warm_thread = None
+
+    try:
+        return _build_session_start_response(vault_root, payload, client=client)
+    finally:
+        if warm_thread is not None and warm_thread.is_alive():
+            remaining = max(0.0, warm_deadline_s - (time.monotonic() - warm_started)) + 0.05
+            warm_thread.join(timeout=remaining)
+
+
+def _build_session_start_response(vault_root: Path, payload: dict[str, Any], *, client: str = "claude") -> dict[str, Any]:
     try:
         sync_vault(vault_root)
     except Exception:
