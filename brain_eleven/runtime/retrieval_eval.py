@@ -334,7 +334,23 @@ def _evaluate_door(
         for sf in temp_session_files:
             sf.unlink(missing_ok=True)
 
-    return {
+    if door == "pack":
+        return {
+            "door": "pack",
+            "cases_total": len(cases),
+            "active_query_cases": active_queries,
+            "silent_cases": silent_total,
+            "stale_cases_count": stale_count,
+            "expected_in_output": round(pack_recall_sum / active_queries, 4) if active_queries else 0.0,
+            "scope_leaks": scope_leaks,
+            "tokens_mean": round(sum(tokens_list) / len(tokens_list), 2) if tokens_list else 0.0,
+            "tokens_p95": round(_p95(tokens_list), 2),
+            "latency_median_ms": round(statistics.median(latencies_ms), 2) if latencies_ms else 0.0,
+            "latency_p95_ms": round(_p95(latencies_ms), 2),
+            "cases": per_case,
+        }
+
+    out_metrics: dict[str, Any] = {
         "door": door,
         "cases_total": len(cases),
         "active_query_cases": active_queries,
@@ -350,8 +366,11 @@ def _evaluate_door(
         "tokens_p95": round(_p95(tokens_list), 2),
         "latency_median_ms": round(statistics.median(latencies_ms), 2) if latencies_ms else 0.0,
         "latency_p95_ms": round(_p95(latencies_ms), 2),
-        "cases": per_case,
     }
+    if door == "context":
+        out_metrics["silence_note"] = "context is explicit search and is not gated on silence (only hook is)."
+    out_metrics["cases"] = per_case
+    return out_metrics
 
 
 def evaluate_vault_cases(
@@ -401,29 +420,41 @@ def _summarize_by_category(eval_res: dict[str, Any]) -> dict[str, Any]:
             ]
             total_cat = max(total_cat, len(cat_cases))
             n = len(cat_cases)
-            entry[door] = {
-                "cases_total": n,
-                "hit_at_1": round(sum(1 for c in cat_cases if c.get("best_rank") == 1) / n, 4) if n else 0.0,
-                "hit_at_3": round(
-                    sum(1 for c in cat_cases if c.get("best_rank") is not None and c["best_rank"] <= 3) / n,
-                    4,
-                )
-                if n
-                else 0.0,
-                "mrr": round(
-                    sum((1.0 / c["best_rank"]) for c in cat_cases if c.get("best_rank") is not None) / n,
-                    4,
-                )
-                if n
-                else 0.0,
-                "expected_in_output": round(
-                    sum(float(c.get("expected_in_output") or 0.0) for c in cat_cases) / n,
-                    4,
-                )
-                if n
-                else 0.0,
-                "scope_leaks": sum(int(c.get("scope_leaks", 0)) for c in cat_cases),
-            }
+            if door == "pack":
+                entry[door] = {
+                    "cases_total": n,
+                    "expected_in_output": round(
+                        sum(float(c.get("expected_in_output") or 0.0) for c in cat_cases) / n,
+                        4,
+                    )
+                    if n
+                    else 0.0,
+                    "scope_leaks": sum(int(c.get("scope_leaks", 0)) for c in cat_cases),
+                }
+            else:
+                entry[door] = {
+                    "cases_total": n,
+                    "hit_at_1": round(sum(1 for c in cat_cases if c.get("best_rank") == 1) / n, 4) if n else 0.0,
+                    "hit_at_3": round(
+                        sum(1 for c in cat_cases if c.get("best_rank") is not None and c["best_rank"] <= 3) / n,
+                        4,
+                    )
+                    if n
+                    else 0.0,
+                    "mrr": round(
+                        sum((1.0 / c["best_rank"]) for c in cat_cases if c.get("best_rank") is not None) / n,
+                        4,
+                    )
+                    if n
+                    else 0.0,
+                    "expected_in_output": round(
+                        sum(float(c.get("expected_in_output") or 0.0) for c in cat_cases) / n,
+                        4,
+                    )
+                    if n
+                    else 0.0,
+                    "scope_leaks": sum(int(c.get("scope_leaks", 0)) for c in cat_cases),
+                }
         entry["cases_total"] = total_cat
         summary[cat] = entry
     return summary
@@ -435,19 +466,15 @@ def _history_path(state_vault: Path) -> Path:
 
 def _compute_deltas(cur: dict[str, Any], prev: dict[str, Any]) -> dict[str, Any]:
     deltas: dict[str, Any] = {}
+    door_keys = {
+        "context": ("hit_at_1", "hit_at_3", "mrr", "expected_in_output", "silence_precision", "scope_leaks", "tokens_mean", "latency_median_ms"),
+        "hook": ("hit_at_1", "hit_at_3", "mrr", "expected_in_output", "silence_precision", "scope_leaks", "tokens_mean", "latency_median_ms"),
+        "pack": ("expected_in_output", "scope_leaks", "tokens_mean", "latency_median_ms"),
+    }
     for door in ("context", "hook", "pack"):
         if door in cur and door in prev:
             d_map: dict[str, float] = {}
-            for key in (
-                "hit_at_1",
-                "hit_at_3",
-                "mrr",
-                "expected_in_output",
-                "silence_precision",
-                "scope_leaks",
-                "tokens_mean",
-                "latency_median_ms",
-            ):
+            for key in door_keys[door]:
                 d_map[key] = round(float(cur[door].get(key, 0.0)) - float(prev[door].get(key, 0.0)), 4)
             deltas[door] = d_map
     return deltas
@@ -621,12 +648,22 @@ def format_retrieval_eval_text(result: dict[str, Any]) -> str:
             m = sdata.get(door) or {}
             if not m:
                 continue
-            lines.append(
-                f"  {door:7s}: hit@1={m.get('hit_at_1')} hit@3={m.get('hit_at_3')} mrr={m.get('mrr')} "
-                f"in_out={m.get('expected_in_output')} silence={m.get('silence_precision')} leaks={m.get('scope_leaks')} "
-                f"tok(mean/p95)={m.get('tokens_mean')}/{m.get('tokens_p95')} "
-                f"lat(med/p95)={m.get('latency_median_ms')}/{m.get('latency_p95_ms')} ms"
-            )
+            if door == "pack":
+                lines.append(
+                    f"  {door:7s}: in_out={m.get('expected_in_output')} leaks={m.get('scope_leaks')} "
+                    f"tok(mean/p95)={m.get('tokens_mean')}/{m.get('tokens_p95')} "
+                    f"lat(med/p95)={m.get('latency_median_ms')}/{m.get('latency_p95_ms')} ms"
+                )
+            else:
+                lines.append(
+                    f"  {door:7s}: hit@1={m.get('hit_at_1')} hit@3={m.get('hit_at_3')} mrr={m.get('mrr')} "
+                    f"in_out={m.get('expected_in_output')} silence={m.get('silence_precision')} leaks={m.get('scope_leaks')} "
+                    f"tok(mean/p95)={m.get('tokens_mean')}/{m.get('tokens_p95')} "
+                    f"lat(med/p95)={m.get('latency_median_ms')}/{m.get('latency_p95_ms')} ms"
+                )
+                if door == "context":
+                    note = m.get("silence_note") or "context is explicit search and is not gated on silence (only hook is)."
+                    lines.append(f"  note   : {note}")
         by_cat = sdata.get("by_category") or {}
         if by_cat:
             lines.append("  by_category:")

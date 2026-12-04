@@ -164,3 +164,65 @@ def test_g26_hard_set_loads_per_category_and_gate_ignores_hard(tmp_path, capsys)
     both_no_vault = json.loads(capsys.readouterr().out)
     assert set(both_no_vault["sets"].keys()) == {"fixture", "hard"}
     assert check_retrieval_gate(both_no_vault) == []
+
+
+def test_g27_exam_housekeeping_pack_shape_silence_note_baseline_and_help(capsys):
+    import subprocess
+    import sys
+
+    capsys.readouterr()
+    assert main(["eval-retrieval", "--set", "fixture", "--json"]) == 0
+    fix_out = json.loads(capsys.readouterr().out)
+    fix = fix_out["sets"]["fixture"]
+    assert check_retrieval_gate(fix_out) == []
+
+    # pack exposes only expected_in_output, scope_leaks, tokens_mean/p95, latency_median_ms/p95_ms
+    pack = fix["pack"]
+    for forbidden in ("hit_at_1", "hit_at_3", "mrr", "silence_precision"):
+        assert forbidden not in pack
+    for required in ("expected_in_output", "scope_leaks", "tokens_mean", "latency_median_ms"):
+        assert required in pack
+
+    # context keeps ranking + silence_precision AND explicit silence_note explanation
+    ctx = fix["context"]
+    assert ctx["hit_at_1"] == 1.0
+    assert ctx["hit_at_3"] == 1.0
+    assert "silence_precision" in ctx
+    assert "silence_note" in ctx
+    assert "only hook" in ctx["silence_note"].lower()
+
+    # Text output displays cleaned pack line and context silence note
+    assert main(["eval-retrieval", "--set", "fixture"]) == 0
+    txt = capsys.readouterr().out
+    assert "context is explicit search and is not gated on silence (only hook is)." in txt
+    pack_line = next(ln for ln in txt.splitlines() if ln.strip().startswith("pack"))
+    assert "hit@1" not in pack_line
+    assert "in_out=" in pack_line
+
+    # hard category breakdown omits ranking fields for pack too
+    assert main(["eval-retrieval", "--set", "hard", "--json"]) == 0
+    hard = json.loads(capsys.readouterr().out)["sets"]["hard"]
+    for cdata in hard["by_category"].values():
+        assert "hit_at_1" not in cdata["pack"]
+        assert "hit_at_3" not in cdata["pack"]
+        assert "mrr" not in cdata["pack"]
+        assert "expected_in_output" in cdata["pack"]
+
+    # baseline.json refreshed to 36 cases and clean pack keys
+    baseline = json.loads(
+        (Path(__file__).resolve().parents[1] / "evals" / "retrieval" / "baseline.json").read_text(encoding="utf-8")
+    )
+    assert baseline["cases_total"] == 36
+    assert baseline["context"]["cases_total"] == 36
+    assert "hit_at_1" not in baseline["pack"]
+    assert "expected_in_output" in baseline["pack"]
+
+    # eval-retrieval --help documents output shapes
+    help_proc = subprocess.run(
+        [sys.executable, "-m", "brain_eleven", "eval-retrieval", "--help"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    for token in ("context", "hook", "pack", "hard", "expected_in_output"):
+        assert token in help_proc.stdout

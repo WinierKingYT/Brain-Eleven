@@ -296,7 +296,19 @@ def main(argv: list[str] | None = None) -> int:
     probe_cmd.add_argument("--questions", default=None)
     probe_cmd.add_argument("--mode", choices=["bootstrap", "prompt"], default="bootstrap")
 
-    eval_cmd = sub.add_parser("eval-retrieval", help="measure retrieval hit@1/hit@3/MRR, silence, scope leaks, and latency")
+    eval_cmd = sub.add_parser(
+        "eval-retrieval",
+        help="measure retrieval quality across context, hook, and pack doors",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        description=(
+            "Run G18 retrieval exam on fixture, hard, vault, or both sets.\n\n"
+            "Output shape per set:\n"
+            "  context : hit_at_1, hit_at_3, mrr, expected_in_output, silence_precision (with silence_note: not gated), scope_leaks, tokens_mean/p95, latency_median_ms/p95_ms\n"
+            "  hook    : hit_at_1, hit_at_3, mrr, expected_in_output, silence_precision (gated on fixture), scope_leaks, tokens_mean/p95, latency_median_ms/p95_ms\n"
+            "  pack    : expected_in_output, scope_leaks, tokens_mean/p95, latency_median_ms/p95_ms (no hit@1/hit@3 because pack prioritizes rules first)\n"
+            "  hard    : same doors + gated=false + by_category breakdown (paraphrase, language_switch, typo_ascii; never gated)"
+        ),
+    )
     eval_cmd.add_argument("--set", dest="case_set", choices=["fixture", "hard", "vault", "both"], default="fixture")
     eval_cmd.add_argument("--json", action="store_true")
     eval_cmd.add_argument("--save", action="store_true")
