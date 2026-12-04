@@ -551,6 +551,7 @@ def test_g3_noise_stopwords_threshold_and_max_three_notes(tmp_path):
             vault,
             f"Bilgi/Kavramlar/kuantum-{idx}.md",
             f"# Kuantum {idx}\n\nkuantum algoritma optimizasyon notu {idx}",
+            allow_similar=True,
         )
     capped = dispatch_hook(
         vault,

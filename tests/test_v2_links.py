@@ -172,26 +172,31 @@ def test_g14_context_with_links_caps_scope_doctor_and_contract(tmp_path, capsys)
             f"Bilgi/Kavramlar/Kart{idx}.md",
             f"# Kart {idx}\n\nBagli standart kart {idx}.",
             frontmatter={"title": f"Kart {idx}", "type": "standard"},
+            allow_similar=True,
         )
     note_create(
         vault,
         "Bilgi/Kavramlar/OrtakEk1.md",
         "# Ortak Ek 1\n\nIkincil hedef 1.",
+        allow_similar=True,
     )
     note_create(
         vault,
         "Bilgi/Kavramlar/OrtakEk2.md",
         "# Ortak Ek 2\n\nIkincil hedef 2.",
+        allow_similar=True,
     )
     note_create(
         vault,
         "Bilgi/Kavramlar/OrtakEk3.md",
         "# Ortak Ek 3\n\nIkincil hedef 3.",
+        allow_similar=True,
     )
     note_create(
         vault,
         "Bilgi/Kavramlar/OrtakEk4.md",
         "# Ortak Ek 4\n\nIkincil hedef 4.",
+        allow_similar=True,
     )
     note_create(
         vault,
@@ -211,12 +216,14 @@ def test_g14_context_with_links_caps_scope_doctor_and_contract(tmp_path, capsys)
         "Projeler/Alpha/Ana2.md",
         "# Alpha Ana 2\n\nzirve_baglanti_sorgu ikinci kaynak\n\n[[Kart5]] [[OrtakEk1]] [[OrtakEk2]] [[OrtakEk3]] [[OrtakEk4]]",
         frontmatter={"title": "Alpha Ana 2", "project": "Alpha"},
+        allow_similar=True,
     )
     note_create(
         vault,
         "Projeler/Alpha/Ana3.md",
         "# Alpha Ana 3\n\nzirve_baglanti_sorgu ucuncu kaynak\n\n[[OrtakEk3]] [[OrtakEk4]]",
         frontmatter={"title": "Alpha Ana 3", "project": "Alpha"},
+        allow_similar=True,
     )
 
     # Default off: no via_link notes added

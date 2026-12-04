@@ -134,7 +134,7 @@ def _append_archive_verbatim(
             }
             header = f"# {Path(archive_rel).stem}\n\n" + "\n\n".join(unique_chunks) + "\n"
             try:
-                note_create(vault_root, archive_rel, header, frontmatter=fm)
+                note_create(vault_root, archive_rel, header, frontmatter=fm, allow_similar=True)
                 return
             except NoteExistsError:
                 continue

@@ -81,7 +81,7 @@ def _append_daily_line(vault_root: Path, day_str: str, line: str) -> None:
         except FileNotFoundError:
             try:
                 fm = {"title": f"Günlük {day_str}", "type": "daily", "date": day_str}
-                note_create(vault_root, rel_daily, f"# Günlük — {day_str}\n\n{line}\n", frontmatter=fm)
+                note_create(vault_root, rel_daily, f"# Günlük — {day_str}\n\n{line}\n", frontmatter=fm, allow_similar=True)
                 return
             except NoteExistsError:
                 continue
@@ -185,7 +185,7 @@ def write_receipt(
         body_lines.extend(["", "**Kaynaklar:** " + ", ".join(clean_sources)])
 
     try:
-        res = note_create(vault_root, rel_path, "\n".join(body_lines) + "\n", frontmatter=fm)
+        res = note_create(vault_root, rel_path, "\n".join(body_lines) + "\n", frontmatter=fm, allow_similar=True)
     except NoteExistsError:
         dup: dict[str, Any] = {
             "status": "DUPLICATE",
@@ -224,6 +224,7 @@ def write_learning(
     tags: list[str] | None = None,
     source: str = "",
     trace_id: str | None = None,
+    allow_similar: bool = False,
 ) -> dict[str, Any]:
     """Record an immature learning note under ``Bilgi/Kavramlar/``."""
     vault_root = validate_vault_root(vault)
@@ -295,8 +296,12 @@ def write_learning(
             if source:
                 body += f"\n- Kaynak: {source}\n"
             try:
-                res = note_create(vault_root, rel_path, body, frontmatter=fm)
+                res = note_create(vault_root, rel_path, body, frontmatter=fm, allow_similar=allow_similar)
+                if res.get("status") == "SIMILAR_EXISTS":
+                    return res
                 out_new: dict[str, Any] = {"status": "CREATED", "path": res["path"], "sha256": res["sha256"]}
+                if res.get("similar_to"):
+                    out_new["similar_to"] = res["similar_to"]
                 if clean_trace_id:
                     out_new["trace_id"] = clean_trace_id
                 return out_new
@@ -573,7 +578,7 @@ def vault_yakala(
                 suffix = "" if counter == 1 else f"-{counter}"
                 rel_path = f"Gelen/{stem}{suffix}.md"
                 try:
-                    res = note_create(vault_root, rel_path, body, frontmatter=fm)
+                    res = note_create(vault_root, rel_path, body, frontmatter=fm, allow_similar=True)
                     return {"status": "CAPTURED", "item": Path(res["path"]).name, "path": res["path"]}
                 except NoteExistsError:
                     continue

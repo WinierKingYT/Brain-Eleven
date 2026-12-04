@@ -135,9 +135,9 @@ def standard_init(
         "validity": "valid",
     }
 
-    card_res = note_create(vault_root, card_rel, card_body, frontmatter=card_fm)
+    card_res = note_create(vault_root, card_rel, card_body, frontmatter=card_fm, allow_similar=True)
     try:
-        trials_res = note_create(vault_root, trials_rel, trials_body, frontmatter=trials_fm)
+        trials_res = note_create(vault_root, trials_rel, trials_body, frontmatter=trials_fm, allow_similar=True)
     except Exception:
         (vault_root / card_rel).unlink(missing_ok=True)
         try:

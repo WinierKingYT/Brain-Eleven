@@ -60,7 +60,7 @@ def _build_contract_payload() -> dict[str, object]:
                 "flags": ["--outcome", "--feedback", "--mode", "--tokens", "--turns", "--diff-note"],
             },
             {"name": "note-read", "args": ["<path>"]},
-            {"name": "note-create", "args": ["<path>"], "flags": ["--content", "--frontmatter"]},
+            {"name": "note-create", "args": ["<path>"], "flags": ["--content", "--frontmatter", "--new"]},
             {
                 "name": "note-edit",
                 "args": ["<path>"],
@@ -68,7 +68,7 @@ def _build_contract_payload() -> dict[str, object]:
             },
             {"name": "task-create", "args": ["<title>"], "flags": ["--project", "--priority", "--status", "--body"]},
             {"name": "task-update", "args": ["<task_ref>"], "flags": ["--expected-revision", "--status", "--priority", "--title", "--body", "--append"]},
-            {"name": "learn", "args": ["<title>", "<content>"], "flags": ["--project", "--tag", "--source", "--trace-id"]},
+            {"name": "learn", "args": ["<title>", "<content>"], "flags": ["--project", "--tag", "--source", "--trace-id", "--new"]},
             {"name": "recap", "flags": ["--days", "--since", "--until", "--project", "--limit", "--json"]},
             {"name": "sync", "flags": ["--force"]},
             {"name": "doctor", "flags": ["--home"]},
@@ -124,6 +124,7 @@ def main(argv: list[str] | None = None) -> int:
     nc_cmd.add_argument("path")
     nc_cmd.add_argument("--content", default="")
     nc_cmd.add_argument("--frontmatter", default=None, help="JSON object string")
+    nc_cmd.add_argument("--new", action="store_true", help="create even if similar notes exist and record similar_to")
 
     ne_cmd = sub.add_parser("note-edit", help="edit a vault note with expected sha256 verification")
     ne_cmd.add_argument("path")
@@ -168,6 +169,7 @@ def main(argv: list[str] | None = None) -> int:
     learn_cmd.add_argument("--tag", action="append", default=[])
     learn_cmd.add_argument("--source", default="")
     learn_cmd.add_argument("--trace-id", default=None)
+    learn_cmd.add_argument("--new", action="store_true", help="create even if similar notes exist and record similar_to")
 
     recap_cmd = sub.add_parser("recap", help="summarize recent Markdown receipts")
     recap_cmd.add_argument("--days", type=int, default=None)
@@ -322,7 +324,7 @@ def main(argv: list[str] | None = None) -> int:
                 fm = json.loads(args.frontmatter) if args.frontmatter else None
                 if fm is not None and not isinstance(fm, dict):
                     raise ValueError("--frontmatter must be a JSON object")
-                result = note_create(vault, args.path, args.content, frontmatter=fm)
+                result = note_create(vault, args.path, args.content, frontmatter=fm, allow_similar=args.new)
             elif args.command == "note-edit":
                 from .vault import note_edit
 
@@ -385,6 +387,7 @@ def main(argv: list[str] | None = None) -> int:
                     tags=args.tag,
                     source=args.source,
                     trace_id=args.trace_id,
+                    allow_similar=args.new,
                 )
             elif args.command == "recap":
                 from .vault import vault_recap

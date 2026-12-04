@@ -27,8 +27,8 @@ from brain_eleven.runtime.capture_safety import contains_any_secret
 from brain_eleven.runtime.path_safety import is_reparse_or_symlink
 from brain_eleven.runtime.secret_check import contains_secret
 
-from .frontmatter import parse_note, render_note
-from .index import update_note_in_index
+from .frontmatter import extract_title, parse_note, render_note
+from .index import _is_similarity_eligible, _norm_rel_fold, find_similar_notes, update_note_in_index
 from .paths import is_safe_vault_file, resolve_vault_note, state_dir_for_vault, validate_vault_root
 
 _PROCESS_LOCKS: dict[str, threading.Lock] = {}
@@ -468,6 +468,7 @@ def note_create(
     content: str = "",
     *,
     frontmatter: dict[str, Any] | None = None,
+    allow_similar: bool = False,
 ) -> dict[str, Any]:
     """Atomically create a new note inside *vault* with lock, intent log, and secret check."""
     vault_root = validate_vault_root(vault)
@@ -476,6 +477,48 @@ def note_create(
         raise ValueError(f"Only .md notes are allowed: {clean_rel}")
     final_text = render_note(frontmatter, content) if frontmatter is not None else _normalize_text(content)
     validate_note_content_safe(final_text)
+
+    if frontmatter is not None:
+        eff_fm = dict(frontmatter)
+        eff_body = content
+    else:
+        parsed_fm, eff_body = parse_note(_normalize_text(content))
+        eff_fm = dict(parsed_fm)
+
+    note_type = str(eff_fm.get("type") or "").strip().lower()
+    note_project = str(eff_fm.get("project") or "").strip()
+    if not note_project and _norm_rel_fold(clean_rel).startswith("projeler/"):
+        parts = clean_rel.split("/")
+        if len(parts) >= 3:
+            note_project = parts[1]
+
+    similar_links: list[str] = []
+    if not target_path.exists() and _is_similarity_eligible(clean_rel, note_type):
+        title = extract_title(clean_rel, eff_fm, eff_body)
+        candidates = find_similar_notes(
+            vault_root,
+            title,
+            eff_body,
+            project=note_project,
+            rel_path=clean_rel,
+            limit=3,
+        )
+        if candidates:
+            if not allow_similar:
+                return {
+                    "status": "SIMILAR_EXISTS",
+                    "path": clean_rel,
+                    "candidates": candidates,
+                }
+            similar_links = [f"[[{c['rel_path'].removesuffix('.md')}]]" for c in candidates]
+            existing_sim = eff_fm.get("similar_to")
+            if isinstance(existing_sim, list):
+                eff_fm["similar_to"] = list(dict.fromkeys([*existing_sim, *similar_links]))
+            else:
+                eff_fm["similar_to"] = similar_links
+            final_text = render_note(eff_fm, eff_body)
+            validate_note_content_safe(final_text)
+
     payload_bytes = final_text.encode("utf-8")
     new_hash = sha256_bytes(payload_bytes)
     digest = _lock_digest(clean_rel)
@@ -494,6 +537,8 @@ def note_create(
         "sha256": new_hash,
         "size": len(payload_bytes),
     }
+    if similar_links:
+        res["similar_to"] = similar_links
     if index_stale:
         res["index_stale"] = True
     return res
