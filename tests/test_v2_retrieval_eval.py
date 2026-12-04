@@ -124,6 +124,8 @@ def test_g18_fixture_gate_and_contract_and_recall_probe(capsys):
 
 
 def test_g26_hard_set_loads_per_category_and_gate_ignores_hard(tmp_path, capsys):
+    # TUNING RULE (G28): Synonyms (G29), hook floors, and ranking parameters may ONLY be
+    # tuned by inspecting 'dev'. The 'holdout' split is frozen and reported only.
     vault = tmp_path / "kasa"
     init_vault(vault)
     note_create(
@@ -133,25 +135,48 @@ def test_g26_hard_set_loads_per_category_and_gate_ignores_hard(tmp_path, capsys)
         allow_similar=True,
     )
 
+    hard_file = Path(__file__).resolve().parents[1] / "evals" / "retrieval" / "fixture_hard_cases.json"
+    raw_hard = json.loads(hard_file.read_text(encoding="utf-8"))
+    assert "holdout" in raw_hard.get("rule", "").lower()
+    raw_cases = raw_hard["cases"]
+    assert len(raw_cases) == 60
+    for cat, expected_n in (("paraphrase", 24), ("language_switch", 18), ("typo_ascii", 12), ("concept", 6)):
+        cat_items = [c for c in raw_cases if c["category"] == cat]
+        assert len(cat_items) == expected_n
+        assert sum(1 for c in cat_items if c["split"] == "dev") == expected_n // 2
+        assert sum(1 for c in cat_items if c["split"] == "holdout") == expected_n // 2
+
     capsys.readouterr()
     assert main(["eval-retrieval", "--set", "hard", "--json"]) == 0
     hard_out = json.loads(capsys.readouterr().out)
     hard = hard_out["sets"]["hard"]
     assert hard["gated"] is False
-    assert hard["context"]["cases_total"] == 20
+    assert hard["context"]["cases_total"] == 60
     by_cat = hard["by_category"]
-    assert set(by_cat.keys()) == {"language_switch", "paraphrase", "typo_ascii"}
-    assert by_cat["paraphrase"]["cases_total"] == 8
-    assert by_cat["language_switch"]["cases_total"] == 6
-    assert by_cat["typo_ascii"]["cases_total"] == 6
+    assert set(by_cat.keys()) == {"concept", "language_switch", "paraphrase", "typo_ascii"}
+    assert by_cat["paraphrase"]["cases_total"] == 24
+    assert by_cat["language_switch"]["cases_total"] == 18
+    assert by_cat["typo_ascii"]["cases_total"] == 12
+    assert by_cat["concept"]["cases_total"] == 6
 
-    # Text report displays per-category breakdown
+    by_split = hard["by_split"]
+    assert set(by_split.keys()) == {"dev", "holdout"}
+    for sp in ("dev", "holdout"):
+        assert by_split[sp]["cases_total"] == 30
+        assert set(by_split[sp]["by_category"].keys()) == {"concept", "language_switch", "paraphrase", "typo_ascii"}
+        assert "hit_at_1" not in by_split[sp]["pack"]
+        assert "expected_in_output" in by_split[sp]["pack"]
+
+    # Text report displays per-category and dev/holdout split breakdown
     assert main(["eval-retrieval", "--set", "hard"]) == 0
     txt = capsys.readouterr().out
     assert "[hard] (not gated)" in txt
     assert "paraphrase" in txt
     assert "language_switch" in txt
     assert "typo_ascii" in txt
+    assert "concept" in txt
+    assert "[dev] (30)" in txt
+    assert "[holdout] (30)" in txt
 
     # --set both runs fixture + hard (+ vault when provided), and gate ignores hard
     assert main(["--vault", str(vault), "eval-retrieval", "--set", "both", "--json"]) == 0
