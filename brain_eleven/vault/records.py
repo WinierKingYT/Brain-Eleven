@@ -321,6 +321,7 @@ def write_learning(
     source: str = "",
     trace_id: str | None = None,
     allow_similar: bool = False,
+    client: str = "",
 ) -> dict[str, Any]:
     """Record an immature learning note under ``Bilgi/Kavramlar/``."""
     vault_root = validate_vault_root(vault)
@@ -332,6 +333,9 @@ def write_learning(
     validate_note_content_safe(clean_content)
     if source:
         validate_note_content_safe(source)
+    clean_client = " ".join((client or "").split()).strip()
+    if clean_client:
+        validate_note_content_safe(clean_client)
     clean_trace_id = resolve_trace_id(trace_id)
 
     slug = _slug(clean_title, limit=48)
@@ -352,6 +356,8 @@ def write_learning(
             if source:
                 section += f"\n- Kaynak: {source}\n"
             updates: dict[str, Any] = {"updated_at": now_iso, "scope": "shared"}
+            if clean_client:
+                updates["client"] = clean_client
             if clean_trace_id:
                 updates["trace_id"] = clean_trace_id
             if clean_tags:
@@ -398,6 +404,8 @@ def write_learning(
             }
             if source:
                 fm["source"] = source
+            if clean_client:
+                fm["client"] = clean_client
             if clean_trace_id:
                 fm["trace_id"] = clean_trace_id
             body = f"# {clean_title}\n\n{clean_content}\n"

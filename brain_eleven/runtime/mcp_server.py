@@ -1,0 +1,495 @@
+"""G19 Pure-stdlib stdio MCP server (newline-delimited JSON-RPC 2.0) and client snippet generator."""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import sys
+from typing import Any, BinaryIO
+
+from brain_eleven import __version__
+from brain_eleven.vault import (
+    build_query_context,
+    get_note_links,
+    note_create,
+    note_edit,
+    note_read,
+    resolve_project_label,
+    standard_list,
+    write_learning,
+    write_receipt,
+)
+from brain_eleven.vault.index import _norm_rel_fold
+from brain_eleven.vault.paths import resolve_vault_note, validate_vault_root
+from brain_eleven.vault.search_text import normalize_turkish
+
+SUPPORTED_PROTOCOL_VERSIONS: tuple[str, ...] = (
+    "2025-11-25",
+    "2025-06-18",
+    "2025-03-26",
+    "2024-11-05",
+)
+
+_READ_ONLY_ANNOTATIONS = {
+    "readOnlyHint": True,
+    "destructiveHint": False,
+    "idempotentHint": True,
+    "openWorldHint": False,
+}
+_WRITE_ANNOTATIONS = {
+    "readOnlyHint": False,
+    "destructiveHint": False,
+    "idempotentHint": False,
+    "openWorldHint": False,
+}
+
+
+def _tool_definitions(*, read_only: bool) -> list[dict[str, Any]]:
+    tools: list[dict[str, Any]] = [
+        {
+            "name": "brain_context",
+            "description": "Search the vault within fixed scope and return bounded excerpts.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string"},
+                    "types": {"type": "array", "items": {"type": "string"}},
+                    "tags": {"type": "array", "items": {"type": "string"}},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 20},
+                    "with_links": {"type": "boolean"},
+                    "trace_id": {"type": "string"},
+                    "all_projects": {"type": "boolean"},
+                },
+                "required": ["query"],
+            },
+            "annotations": _READ_ONLY_ANNOTATIONS,
+        },
+        {
+            "name": "brain_note_read",
+            "description": "Read a note's content, frontmatter, and sha256 inside scope.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"path": {"type": "string"}},
+                "required": ["path"],
+            },
+            "annotations": _READ_ONLY_ANNOTATIONS,
+        },
+        {
+            "name": "brain_links",
+            "description": "List outgoing links and incoming backlinks for a note.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"note": {"type": "string"}},
+                "required": ["note"],
+            },
+            "annotations": _READ_ONLY_ANNOTATIONS,
+        },
+        {
+            "name": "brain_standard_list",
+            "description": "List reusable quality standards under Bilgi/Standartlar/.",
+            "inputSchema": {"type": "object", "properties": {}},
+            "annotations": _READ_ONLY_ANNOTATIONS,
+        },
+        {
+            "name": "brain_contract",
+            "description": "Return Brain-Eleven CLI/tool version and contract metadata.",
+            "inputSchema": {"type": "object", "properties": {}},
+            "annotations": _READ_ONLY_ANNOTATIONS,
+        },
+    ]
+    if not read_only:
+        tools.extend(
+            [
+                {
+                    "name": "brain_note_create",
+                    "description": "Safely create a new Markdown note (checks duplicates unless allow_similar=true).",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {
+                            "path": {"type": "string"},
+                            "content": {"type": "string"},
+                            "frontmatter": {"type": "object"},
+                            "allow_similar": {"type": "boolean"},
+                        },
+                        "required": ["path"],
+                    },
+                    "annotations": _WRITE_ANNOTATIONS,
+                },
+                {
+                    "name": "brain_note_edit",
+                    "description": "Safely edit an existing note using its expected_sha256.",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {
+                            "path": {"type": "string"},
+                            "expected_sha256": {"type": "string"},
+                            "content": {"type": "string"},
+                            "body": {"type": "string"},
+                            "append": {"type": "string"},
+                            "replace_old": {"type": "string"},
+                            "replace_new": {"type": "string"},
+                            "frontmatter": {"type": "object"},
+                        },
+                        "required": ["path", "expected_sha256"],
+                    },
+                    "annotations": _WRITE_ANNOTATIONS,
+                },
+                {
+                    "name": "brain_receipt",
+                    "description": "Record an idempotent work outcome receipt.",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {
+                            "summary": {"type": "string"},
+                            "next_step": {"type": "string"},
+                            "sources": {"type": "array", "items": {"type": "string"}},
+                            "event_id": {"type": "string"},
+                            "trace_id": {"type": "string"},
+                        },
+                        "required": ["summary"],
+                    },
+                    "annotations": _WRITE_ANNOTATIONS,
+                },
+                {
+                    "name": "brain_learn",
+                    "description": "Record a shared learning note under Bilgi/Kavramlar/.",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {
+                            "title": {"type": "string"},
+                            "content": {"type": "string"},
+                            "tags": {"type": "array", "items": {"type": "string"}},
+                            "source": {"type": "string"},
+                            "trace_id": {"type": "string"},
+                            "allow_similar": {"type": "boolean"},
+                        },
+                        "required": ["title", "content"],
+                    },
+                    "annotations": _WRITE_ANNOTATIONS,
+                },
+            ]
+        )
+    return tools
+
+
+class BrainMcpServer:
+    """Fixed-scope, stdio JSON-RPC 2.0 MCP server over Brain-Eleven vault tools."""
+
+    def __init__(
+        self,
+        vault: str | Path,
+        *,
+        project: str | None = None,
+        client: str = "mcp",
+        read_only: bool = False,
+        allow_all_projects: bool = False,
+        cwd: str | None = None,
+    ) -> None:
+        self.vault_root = validate_vault_root(vault)
+        resolved_proj = project.strip() if isinstance(project, str) and project.strip() else resolve_project_label(
+            self.vault_root, cwd or os.getcwd()
+        )
+        self.project: str | None = resolved_proj or None
+        self.project_norm = normalize_turkish(self.project) if self.project else ""
+        self.client = " ".join((client or "mcp").split()).strip() or "mcp"
+        self.read_only = bool(read_only)
+        self.allow_all_projects = bool(allow_all_projects)
+        self._tools = _tool_definitions(read_only=self.read_only)
+        self._tool_names = {t["name"] for t in self._tools}
+
+    def _assert_path_in_scope(self, rel_path: str | Path, *, frontmatter: dict[str, Any] | None = None, for_read: bool = False) -> str:
+        _, clean_rel = resolve_vault_note(self.vault_root, rel_path)
+        folded = _norm_rel_fold(clean_rel)
+        if not self.allow_all_projects and folded.startswith("projeler/"):
+            parts = clean_rel.split("/")
+            target_proj = normalize_turkish(parts[1]) if len(parts) >= 2 else ""
+            if not self.project_norm or target_proj != self.project_norm:
+                raise PermissionError(f"Path outside server project scope ({self.project or 'global'}): {clean_rel}")
+        if frontmatter is not None:
+            vis = str(frontmatter.get("visibility") or "public").strip().lower()
+            if for_read and vis == "private":
+                raise PermissionError(f"Private note cannot be read over MCP: {clean_rel}")
+            if not self.allow_all_projects:
+                fm_proj = normalize_turkish(str(frontmatter.get("project") or "").strip())
+                fm_scope = str(frontmatter.get("scope") or "").strip().lower()
+                if fm_proj and fm_scope != "shared" and fm_proj != self.project_norm:
+                    raise PermissionError(f"Note belongs to another project ({frontmatter.get('project')}): {clean_rel}")
+        return clean_rel
+
+    def _call_tool(self, name: str, args: dict[str, Any]) -> Any:
+        if name == "brain_context":
+            req_all = bool(args.get("all_projects", False))
+            if req_all and not self.allow_all_projects:
+                raise PermissionError("all_projects is disabled (server started without --allow-all-projects)")
+            if "project" in args and args["project"] is not None:
+                req_proj = normalize_turkish(str(args["project"]).strip())
+                if not self.allow_all_projects and req_proj != self.project_norm:
+                    raise PermissionError("Cannot widen or switch fixed server project scope via arguments")
+            return build_query_context(
+                self.vault_root,
+                str(args.get("query") or ""),
+                project=self.project,
+                limit=int(args.get("limit", 6)),
+                all_projects=req_all,
+                note_types=args.get("types") or None,
+                tags=args.get("tags") or None,
+                trace_id=args.get("trace_id"),
+                with_links=bool(args.get("with_links", False)),
+            )
+
+        if name == "brain_note_read":
+            clean_rel = self._assert_path_in_scope(str(args.get("path") or ""), for_read=True)
+            note = note_read(self.vault_root, clean_rel)
+            self._assert_path_in_scope(clean_rel, frontmatter=note["frontmatter"], for_read=True)
+            return note
+
+        if name == "brain_links":
+            clean_rel = self._assert_path_in_scope(str(args.get("note") or ""), for_read=True)
+            note = note_read(self.vault_root, clean_rel)
+            self._assert_path_in_scope(clean_rel, frontmatter=note["frontmatter"], for_read=True)
+            return get_note_links(self.vault_root, clean_rel)
+
+        if name == "brain_standard_list":
+            return standard_list(self.vault_root)
+
+        if name == "brain_contract":
+            from brain_eleven.__main__ import _build_contract_payload
+
+            return _build_contract_payload()
+
+        if self.read_only:
+            raise PermissionError(f"Write tool disabled in --read-only mode: {name}")
+
+        if name == "brain_note_create":
+            fm = args.get("frontmatter")
+            if fm is not None and not isinstance(fm, dict):
+                raise ValueError("frontmatter must be an object")
+            clean_rel = self._assert_path_in_scope(str(args.get("path") or ""), frontmatter=fm)
+            return note_create(
+                self.vault_root,
+                clean_rel,
+                str(args.get("content") or ""),
+                frontmatter=fm,
+                allow_similar=bool(args.get("allow_similar", False)),
+            )
+
+        if name == "brain_note_edit":
+            clean_rel = self._assert_path_in_scope(str(args.get("path") or ""))
+            if not self.allow_all_projects:
+                cur = note_read(self.vault_root, clean_rel)
+                self._assert_path_in_scope(clean_rel, frontmatter=cur["frontmatter"])
+            fm_up = args.get("frontmatter")
+            if fm_up is not None and not isinstance(fm_up, dict):
+                raise ValueError("frontmatter must be an object")
+            return note_edit(
+                self.vault_root,
+                clean_rel,
+                expected_hash=str(args.get("expected_sha256") or ""),
+                content=args.get("content"),
+                body=args.get("body"),
+                append=args.get("append"),
+                replace_old=args.get("replace_old"),
+                replace_new=args.get("replace_new"),
+                frontmatter_updates=fm_up,
+            )
+
+        if name == "brain_receipt":
+            return write_receipt(
+                self.vault_root,
+                str(args.get("summary") or ""),
+                project=self.project or "",
+                next_step=args.get("next_step"),
+                sources=args.get("sources"),
+                client=self.client,
+                event_id=args.get("event_id"),
+                trace_id=args.get("trace_id"),
+            )
+
+        if name == "brain_learn":
+            return write_learning(
+                self.vault_root,
+                str(args.get("title") or ""),
+                str(args.get("content") or ""),
+                project=self.project or "",
+                tags=args.get("tags"),
+                source=str(args.get("source") or ""),
+                trace_id=args.get("trace_id"),
+                allow_similar=bool(args.get("allow_similar", False)),
+                client=self.client,
+            )
+
+        raise KeyError(name)
+
+    def handle_message(self, raw_line: str) -> dict[str, Any] | None:
+        """Process one JSON-RPC 2.0 request/notification line and return response dict or None."""
+        try:
+            msg = json.loads(raw_line)
+        except json.JSONDecodeError:
+            return {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}}
+
+        if not isinstance(msg, dict) or msg.get("jsonrpc") != "2.0":
+            req_id = msg.get("id") if isinstance(msg, dict) else None
+            return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32600, "message": "Invalid Request"}}
+
+        has_id = "id" in msg
+        req_id = msg.get("id")
+        method = msg.get("method")
+        if not isinstance(method, str):
+            return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32600, "message": "Invalid Request"}}
+
+        if not has_id:
+            # Notifications (e.g. notifications/initialized) must produce zero output.
+            return None
+
+        params = msg.get("params")
+        if params is not None and not isinstance(params, dict):
+            return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32602, "message": "Invalid params"}}
+        params = params or {}
+
+        if method == "initialize":
+            client_ver = str(params.get("protocolVersion") or "")
+            negotiated = client_ver if client_ver in SUPPORTED_PROTOCOL_VERSIONS else SUPPORTED_PROTOCOL_VERSIONS[0]
+            return {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": {
+                    "protocolVersion": negotiated,
+                    "capabilities": {"tools": {"listChanged": False}},
+                    "serverInfo": {"name": "brain-eleven", "version": __version__},
+                },
+            }
+
+        if method == "ping":
+            return {"jsonrpc": "2.0", "id": req_id, "result": {}}
+
+        if method == "tools/list":
+            return {"jsonrpc": "2.0", "id": req_id, "result": {"tools": self._tools}}
+
+        if method == "tools/call":
+            tool_name = params.get("name")
+            if not isinstance(tool_name, str) or tool_name not in self._tool_names:
+                return {
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "error": {"code": -32601, "message": f"Unknown or disabled tool: {tool_name}"},
+                }
+            tool_args = params.get("arguments") or {}
+            if not isinstance(tool_args, dict):
+                return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32602, "message": "arguments must be an object"}}
+            try:
+                payload = self._call_tool(tool_name, tool_args)
+                return {
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "result": {
+                        "content": [{"type": "text", "text": json.dumps(payload, ensure_ascii=False)}],
+                        "structuredContent": payload,
+                        "isError": False,
+                    },
+                }
+            except Exception as exc:
+                err_payload = {"status": "FAILED", "error": str(exc)}
+                return {
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "result": {
+                        "content": [{"type": "text", "text": json.dumps(err_payload, ensure_ascii=False)}],
+                        "structuredContent": err_payload,
+                        "isError": True,
+                    },
+                }
+
+        return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32601, "message": f"Method not found: {method}"}}
+
+    def serve_stdio(self, in_stream: BinaryIO | None = None, out_stream: BinaryIO | None = None) -> int:
+        """Serve newline-delimited JSON-RPC 2.0 over stdio until EOF."""
+        raw_in = in_stream if in_stream is not None else sys.stdin.buffer
+        raw_out = out_stream if out_stream is not None else sys.stdout.buffer
+        while True:
+            raw_line = raw_in.readline()
+            if not raw_line:
+                break
+            text_line = raw_line.decode("utf-8", errors="replace").strip()
+            if not text_line:
+                continue
+            try:
+                resp = self.handle_message(text_line)
+            except Exception as exc:
+                print(f"[brain-eleven mcp] internal error: {exc}", file=sys.stderr, flush=True)
+                resp = {"jsonrpc": "2.0", "id": None, "error": {"code": -32603, "message": "Internal error"}}
+            if resp is not None:
+                raw_out.write((json.dumps(resp, ensure_ascii=False) + "\n").encode("utf-8"))
+                raw_out.flush()
+        return 0
+
+
+def build_mcp_config_snippet(
+    client_name: str,
+    vault: str | Path,
+    *,
+    project: str | None = None,
+    read_only: bool = False,
+    allow_all_projects: bool = False,
+) -> dict[str, Any]:
+    """Return copy-paste MCP config snippet for ``claude|codex|gemini|opencode``."""
+    target_client = (client_name or "").strip().lower()
+    if target_client not in {"claude", "codex", "gemini", "opencode"}:
+        raise ValueError(f"Unsupported MCP client: {client_name}")
+
+    vault_str = str(validate_vault_root(vault))
+    cmd = sys.executable
+    args = ["-m", "brain_eleven", "--vault", vault_str, "mcp", "--client", target_client]
+    if project:
+        args.extend(["--project", project.strip()])
+    if read_only:
+        args.append("--read-only")
+    if allow_all_projects:
+        args.append("--allow-all-projects")
+
+    if target_client == "codex":
+        escaped_args = ", ".join(json.dumps(a) for a in args)
+        snippet = (
+            "[mcp_servers.brain_eleven]\n"
+            f"command = {json.dumps(cmd)}\n"
+            f"args = [{escaped_args}]\n"
+        )
+        fmt = "toml"
+    elif target_client == "opencode":
+        snippet = json.dumps(
+            {
+                "mcp": {
+                    "brain_eleven": {
+                        "type": "local",
+                        "command": [cmd, *args],
+                        "enabled": True,
+                    }
+                }
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+        fmt = "json"
+    else:
+        snippet = json.dumps(
+            {
+                "mcpServers": {
+                    "brain_eleven": {
+                        "command": cmd,
+                        "args": args,
+                    }
+                }
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+        fmt = "json"
+
+    return {
+        "status": "OK",
+        "client": target_client,
+        "format": fmt,
+        "command": cmd,
+        "args": args,
+        "snippet": snippet,
+    }
