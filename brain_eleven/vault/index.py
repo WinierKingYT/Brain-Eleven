@@ -796,6 +796,8 @@ def search_notes(
         score = base_score
         if norm_query and (norm_query in norm_title or norm_query in norm_body):
             score += 2.0
+        if str(row["note_type"] or "").strip().lower() == "compilation":
+            score = score * 1.25 + 1.5
         if score < min_score:
             continue
         scored_with_phrase.append((score, row, note_project, body_text))

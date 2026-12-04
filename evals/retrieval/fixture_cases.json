@@ -318,6 +318,32 @@
       ]
     },
     {
+      "id": "c27",
+      "project": null,
+      "question": "dayanıklılık ağ istekleri derleme kontrol listesi üstel bekleme jitter",
+      "expected": [
+        "Bilgi/Derlemeler/resilience.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "ai-tv",
+        "roblox-ui"
+      ]
+    },
+    {
+      "id": "c28",
+      "project": null,
+      "question": "devre kesici yarı açık idempotent anahtar derleme kontrol listesi",
+      "expected": [
+        "Bilgi/Derlemeler/resilience.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "ai-tv",
+        "roblox-ui"
+      ]
+    },
+    {
       "id": "s01",
       "project": "ai-tv",
       "question": "bu fonksiyonu düzelt lütfen",

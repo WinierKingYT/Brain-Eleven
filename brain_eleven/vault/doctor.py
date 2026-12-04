@@ -178,7 +178,9 @@ def doctor(
         else {"broken_links": [], "unresolved_links": [], "ambiguous_links": [], "stale_drafts": [], "conflicts": []}
     )
     unknown_tags: list[dict[str, Any]] = []
+    compilation_candidates: list[dict[str, Any]] = []
     if index_ok:
+        from .compilations import compile_candidates
         from .tags import list_tags
 
         tag_info = list_tags(vault_root)
@@ -186,6 +188,12 @@ def doctor(
         if unknown_tags and tag_info["dictionary_exists"] and tag_info["canonical"]:
             advice.append(
                 f"{len(unknown_tags)} unknown/non-canonical tag(s) detected; review `tags` or run `doctor --fix-tags`."
+            )
+        comp_info = compile_candidates(vault_root, all_projects=True)
+        compilation_candidates = comp_info["candidates"]
+        if compilation_candidates:
+            advice.append(
+                f"{len(compilation_candidates)} lesson cluster(s) ready to compile; run `compile-candidates`."
             )
     if quality["unresolved_links"]:
         advice.append(
@@ -299,6 +307,8 @@ def doctor(
             "oversized_companion": oversized_companion,
             "unknown_tags": unknown_tags[:20],
             "unknown_tags_count": len(unknown_tags),
+            "compilation_candidates": compilation_candidates[:5],
+            "compilation_candidates_count": len(compilation_candidates),
         },
         "advice": advice,
     }
