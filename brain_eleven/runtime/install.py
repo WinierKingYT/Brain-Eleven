@@ -14,6 +14,7 @@ import sys
 import tempfile
 from typing import Any
 
+from brain_eleven import __version__
 from brain_eleven.infrastructure.locking import file_lock
 from brain_eleven.vault.init_vault import init_vault
 from brain_eleven.vault.paths import set_default_vault, state_dir_for_vault, validate_vault_root
@@ -367,7 +368,7 @@ def install(
 
     return {
         "status": "INSTALLED",
-        "version": "2.0.0-dev",
+        "version": __version__,
         "vault": str(vault_root),
         "state_dir": str(state_dir),
         "clients": list(clients),

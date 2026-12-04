@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "brain-eleven"
-version = "2.0.0-dev"
+version = "2.0.0"
 description = "Obsidian-first Markdown second brain with out-of-vault SQLite index and fail-open Claude Code hooks"
 requires-python = ">=3.11"
 dependencies = []

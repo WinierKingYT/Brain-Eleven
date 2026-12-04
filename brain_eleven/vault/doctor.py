@@ -17,6 +17,7 @@ import sys
 from typing import Any
 import unicodedata
 
+from brain_eleven import __version__
 from brain_eleven.projects.registry import ProjectRegistry
 
 from .frontmatter import parse_note
@@ -253,7 +254,7 @@ def doctor(vault: str | Path, *, home: str | Path | None = None, fix: bool = Fal
     ready = vault_ok and index_ok and configured and skills_ok and hook_ok
     result: dict[str, Any] = {
         "status": "READY" if ready else "ATTENTION",
-        "version": "2.0.0-dev",
+        "version": __version__,
         "stdlib_only": True,
         "python": {"version": sys.version.split()[0], "executable": sys.executable},
         "vault": {"path": str(vault_root), "valid": vault_ok, "missing_dirs": missing_dirs},
