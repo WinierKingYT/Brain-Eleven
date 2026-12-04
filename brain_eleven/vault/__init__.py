@@ -46,6 +46,7 @@ from .questions import ask_question, list_questions, parse_questions_markdown
 from .records import log_daily_activity, vault_recap, vault_yakala, write_learning, write_receipt
 from .search_text import STOP_WORDS, meaningful_tokens, normalize_turkish, token_matches, tokenize
 from .standards import standard_init, standard_list, standard_record
+from .synonyms import SYNONYM_EXPANSION_WEIGHT, expand_query_tokens, load_synonyms
 from .tags import canonicalize_tags, fix_vault_tags, list_tags, load_tag_dictionary
 from .tasks import TaskRevisionConflictError, list_tasks, task_create, task_update
 from .writer import (
@@ -70,6 +71,7 @@ __all__ = [
     "NoteExistsError",
     "NoteNotFoundError",
     "STOP_WORDS",
+    "SYNONYM_EXPANSION_WEIGHT",
     "TaskRevisionConflictError",
     "VAULT_DIRS",
     "VaultLockTimeout",
@@ -88,6 +90,7 @@ __all__ = [
     "doctor",
     "enqueue_mining_job",
     "ensure_project_companion_files",
+    "expand_query_tokens",
     "extract_links",
     "extract_title",
     "extract_wikilinks",
@@ -104,6 +107,7 @@ __all__ = [
     "list_questions",
     "list_tags",
     "list_tasks",
+    "load_synonyms",
     "load_tag_dictionary",
     "log_daily_activity",
     "meaningful_tokens",

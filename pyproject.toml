@@ -18,3 +18,6 @@ dev = [
 include = [
     "brain_eleven*",
 ]
+
+[tool.setuptools.package-data]
+"brain_eleven.vault" = ["synonyms_builtin.txt"]

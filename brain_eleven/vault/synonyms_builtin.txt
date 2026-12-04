@@ -1,0 +1,207 @@
+# Brain-Eleven built-in synonym groups (~175 general software/game/video/UI/DB/ops terms)
+# Format: term1 | term2 | term3 (Turkish <-> English + common ASCII variants, single normalized tokens)
+
+önbellek | cache | caching | onbellek | memoize
+kare | frame | frames | fps
+video | klip | clip | footage
+kesit | clip | snippet | segment
+ses | audio | sound | acoustic
+altyazı | subtitle | subtitles | caption | captions | altyazi
+gürlük | loudness | lufs | volume | gurluk
+mikser | mixer | equalizer
+kompresör | compressor | sidechain | kompresor
+gölge | shadow | golge
+geçiş | transition | transitions | crossfade | gecis
+sahne | scene | scenes
+eğri | curve | easing | egri
+kararma | fade | fadeout | dimmer
+gecikme | latency | lag | delay
+yedek | fallback | backup | failover
+döngü | loop | cycle | dongu
+hata | error | errors | bug | fault | exception
+arıza | malfunction | fault | outage | ariza
+uyarı | warning | alert | notice | uyari
+bildirim | notification | toast | banner | popup
+bellek | memory | ram | vram
+taşma | overflow | oom | tasma
+işlemci | cpu | processor | islemci
+gpu | vram | graphics
+ekran | display | screen | monitor
+kuyruk | queue | queues | backlog
+çizim | render | rendering | cizim
+renk | color | colour | tint
+palet | palette | colormap
+kontrast | contrast | zıtlık | zitlik
+doygunluk | saturation | vibrancy
+tema | theme | colorscheme
+karanlık | night | dark | dim
+kenarlık | border | çerçeve | cerceve | outline | kenarlik
+buton | button | düğme | dugme | trigger
+tıklama | click | clicking | tap | dokunma | parmak | tiklama
+dokunmatik | touchscreen | touch | tap
+piksel | pixel | pixels | px
+mağaza | store | shop | magaza
+purchase | buy | checkout
+ödeme | payment | billing | charge | odeme
+kilitleme | lock | locking | mutex | debounce
+kilit | lockfile | mutex | semaphore
+kilitlenme | deadlock | contention | lock
+envanter | inventory | çanta | canta | bag
+ızgara | grid | izgara
+düzen | layout | duzen | yerleşim | yerlesim
+çözünürlük | resolution | cozunurluk
+masaüstü | desktop | masaustu
+mobil | mobile | phone | telefon
+animasyon | animation | tween | tweening
+gerginlik | tension | stiffness
+menzil | range | reach
+çarpışma | collision | raycast | carpisma
+dosya | files | path
+atomik | atomic
+günlük | journal | wal | daily | gunluk
+geçici | temp | temporary | staging | gecici
+sıralama | ordering | sequence | sort | siralama
+kayıt | record | logging | kayit
+yazma | write | persist | save
+okuma | read | fetch | retrieve
+süreç | process | worker | thread | surec
+sürücü | driver | runtime | worker | surucu
+eşzamanlı | concurrent | concurrency | parallel | eszamanli
+veritabanı | database | db | sqlite | sql | veritabani
+anahtar | key | keys | idempotent
+başlık | header | headers | baslik
+mükerrer | duplicate | idempotency | idempotent | mukerrer
+retry | retries | backoff
+üstel | exponential | backoff | ustel
+dayanıklılık | resilience | durability | dayaniklilik
+soğuma | cooldown | soguma
+bağlantı | connection | link | links | baglanti
+ağ | network | networking | http | ag
+istek | request | query | call | istek
+yanıt | response | reply | yanit
+sunucu | server | backend | daemon | remote
+istemci | client | consumer
+hız | speed | rate | velocity | hiz
+sınır | limit | cap | threshold | sinir
+pencere | window | modal | dialog
+algoritma | algorithm
+strateji | strategy | policy | approach | strateji
+standart | standard | standards | checklist
+kart | card | scorecard | karne
+kontrol | audit | inspect | verify
+inceleme | review | audit
+ölçekleme | scaling | scale | olcekleme
+okunurluk | readability | legibility | okunurluk
+font | typeface | typography
+harita | map | overview | index
+etiket | tag | tags | label
+kural | rule | rules | invariant
+ders | lesson | learning | learnings
+karar | decision | decisions | ruling
+soru | question | questions | inquiry
+cevap | answer | answers | reply
+derleme | compilation | compile | rollup | consolidation
+oturum | session | sessions
+mesaj | message | messages | prompt
+sır | secret | secrets | credential | password | apikey | sir
+token | tokens | belirteç | belirtec
+bütçe | budget | allowance | butce
+kapsam | scope | isolation | boundary
+sızıntı | leak | leaks | leakage | sizinti
+sızıntısız | leakfree | isolated | sizintisiz
+proje | project | projects
+görev | task | tasks | todo | gorev
+durum | status | health
+öncelik | priority | severity | oncelik
+arşiv | archive | archived | arsiv
+filtre | filter | filtering | filters
+arama | search | retrieval | lookup
+eşleşme | match | matching | eslesme
+normalizasyon | normalization | normalize | folding | dengeleme
+morfoloji | morphology | stemming | çekim
+ek | suffix | prefix | affix
+gövde | stem | root | lemma | kök | govde
+türkçe | turkish | turkce
+önek | prefix | onek
+kırpma | truncation | truncate | trim | kirpma
+tekilleştirme | deduplication | dedupe | tekillestirme
+özet | summary | digest | ozet
+kanıt | evidence | citation | proof | kanit
+fiyat | price | pricing | cost
+indirim | discount | rebate
+fatura | invoice | efatura
+lisans | license | licensing
+zamanlama | timing | schedule | scheduler
+asenkron | async | asynchronous | background
+senkron | sync | synchronous
+olay | event | events
+kanca | hook | hooks
+yığılma | thundering | surge | yigilma
+rastgele | random | jitter
+kurtarma | recovery | restore | heal
+doğrulama | validation | verify | dogrulama
+şema | schema | contract | sema
+çakışma | conflict | race | cakisma
+dizin | directory | index | dizin
+klasör | folder | directory | klasor
+şifreleme | encryption | cipher | sifreleme
+kimlik | identity | auth | authentication
+yetki | permission | authorization
+vekil | proxy | gateway
+port | socket | endpoint
+sayfalama | pagination | paging | cursor
+akış | stream | streaming | pipeline | akis
+toplu | batch | bulk
+yükseltme | promotion | upgrade | migration | yukseltme
+rollback | revert
+gerileme | regression | drop
+belirleyici | deterministic | reproducible
+hafıza | memory | recall | hafiza
+sınav | exam | benchmark | eval | sinav
+vektör | vector | embedding | embeddings | vektor
+vektörel | dense | semantic
+anlam | semantic | meaning | anlamsal | conceptual
+sözlüksel | lexical | keyword
+yerel | local | offline | loopback
+ollama | localhost
+hızlı | fast | quick | lightweight | hizli
+güvenli | safe | safety | secure | guvenli
+erişilebilirlik | accessibility | a11y | usability | erisilebilirlik
+izleme | trace | tracing | observability | takip
+metrik | metric | metrics
+kısıtlama | constraint | restriction | kisitlama
+yapılandırma | config | configuration | settings | yapilandirma
+bağımlılık | dependency | dependencies | bagimlilik
+sürüm | version | release | surum
+birleştirme | merge | fusion | combine | birlestirme
+dal | branch | branches
+bölüm | section | chapter | bolum
+madde | item | bullet
+sütun | column | columns | sutun
+yayın | broadcast | publish | yayin
+kurgu | montage | editing
+görüntü | visual | image | footage | goruntu
+boyut | dimensions | dimension | dims
+oran | ratio | proportion
+temizlik | cleanup | housekeeping | prune
+sıkıştırma | compression | compact | sikistirma
+devir | handoff | rollover
+sağlık | health | doctor | diagnostics | saglik
+kurulum | install | setup | bootstrap
+kaldırma | uninstall | teardown | kaldirma
+bağlam | context | pack | baglam
+örnek | fixture | sample | example | ornek
+yönlendirme | routing | dispatch | yonlendirme
+sözlük | dictionary | glossary | lexicon | sozluk
+eşanlamlı | synonym | synonyms | alias | esanlamli
+madencilik | mining | harvest | extraction
+müşteri | customer | tenant | musteri
+gizli | confidential | hidden
+ücretsiz | free | gratis | ucretsiz
+ticari | commercial | paid | enterprise
+benzerlik | similarity | cosine
+sessizlik | silence | abstain | quiet
+bilingual | multilingual | crosslingual
+typo | misspelling
+restart | reload
+oom | overflow

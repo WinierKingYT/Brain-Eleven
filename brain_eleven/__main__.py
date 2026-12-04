@@ -24,7 +24,7 @@ def _build_contract_payload() -> dict[str, object]:
             {
                 "name": "context",
                 "args": ["<request>"],
-                "flags": ["--project", "--all-projects", "--type", "--tag", "--trace-id", "--with-links", "--limit", "--max-chars"],
+                "flags": ["--project", "--all-projects", "--type", "--tag", "--trace-id", "--with-links", "--limit", "--max-chars", "--explain"],
                 "hit_fields": ["rel_path", "title", "note_type", "project", "trace_id", "sha256", "score", "snippet"],
             },
             {
@@ -134,6 +134,7 @@ def main(argv: list[str] | None = None) -> int:
     ctx_cmd.add_argument("--with-links", action="store_true")
     ctx_cmd.add_argument("--limit", type=int, default=6)
     ctx_cmd.add_argument("--max-chars", type=int, default=3500)
+    ctx_cmd.add_argument("--explain", action="store_true")
 
     cp_cmd = sub.add_parser("context-pack", help="build a deterministic token-budgeted context pack for a task")
     cp_cmd.add_argument("--task", required=True)
@@ -422,6 +423,7 @@ def main(argv: list[str] | None = None) -> int:
                     tags=args.tags or None,
                     trace_id=args.trace_id,
                     with_links=args.with_links,
+                    explain=args.explain,
                 )
             elif args.command == "context-pack":
                 from .vault import build_context_pack

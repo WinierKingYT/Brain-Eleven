@@ -64,6 +64,18 @@ STARTER_NOTES: dict[str, str] = {
         "# Etiket Sözlüğü\n\n"
         "<!-- Örnek biçim (her satırda bir kanonik etiket): - oyun ← game, games, oyunlar -->\n"
     ),
+    "Bilgi/Eşanlamlılar.md": (
+        "---\n"
+        "title: Arama Eşanlamlıları\n"
+        "type: synonyms\n"
+        "visibility: public\n"
+        "---\n\n"
+        "# Arama Eşanlamlıları\n\n"
+        "Arama sorgularını genişletmek için sahip tarafından düzenlenebilen eşanlamlı sözlük. "
+        "Etiket sözlüğünden (`Bilgi/Etiketler.md`) bağımsızdır.\n\n"
+        "<!-- Her satırda bir grup: önbellek | cache | caching | onbellek\n"
+        "     Yerleşik grubu geçersiz kılmak için satır başına ! koyun: !cache | ramcache -->\n"
+    ),
 }
 
 

@@ -525,14 +525,18 @@ def sync_vault(vault: str | Path, *, force: bool = False) -> dict[str, Any]:
 
 def _score_candidates_from_terms(
     conn: sqlite3.Connection,
-    q_tokens: list[str],
-) -> dict[str, tuple[float, int, bool]]:
-    """Compute base term score, matched token count, and strong-match flag using ``note_terms`` only."""
-    n_q = len(q_tokens)
+    q_terms: list[tuple[str, float, bool]] | list[str],
+) -> dict[str, tuple[float, int, bool, bool]]:
+    """Compute weighted term score, original-match count, strong-match flag, and original-matched flag."""
+    norm_terms: list[tuple[str, float, bool]] = [
+        (item if isinstance(item, tuple) else (str(item), 1.0, True))
+        for item in q_terms
+    ]
+    n_t = len(norm_terms)
     best_title: dict[str, list[float]] = {}
     best_body: dict[str, list[float]] = {}
 
-    for idx, q_tok in enumerate(q_tokens):
+    for idx, (q_tok, _, _) in enumerate(norm_terms):
         term_rows: list[tuple[str, str, str]] = []
         if len(q_tok) >= 3:
             if len(q_tok) >= 6:
@@ -577,28 +581,29 @@ def _score_candidates_from_terms(
             target_map = best_title if field == "title" else best_body
             arr = target_map.get(rel_path)
             if arr is None:
-                arr = [0.0] * n_q
+                arr = [0.0] * n_t
                 target_map[rel_path] = arr
             if w > arr[idx]:
                 arr[idx] = w
 
-    summary: dict[str, tuple[float, int, bool]] = {}
+    summary: dict[str, tuple[float, int, bool, bool]] = {}
     for rel_path in set(best_title) | set(best_body):
         t_arr = best_title.get(rel_path)
         b_arr = best_body.get(rel_path)
         score = 0.0
-        matched_q = 0
+        matched_orig = 0
         strong = False
-        for idx in range(n_q):
+        for idx, (_, weight, is_orig) in enumerate(norm_terms):
             tv = t_arr[idx] if t_arr is not None else 0.0
             bv = b_arr[idx] if b_arr is not None else 0.0
             if tv > 0.0 or bv > 0.0:
-                matched_q += 1
                 if tv >= 0.75 or bv >= 0.75:
                     strong = True
-                score += tv * 3.0 + bv * 1.0
+                if is_orig:
+                    matched_orig += 1
+                score += (tv * 3.0 + bv * 1.0) * weight
         if score > 0.0:
-            summary[rel_path] = (score, matched_q, strong)
+            summary[rel_path] = (score, matched_orig, strong, matched_orig > 0)
     return summary
 
 
@@ -651,9 +656,13 @@ def search_notes(
     if not q_tokens and clean_trace_id is None:
         return []
     norm_query = normalize_turkish(query).strip()
+    from .synonyms import expand_query_tokens
+
+    weighted_terms, _ = expand_query_tokens(q_tokens, vault=vault_root) if q_tokens else ([], {})
+    snippet_tokens = [tok for tok, _, _ in weighted_terms] if weighted_terms else q_tokens
 
     meta_rows: list[sqlite3.Row] = []
-    term_summary: dict[str, tuple[float, int, bool]] = {}
+    term_summary: dict[str, tuple[float, int, bool, bool]] = {}
     conn = _connect(db_path)
     try:
         if _ensure_schema(conn, vault_root):
@@ -674,15 +683,15 @@ def search_notes(
             if not meta_rows:
                 return []
             for row in meta_rows:
-                term_summary[row["rel_path"]] = (1.0, 0, True)
+                term_summary[row["rel_path"]] = (1.0, 0, True, True)
         else:
-            term_summary = _score_candidates_from_terms(conn, q_tokens)
+            term_summary = _score_candidates_from_terms(conn, weighted_terms)
             if not term_summary:
                 return []
 
             eligible_paths = [
                 path
-                for path, (raw_score, _, strong) in sorted(term_summary.items())
+                for path, (raw_score, _, strong, _) in sorted(term_summary.items())
                 if raw_score > 0.0 and (not require_strong_match or strong)
             ]
             if not eligible_paths:
@@ -717,6 +726,7 @@ def search_notes(
             tag_dict_data = load_tag_dictionary(vault_root)
             wanted_tags = set(canonicalize_tags(vault_root, tags, dict_data=tag_dict_data))
         allow_daily = include_daily or ("daily" in wanted_types)
+        allow_synonyms = "synonyms" in wanted_types
 
         pre_scored: list[tuple[float, sqlite3.Row, str]] = []
         for row in meta_rows:
@@ -728,7 +738,10 @@ def search_notes(
                 continue
             if not allow_daily and rel_folded.startswith("günlük/"):
                 continue
-            if wanted_types and str(row["note_type"] or "").strip().lower() not in wanted_types:
+            note_type_norm = str(row["note_type"] or "").strip().lower()
+            if not allow_synonyms and (note_type_norm == "synonyms" or rel_path == "Bilgi/Eşanlamlılar.md"):
+                continue
+            if wanted_types and note_type_norm not in wanted_types:
                 continue
             if wanted_tags:
                 try:
@@ -758,7 +771,9 @@ def search_notes(
                 elif not is_global and not is_shared:
                     continue
 
-            score, matched_q, _ = term_summary[rel_path]
+            score, matched_q, _, orig_matched = term_summary[rel_path]
+            if require_strong_match and not orig_matched and score < min_score:
+                continue
             if len(q_tokens) > 1 and matched_q == len(q_tokens):
                 score *= 1.35
 
@@ -810,7 +825,7 @@ def search_notes(
                 "rel_path": row["rel_path"],
                 "title": _safe_meta(row["title"]),
                 "score": round(score, 3),
-                "snippet": _make_snippet(body_text, q_tokens),
+                "snippet": _make_snippet(body_text, snippet_tokens),
                 "project": _safe_meta(note_project),
                 "note_type": row["note_type"],
                 "topic": _safe_meta(row["topic"]),
@@ -1022,6 +1037,7 @@ def build_query_context(
     tags: list[str] | None = None,
     trace_id: str | None = None,
     with_links: bool = False,
+    explain: bool = False,
 ) -> dict[str, Any]:
     """Compile bounded, secret-filtered Markdown excerpts for *query*."""
     clean_trace_id = validate_trace_id(trace_id) if trace_id is not None else None
@@ -1073,7 +1089,11 @@ def build_query_context(
                         }
                         hits = [map_hit, *[h for h in hits if h["rel_path"] != mrow["rel_path"]]][:limit]
                         break
-    q_tokens = list(dict.fromkeys(tokenize(query)))
+    raw_q_tokens = list(dict.fromkeys(tokenize(query)))
+    from .synonyms import expand_query_tokens
+
+    weighted_q, expansions_used = expand_query_tokens(raw_q_tokens, vault=vault) if raw_q_tokens else ([], {})
+    q_tokens = [tok for tok, _, _ in weighted_q] if weighted_q else raw_q_tokens
     lines: list[str] = []
     used_chars = 0
     selected: list[dict[str, Any]] = []
@@ -1174,7 +1194,7 @@ def build_query_context(
                         break
 
     text = "\n".join(lines)
-    return {
+    out: dict[str, Any] = {
         "status": "OK",
         "query": query,
         "project": project,
@@ -1184,6 +1204,9 @@ def build_query_context(
         "hits": selected,
         "text": text,
     }
+    if explain:
+        out["expansions"] = expansions_used
+    return out
 
 
 def _norm_title_cmp(text: str) -> str:
