@@ -117,6 +117,24 @@ def _ensure_schema(conn: sqlite3.Connection, vault_root: Path) -> bool:
         );
         CREATE INDEX IF NOT EXISTS idx_note_terms_term ON note_terms(term);
         CREATE INDEX IF NOT EXISTS idx_note_terms_path ON note_terms(rel_path);
+        CREATE TABLE IF NOT EXISTS vectors (
+            rel_path TEXT NOT NULL,
+            sha256 TEXT NOT NULL,
+            chunk INTEGER NOT NULL,
+            model TEXT NOT NULL,
+            dims INTEGER NOT NULL,
+            norm REAL NOT NULL,
+            vec BLOB NOT NULL,
+            PRIMARY KEY (rel_path, chunk)
+        );
+        CREATE INDEX IF NOT EXISTS idx_vectors_sha ON vectors(sha256);
+        CREATE INDEX IF NOT EXISTS idx_vectors_model ON vectors(model, dims);
+        CREATE TABLE IF NOT EXISTS vector_pending (
+            rel_path TEXT PRIMARY KEY,
+            sha256 TEXT NOT NULL,
+            reason TEXT NOT NULL DEFAULT '',
+            updated_at TEXT NOT NULL
+        );
         """
     )
     conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('schema_version', ?)", (SCHEMA_VERSION,))
@@ -497,6 +515,8 @@ def sync_vault(vault: str | Path, *, force: bool = False) -> dict[str, Any]:
             if stale:
                 conn.executemany("DELETE FROM links WHERE src_rel = ?", [(p,) for p in stale])
                 conn.executemany("DELETE FROM note_terms WHERE rel_path = ?", [(p,) for p in stale])
+                conn.executemany("DELETE FROM vectors WHERE rel_path = ?", [(p,) for p in stale])
+                conn.executemany("DELETE FROM vector_pending WHERE rel_path = ?", [(p,) for p in stale])
                 conn.executemany("DELETE FROM notes WHERE rel_path = ?", [(p,) for p in stale])
                 removed = len(stale)
 
@@ -624,6 +644,62 @@ def _make_snippet(body: str, q_tokens: list[str], max_chars: int = 240) -> str:
     return best_line
 
 
+def _filter_row_eligible(
+    row: sqlite3.Row,
+    *,
+    vault_root: Path,
+    project_norm: str,
+    all_projects: bool,
+    include_archive: bool,
+    allow_daily: bool,
+    allow_synonyms: bool,
+    wanted_types: set[str],
+    wanted_tags: set[str],
+    tag_dict_data: dict[str, Any] | None,
+) -> tuple[bool, str]:
+    if row["visibility"] == "private" or row["validity"] == "rejected":
+        return False, ""
+    rel_path = row["rel_path"]
+    rel_folded = _norm_rel_fold(rel_path)
+    if not include_archive and rel_folded.startswith("arşiv/"):
+        return False, ""
+    if not allow_daily and rel_folded.startswith("günlük/"):
+        return False, ""
+    note_type_norm = str(row["note_type"] or "").strip().lower()
+    if not allow_synonyms and (note_type_norm == "synonyms" or rel_path == "Bilgi/Eşanlamlılar.md"):
+        return False, ""
+    if wanted_types and note_type_norm not in wanted_types:
+        return False, ""
+    if wanted_tags:
+        try:
+            raw_tags = json.loads(row["tags_json"] or "[]")
+            assert tag_dict_data is not None
+            from .tags import canonicalize_tags
+
+            note_tags = set(canonicalize_tags(vault_root, raw_tags, dict_data=tag_dict_data))
+        except json.JSONDecodeError:
+            note_tags = set()
+        if not wanted_tags.issubset(note_tags):
+            return False, ""
+
+    note_project = (row["project"] or "").strip()
+    try:
+        fm = json.loads(row["frontmatter_json"] or "{}")
+        note_scope = str(fm.get("scope") or "").strip().lower() if isinstance(fm, dict) else ""
+    except json.JSONDecodeError:
+        note_scope = ""
+
+    if not all_projects:
+        is_shared = note_scope == "shared"
+        is_global = not note_project and not rel_folded.startswith("projeler/")
+        if project_norm:
+            if normalize_turkish(note_project) != project_norm and not is_global and not is_shared:
+                return False, note_project
+        elif not is_global and not is_shared:
+            return False, note_project
+    return True, note_project
+
+
 def search_notes(
     vault: str | Path,
     query: str,
@@ -640,10 +716,15 @@ def search_notes(
     tags: list[str] | None = None,
     trace_id: str | None = None,
     auto_sync: bool = True,
+    vector_timeout: float | None = None,
+    vector_min_sim: float | None = None,
+    meta_out: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
-    """Search indexed vault notes with Turkish-aware prefix matching and project scoping."""
+    """Search indexed vault notes with Turkish-aware prefix matching, project scoping, and optional hybrid vectors."""
     clean_trace_id = validate_trace_id(trace_id) if trace_id is not None else None
     if limit <= 0:
+        if meta_out is not None:
+            meta_out.update({"vector": "off", "vector_reason": "zero_limit"})
         return []
     vault_root = validate_vault_root(vault)
     db_path = index_db_path(vault_root)
@@ -651,9 +732,30 @@ def search_notes(
     if auto_sync or not db_path.is_file() or stale_marker.is_file():
         sync_vault(vault_root)
 
+    from .embeddings import (
+        CONTEXT_VECTOR_MIN_SIM,
+        EMBED_CONTEXT_TIMEOUT_S,
+        RRF_K,
+        RRF_SCALE,
+        VECTOR_TOP_K,
+        load_embed_config,
+        rrf_fuse,
+        vector_search_allowed,
+    )
+
+    embed_cfg = load_embed_config(vault_root)
+    vec_enabled = bool(embed_cfg.get("enabled")) and clean_trace_id is None and bool((query or "").strip())
+
     raw_tokens = meaningful_tokens(query) if filter_stop_words else tokenize(query)
     q_tokens = list(dict.fromkeys(raw_tokens))
-    if not q_tokens and clean_trace_id is None:
+    if not q_tokens and clean_trace_id is None and not vec_enabled:
+        if meta_out is not None:
+            meta_out.update(
+                {
+                    "vector": "off",
+                    "vector_reason": embed_cfg.get("config_error") or ("empty_query" if embed_cfg.get("enabled") else "disabled"),
+                }
+            )
         return []
     norm_query = normalize_turkish(query).strip()
     from .synonyms import expand_query_tokens
@@ -661,8 +763,28 @@ def search_notes(
     weighted_terms, _ = expand_query_tokens(q_tokens, vault=vault_root) if q_tokens else ([], {})
     snippet_tokens = [tok for tok, _, _ in weighted_terms] if weighted_terms else q_tokens
 
-    meta_rows: list[sqlite3.Row] = []
-    term_summary: dict[str, tuple[float, int, bool, bool]] = {}
+    project_norm = normalize_turkish(project) if project else ""
+    wanted_types = {str(t).strip().lower() for t in (note_types or []) if str(t).strip()}
+    wanted_tags: set[str] = set()
+    tag_dict_data: dict[str, Any] | None = None
+    if tags:
+        from .tags import canonicalize_tags, load_tag_dictionary
+
+        tag_dict_data = load_tag_dictionary(vault_root)
+        wanted_tags = set(canonicalize_tags(vault_root, tags, dict_data=tag_dict_data))
+    allow_daily = include_daily or ("daily" in wanted_types)
+    allow_synonyms = "synonyms" in wanted_types
+
+    kw_limit = max(limit, VECTOR_TOP_K) if vec_enabled else limit
+    kw_results: list[tuple[float, sqlite3.Row, str, str]] = []
+    vec_ranked: list[tuple[str, float]] = []
+    vec_meta: dict[str, Any] = {
+        "vector": "off",
+        "vector_reason": embed_cfg.get("config_error") or ("trace_id" if clean_trace_id is not None else "disabled"),
+    }
+    allowed_meta: dict[str, tuple[sqlite3.Row, str]] = {}
+    body_map: dict[str, tuple[str, str, str]] = {}
+
     conn = _connect(db_path)
     try:
         if _ensure_schema(conn, vault_root):
@@ -680,97 +802,55 @@ def search_notes(
                 """,
                 (clean_trace_id,),
             ).fetchall()
-            if not meta_rows:
-                return []
-            for row in meta_rows:
-                term_summary[row["rel_path"]] = (1.0, 0, True, True)
+            term_summary: dict[str, tuple[float, int, bool, bool]] = {
+                row["rel_path"]: (1.0, 0, True, True) for row in meta_rows
+            }
         else:
-            term_summary = _score_candidates_from_terms(conn, weighted_terms)
-            if not term_summary:
-                return []
-
-            eligible_paths = [
-                path
-                for path, (raw_score, _, strong, _) in sorted(term_summary.items())
-                if raw_score > 0.0 and (not require_strong_match or strong)
-            ]
-            if not eligible_paths:
-                return []
-
-            trace_clause = " AND trace_id = ?" if clean_trace_id is not None else ""
-            for start in range(0, len(eligible_paths), _SQL_CHUNK):
-                batch = eligible_paths[start : start + _SQL_CHUNK]
-                placeholders = ",".join("?" for _ in batch)
-                params: list[Any] = list(batch)
-                if clean_trace_id is not None:
-                    params.append(clean_trace_id)
-                meta_rows.extend(
-                    conn.execute(
-                        f"""
-                        SELECT rel_path, sha256, title, note_type, project, validity,
-                               visibility, topic, tags_json, frontmatter_json, updated_at, trace_id
-                        FROM notes
-                        WHERE rel_path IN ({placeholders}){trace_clause}
-                        """,
-                        params,
-                    ).fetchall()
-                )
-
-        project_norm = normalize_turkish(project) if project else ""
-        wanted_types = {str(t).strip().lower() for t in (note_types or []) if str(t).strip()}
-        wanted_tags: set[str] = set()
-        tag_dict_data: dict[str, Any] | None = None
-        if tags:
-            from .tags import canonicalize_tags, load_tag_dictionary
-
-            tag_dict_data = load_tag_dictionary(vault_root)
-            wanted_tags = set(canonicalize_tags(vault_root, tags, dict_data=tag_dict_data))
-        allow_daily = include_daily or ("daily" in wanted_types)
-        allow_synonyms = "synonyms" in wanted_types
+            meta_rows = []
+            term_summary = _score_candidates_from_terms(conn, weighted_terms) if q_tokens else {}
+            if term_summary:
+                eligible_paths = [
+                    path
+                    for path, (raw_score, _, strong, _) in sorted(term_summary.items())
+                    if raw_score > 0.0 and (not require_strong_match or strong)
+                ]
+                trace_clause = " AND trace_id = ?" if clean_trace_id is not None else ""
+                for start in range(0, len(eligible_paths), _SQL_CHUNK):
+                    batch = eligible_paths[start : start + _SQL_CHUNK]
+                    placeholders = ",".join("?" for _ in batch)
+                    params: list[Any] = list(batch)
+                    if clean_trace_id is not None:
+                        params.append(clean_trace_id)
+                    meta_rows.extend(
+                        conn.execute(
+                            f"""
+                            SELECT rel_path, sha256, title, note_type, project, validity,
+                                   visibility, topic, tags_json, frontmatter_json, updated_at, trace_id
+                            FROM notes
+                            WHERE rel_path IN ({placeholders}){trace_clause}
+                            """,
+                            params,
+                        ).fetchall()
+                    )
 
         pre_scored: list[tuple[float, sqlite3.Row, str]] = []
         for row in meta_rows:
-            if row["visibility"] == "private" or row["validity"] == "rejected":
+            eligible, note_project = _filter_row_eligible(
+                row,
+                vault_root=vault_root,
+                project_norm=project_norm,
+                all_projects=all_projects,
+                include_archive=include_archive,
+                allow_daily=allow_daily,
+                allow_synonyms=allow_synonyms,
+                wanted_types=wanted_types,
+                wanted_tags=wanted_tags,
+                tag_dict_data=tag_dict_data,
+            )
+            if not eligible:
                 continue
             rel_path = row["rel_path"]
             rel_folded = _norm_rel_fold(rel_path)
-            if not include_archive and rel_folded.startswith("arşiv/"):
-                continue
-            if not allow_daily and rel_folded.startswith("günlük/"):
-                continue
-            note_type_norm = str(row["note_type"] or "").strip().lower()
-            if not allow_synonyms and (note_type_norm == "synonyms" or rel_path == "Bilgi/Eşanlamlılar.md"):
-                continue
-            if wanted_types and note_type_norm not in wanted_types:
-                continue
-            if wanted_tags:
-                try:
-                    raw_tags = json.loads(row["tags_json"] or "[]")
-                    assert tag_dict_data is not None
-                    from .tags import canonicalize_tags
-
-                    note_tags = set(canonicalize_tags(vault_root, raw_tags, dict_data=tag_dict_data))
-                except json.JSONDecodeError:
-                    note_tags = set()
-                if not wanted_tags.issubset(note_tags):
-                    continue
-
-            note_project = (row["project"] or "").strip()
-            try:
-                fm = json.loads(row["frontmatter_json"] or "{}")
-                note_scope = str(fm.get("scope") or "").strip().lower() if isinstance(fm, dict) else ""
-            except json.JSONDecodeError:
-                note_scope = ""
-
-            if not all_projects:
-                is_shared = note_scope == "shared"
-                is_global = not note_project and not rel_folded.startswith("projeler/")
-                if project_norm:
-                    if normalize_turkish(note_project) != project_norm and not is_global and not is_shared:
-                        continue
-                elif not is_global and not is_shared:
-                    continue
-
             score, matched_q, _, orig_matched = term_summary[rel_path]
             if require_strong_match and not orig_matched and score < min_score:
                 continue
@@ -784,42 +864,111 @@ def search_notes(
 
             pre_scored.append((score, row, note_project))
 
-        if not pre_scored:
-            return []
+        if pre_scored:
+            pre_scored.sort(key=lambda item: (-item[0], item[1]["rel_path"]))
+            top_k = max(kw_limit * 4, 32)
+            shortlisted = pre_scored[:top_k]
+            short_paths = [item[1]["rel_path"] for item in shortlisted]
+            for start in range(0, len(short_paths), _SQL_CHUNK):
+                batch = short_paths[start : start + _SQL_CHUNK]
+                placeholders = ",".join("?" for _ in batch)
+                for b_row in conn.execute(
+                    f"SELECT rel_path, body, norm_title, norm_body FROM notes WHERE rel_path IN ({placeholders})",
+                    batch,
+                ):
+                    body_map[b_row["rel_path"]] = (b_row["body"], b_row["norm_title"], b_row["norm_body"])
 
-        pre_scored.sort(key=lambda item: (-item[0], item[1]["rel_path"]))
-        top_k = max(limit * 4, 32)
-        shortlisted = pre_scored[:top_k]
-        short_paths = [item[1]["rel_path"] for item in shortlisted]
+            scored_with_phrase: list[tuple[float, sqlite3.Row, str, str]] = []
+            for base_score, row, note_project in shortlisted:
+                rel_path = row["rel_path"]
+                body_text, norm_title, norm_body = body_map.get(rel_path, ("", "", ""))
+                score = base_score
+                if norm_query and (norm_query in norm_title or norm_query in norm_body):
+                    score += 2.0
+                if str(row["note_type"] or "").strip().lower() == "compilation":
+                    score = score * 1.25 + 1.5
+                if score < min_score:
+                    continue
+                scored_with_phrase.append((score, row, note_project, body_text))
 
-        body_map: dict[str, tuple[str, str, str]] = {}
-        for start in range(0, len(short_paths), _SQL_CHUNK):
-            batch = short_paths[start : start + _SQL_CHUNK]
-            placeholders = ",".join("?" for _ in batch)
-            for b_row in conn.execute(
-                f"SELECT rel_path, body, norm_title, norm_body FROM notes WHERE rel_path IN ({placeholders})",
-                batch,
-            ):
-                body_map[b_row["rel_path"]] = (b_row["body"], b_row["norm_title"], b_row["norm_body"])
+            scored_with_phrase.sort(key=lambda item: (-item[0], item[1]["rel_path"]))
+            kw_results = scored_with_phrase[:kw_limit]
+
+        if vec_enabled:
+            all_meta_rows = conn.execute(
+                """
+                SELECT rel_path, sha256, title, note_type, project, validity,
+                       visibility, topic, tags_json, frontmatter_json, updated_at, trace_id
+                FROM notes
+                """
+            ).fetchall()
+            for row in all_meta_rows:
+                eligible, note_project = _filter_row_eligible(
+                    row,
+                    vault_root=vault_root,
+                    project_norm=project_norm,
+                    all_projects=all_projects,
+                    include_archive=include_archive,
+                    allow_daily=allow_daily,
+                    allow_synonyms=allow_synonyms,
+                    wanted_types=wanted_types,
+                    wanted_tags=wanted_tags,
+                    tag_dict_data=tag_dict_data,
+                )
+                if eligible:
+                    allowed_meta[row["rel_path"]] = (row, note_project)
+
+            eff_timeout = vector_timeout if vector_timeout is not None else EMBED_CONTEXT_TIMEOUT_S
+            eff_min_sim = vector_min_sim if vector_min_sim is not None else CONTEXT_VECTOR_MIN_SIM
+            vec_ranked, vec_meta = vector_search_allowed(
+                conn,
+                list(allowed_meta.keys()),
+                query,
+                cfg=embed_cfg,
+                timeout=eff_timeout,
+                min_sim=eff_min_sim,
+            )
+
+            if vec_meta.get("vector") == "on" and vec_ranked:
+                kw_paths = [row["rel_path"] for _, row, _, _ in kw_results]
+                vec_paths = [rp for rp, _ in vec_ranked]
+                fused_raw = rrf_fuse(kw_paths, vec_paths, k=RRF_K, scale=RRF_SCALE)
+                fused_paths = [rp for rp, _ in fused_raw[: max(limit * 2, VECTOR_TOP_K)]]
+                missing_bodies = [rp for rp in fused_paths if rp not in body_map]
+                for start in range(0, len(missing_bodies), _SQL_CHUNK):
+                    batch = missing_bodies[start : start + _SQL_CHUNK]
+                    placeholders = ",".join("?" for _ in batch)
+                    for b_row in conn.execute(
+                        f"SELECT rel_path, body, norm_title, norm_body FROM notes WHERE rel_path IN ({placeholders})",
+                        batch,
+                    ):
+                        body_map[b_row["rel_path"]] = (b_row["body"], b_row["norm_title"], b_row["norm_body"])
+
+                kw_by_path = {row["rel_path"]: (row, note_project, sc) for sc, row, note_project, _ in kw_results}
+                fused_items: list[tuple[float, float, sqlite3.Row, str, str]] = []
+                for rp, rrf_score in fused_raw:
+                    kw_entry = kw_by_path.get(rp)
+                    if kw_entry is not None:
+                        row, note_project, kw_sc = kw_entry
+                    elif rp in allowed_meta:
+                        row, note_project = allowed_meta[rp]
+                        kw_sc = 0.0
+                    else:
+                        continue
+                    if rp not in body_map:
+                        continue
+                    adj_score = rrf_score * (1.03 if str(row["note_type"] or "").strip().lower() == "compilation" else 1.0)
+                    fused_items.append((adj_score, kw_sc, row, note_project, body_map[rp][0]))
+                fused_items.sort(key=lambda item: (-item[0], -item[1], item[2]["rel_path"]))
+                kw_results = [(sc, row, np_, bd) for sc, _, row, np_, bd in fused_items[:limit]]
     finally:
         conn.close()
 
-    scored_with_phrase: list[tuple[float, sqlite3.Row, str, str]] = []
-    for base_score, row, note_project in shortlisted:
-        rel_path = row["rel_path"]
-        body_text, norm_title, norm_body = body_map.get(rel_path, ("", "", ""))
-        score = base_score
-        if norm_query and (norm_query in norm_title or norm_query in norm_body):
-            score += 2.0
-        if str(row["note_type"] or "").strip().lower() == "compilation":
-            score = score * 1.25 + 1.5
-        if score < min_score:
-            continue
-        scored_with_phrase.append((score, row, note_project, body_text))
+    if meta_out is not None:
+        meta_out.update(vec_meta)
 
-    scored_with_phrase.sort(key=lambda item: (-item[0], item[1]["rel_path"]))
     results: list[dict[str, Any]] = []
-    for score, row, note_project, body_text in scored_with_phrase[:limit]:
+    for score, row, note_project, body_text in kw_results[:limit]:
         results.append(
             {
                 "rel_path": row["rel_path"],
@@ -1041,6 +1190,7 @@ def build_query_context(
 ) -> dict[str, Any]:
     """Compile bounded, secret-filtered Markdown excerpts for *query*."""
     clean_trace_id = validate_trace_id(trace_id) if trace_id is not None else None
+    vec_meta: dict[str, Any] = {}
     hits = search_notes(
         vault,
         query,
@@ -1050,6 +1200,7 @@ def build_query_context(
         note_types=note_types,
         tags=tags,
         trace_id=clean_trace_id,
+        meta_out=vec_meta,
     )
     if (
         project
@@ -1203,7 +1354,12 @@ def build_query_context(
         "chars": len(text),
         "hits": selected,
         "text": text,
+        "vector": vec_meta.get("vector", "off"),
     }
+    if "vector_reason" in vec_meta:
+        out["vector_reason"] = vec_meta["vector_reason"]
+    if "vector_model" in vec_meta:
+        out["vector_model"] = vec_meta["vector_model"]
     if explain:
         out["expansions"] = expansions_used
     return out

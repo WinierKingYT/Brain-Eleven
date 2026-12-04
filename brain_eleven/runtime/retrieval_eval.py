@@ -557,6 +557,7 @@ def run_retrieval_eval(
     cases_path: str | Path | None = None,
     hard_cases_path: str | Path | None = None,
     owner_note_rel: str = OWNER_EXAM_REL_PATH,
+    embed_config: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Run G18 retrieval exam on ``fixture``, ``hard``, ``vault``, or ``both`` sets."""
     if case_set not in {"fixture", "hard", "vault", "both"}:
@@ -567,6 +568,16 @@ def run_retrieval_eval(
     sets_out: dict[str, Any] = {}
     state_target: Path | None = None
     f_vault = Path(fixture_dir or DEFAULT_FIXTURE_VAULT)
+
+    if embed_config is not None and case_set in {"fixture", "hard", "both"} and f_vault.is_dir():
+        from brain_eleven.vault.embeddings import enable_embeddings, disable_embeddings, sync_embeddings
+
+        if embed_config.get("enabled"):
+            en_kwargs = {k: embed_config[k] for k in ("model", "dims", "url") if k in embed_config}
+            enable_embeddings(f_vault, **en_kwargs)
+            sync_embeddings(f_vault)
+        else:
+            disable_embeddings(f_vault)
 
     if case_set in {"fixture", "both"}:
         f_cases_path = Path(cases_path or DEFAULT_FIXTURE_CASES)

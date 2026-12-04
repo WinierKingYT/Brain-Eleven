@@ -551,6 +551,13 @@ def note_create(
         res["similar_to"] = similar_links
     if index_stale:
         res["index_stale"] = True
+    try:
+        from .embeddings import try_embed_note_after_write
+
+        if try_embed_note_after_write(vault_root, clean_rel, new_hash, final_text) == "pending":
+            res["embed_pending"] = True
+    except Exception:
+        pass
 
     if log_daily:
         folded = _norm_rel_fold(clean_rel)
@@ -694,4 +701,11 @@ def note_edit(
     }
     if index_stale:
         res["index_stale"] = True
+    try:
+        from .embeddings import try_embed_note_after_write
+
+        if try_embed_note_after_write(vault_root, clean_rel, new_hash, updated_text) == "pending":
+            res["embed_pending"] = True
+    except Exception:
+        pass
     return res

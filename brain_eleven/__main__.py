@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import sqlite3
+import sys
 
 from . import __version__
 from .runtime.cli_output import use_utf8_stdout
@@ -88,6 +89,11 @@ def _build_contract_payload() -> dict[str, object]:
             },
             {"name": "sync", "flags": ["--force"]},
             {"name": "doctor", "flags": ["--home", "--fix", "--fix-tags"]},
+            {
+                "name": "embed",
+                "args": ["<enable|disable|status|sync>"],
+                "flags": ["--model", "--dims", "--url", "--batch-size"],
+            },
             {
                 "name": "eval-retrieval",
                 "flags": ["--set", "--json", "--save", "--compare"],
@@ -373,6 +379,17 @@ def main(argv: list[str] | None = None) -> int:
     mr_cmd = mine_sub.add_parser("report", help="list recent mined notes and pending queue count")
     mr_cmd.add_argument("--last", type=int, default=10)
     mr_cmd.add_argument("--json", action="store_true")
+
+    embed_cmd = sub.add_parser("embed", help="manage optional local Ollama vector embeddings")
+    embed_sub = embed_cmd.add_subparsers(dest="embed_action", required=True)
+    ee_cmd = embed_sub.add_parser("enable", help="enable local vector embeddings")
+    ee_cmd.add_argument("--model", default=None)
+    ee_cmd.add_argument("--dims", type=int, default=None)
+    ee_cmd.add_argument("--url", default=None)
+    embed_sub.add_parser("disable", help="disable local vector embeddings")
+    embed_sub.add_parser("status", help="show embedding config, Ollama reachability, and vector counts")
+    es_cmd = embed_sub.add_parser("sync", help="embed new, changed, or pending notes")
+    es_cmd.add_argument("--batch-size", type=int, default=4)
 
     args = parser.parse_args(argv)
     try:
@@ -815,6 +832,29 @@ def main(argv: list[str] | None = None) -> int:
                             lines.append(f"  - {n['rel_path']} ({n['author']}, geri bağlantı: {n['backlinks_count']})")
                         print("\n".join(lines))
                         return 0
+            elif args.command == "embed":
+                from .vault import disable_embeddings, enable_embeddings, get_embed_status, sync_embeddings
+
+                if args.embed_action == "enable":
+                    en_kwargs: dict[str, object] = {}
+                    if args.model is not None:
+                        en_kwargs["model"] = args.model
+                    if args.dims is not None:
+                        en_kwargs["dims"] = args.dims
+                    if args.url is not None:
+                        en_kwargs["url"] = args.url
+                    result = enable_embeddings(vault, **en_kwargs)
+                elif args.embed_action == "disable":
+                    result = disable_embeddings(vault)
+                elif args.embed_action == "status":
+                    result = get_embed_status(vault)
+                elif args.embed_action == "sync":
+                    def _prog(done: int, total: int, rp: str) -> None:
+                        print(f"[embed sync] {done}/{total}: {rp}", file=sys.stderr, flush=True)
+
+                    result = sync_embeddings(vault, batch_size=args.batch_size, progress_cb=_prog)
+                else:
+                    raise ValueError(f"Unknown embed action: {args.embed_action}")
             else:
                 raise ValueError(f"Unknown command: {args.command}")
 

@@ -288,6 +288,16 @@ def doctor(
     if not hook_ok:
         advice.append(f"Last hook recorded error ({last_hook.get('error')}); check hook payload and vault permissions.")
 
+    from .embeddings import get_embed_stats
+
+    embed_stats = get_embed_stats(vault_root, db_path=db_path)
+    if embed_stats.get("config_error"):
+        advice.append(f"Embedding config warning ({embed_stats['config_error']}); inspect `embed status`.")
+    elif embed_stats["enabled"] and embed_stats["pending_count"] > 0:
+        advice.append(
+            f"{embed_stats['pending_count']} note(s) pending embedding; run `python -m brain_eleven --vault \"{vault_root}\" embed sync`."
+        )
+
     ready = vault_ok and index_ok and configured and skills_ok and hook_ok
     result: dict[str, Any] = {
         "status": "READY" if ready else "ATTENTION",
@@ -297,6 +307,7 @@ def doctor(
         "vault": {"path": str(vault_root), "valid": vault_ok, "missing_dirs": missing_dirs},
         "state_dir": str(state_dir),
         "index": {"ok": index_ok, "notes_total": index_total, "db_path": str(db_path)},
+        "embeddings": embed_stats,
         "recovered_intents": recovered,
         "clients": clients_health,
         "skills": {"installed": installed_skills, "missing": missing_skills},
