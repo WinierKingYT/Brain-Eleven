@@ -14,8 +14,8 @@ Amaç: Tamamlanan oturum transkriptlerinden gürültü ve sır üretmeden yalnı
 ## İş Akışı
 
 1. **Özeti hazırla:**
-   `mine prepare --next --json` (veya `--job <job_id> --json`).
-   Komut ham araç çıktılarını, dosya içeriklerini ve olası sırları eler; yaklaşık 6.000 token sınırı içinde güvenli bir özet döndürür.
+   `mine prepare --next --client <istemci> --json` (veya `--job <job_id> --client <istemci> --json`).
+   Komut ham araç çıktılarını, dosya içeriklerini ve olası sırları eler; yaklaşık 6.000 token sınırı içinde güvenli bir özet döndürür. Müşteri projelerinde (`--client-project`) `free:` ön ekli istemcilere özet hazırlanmaz ve reddedilir.
 2. **En fazla 5 öğe çıkar (sabit JSON şeması):**
    ```json
    [
@@ -32,7 +32,7 @@ Amaç: Tamamlanan oturum transkriptlerinden gürültü ve sır üretmeden yalnı
    - `evidence` alanı `mine prepare` çıktısından birebir alıntı olmalıdır; tahmine dayalı kanıt yazma.
    - Emin olmadığın çıkarımlara `low` ver (otomatik elenir).
 3. **Doğrula ve kasaya işle:**
-   `mine apply --job <job_id> --file <sonuc.json>`
-   Benzer not varsa otomatik `Ek Kanıt` ekler; `question` öğelerini `Açık-Sorular.md`ye yazar; günlükte tek özet satır açar.
+   `mine apply --job <job_id> --file <sonuc.json> --client <istemci>`
+   `--client` değeri `mine prepare` aşamasında verilen istemciyle aynı olmalıdır. Benzer not varsa otomatik `Ek Kanıt` ekler; `question` öğelerini `Açık-Sorular.md`ye yazar; günlükte tek özet satır açar.
 4. **Hızlı denetim:**
    `mine report --last 10` ile son çıkarılan notları kontrol et.

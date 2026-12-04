@@ -407,11 +407,16 @@ def parse_transcript_jsonl(
 def mine_prepare(
     vault: str | Path,
     *,
+    client: str,
     job_id: str | None = None,
     pick_next: bool = False,
     token_cap: int = DEFAULT_EXTRACT_TOKEN_CAP,
 ) -> dict[str, Any]:
     """Prepare a compact, secret-scrubbed transcript extract for an agent using ``beyin-maden``."""
+    clean_client = _clean_line(client)
+    if not clean_client:
+        raise ValueError("`mine prepare` için `--client` gereklidir")
+
     vault_root = validate_vault_root(vault)
     q_path = _queue_path(vault_root)
     with file_lock(q_path):
@@ -440,7 +445,16 @@ def mine_prepare(
                 "changed_files": [],
                 "tool_errors": [],
                 "skipped_entries": 0,
+                "client": clean_client,
             }
+
+    # G25: Enforce client-project guard BEFORE parsing or returning any extract
+    job_proj = _clean_line(str(target.get("project") or ""))
+    reg = ProjectRegistry(state_dir_for_vault(vault_root) / "project-registry.json")
+    if job_proj and clean_client.lower().startswith("free:") and reg.is_client_project(job_proj):
+        raise PermissionError(
+            f"Müşteri projesi ({job_proj}) için `{clean_client}` (free:) istemcisine maden özeti verilmez."
+        )
 
     parsed = parse_transcript_jsonl(target["transcript_path"], token_cap=token_cap)
     cache_path = _extract_cache_path(vault_root, target["job_id"])
@@ -449,6 +463,7 @@ def mine_prepare(
         json.dumps(
             {
                 "job_id": target["job_id"],
+                "prepared_by_client": clean_client,
                 "extract_text": parsed["extract_text"],
                 "used_tokens": parsed["used_tokens"],
             },
@@ -461,6 +476,7 @@ def mine_prepare(
     return {
         "status": "OK",
         "job": target,
+        "client": clean_client,
         "extract": parsed["extract_text"],
         "used_tokens": parsed["used_tokens"],
         "token_cap": token_cap,
@@ -560,6 +576,11 @@ def mine_apply(
     cache_path = _extract_cache_path(vault_root, job_id)
     if cache_path.is_file():
         cached = json.loads(cache_path.read_text(encoding="utf-8-sig"))
+        prepared_by = _clean_line(str(cached.get("prepared_by_client") or ""))
+        if prepared_by and prepared_by.casefold() != effective_client.casefold():
+            raise PermissionError(
+                f"Maden özeti `{prepared_by}` istemcisi için hazırlandı, `{effective_client}` ile uygulanamaz."
+            )
         extract_text = str(cached.get("extract_text") or "")
     else:
         extract_text = parse_transcript_jsonl(job["transcript_path"])["extract_text"]
