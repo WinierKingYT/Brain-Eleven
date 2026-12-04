@@ -26,7 +26,7 @@ from brain_eleven.runtime.secret_check import contains_secret
 
 from .compact import _split_sections, companion_compact
 from .frontmatter import parse_note
-from .index import build_match_excerpt, search_notes, sync_vault
+from .index import HOOK_SYNC_INTERVAL_S, build_match_excerpt, search_notes, sync_vault, sync_vault_if_needed
 from .paths import is_safe_vault_file, state_dir_for_vault, validate_vault_root
 from .search_text import meaningful_tokens, normalize_turkish
 from .standards import standard_list
@@ -679,6 +679,11 @@ def handle_user_prompt(vault: str | Path, payload: dict[str, Any], *, client: st
     state_path, sess = _load_session_state(vault_root, client, session_id, project)
     injected = dict(sess.get("injected", {}))
 
+    try:
+        sync_vault_if_needed(vault_root, interval_s=HOOK_SYNC_INTERVAL_S)
+    except Exception:
+        pass
+
     from .embeddings import EMBED_HOOK_TIMEOUT_S, HOOK_VECTOR_MIN_SIM
 
     hits = search_notes(
@@ -689,7 +694,7 @@ def handle_user_prompt(vault: str | Path, payload: dict[str, Any], *, client: st
         filter_stop_words=True,
         min_score=1.5,
         require_strong_match=True,
-        auto_sync=True,
+        auto_sync=False,
         vector_timeout=EMBED_HOOK_TIMEOUT_S,
         vector_min_sim=HOOK_VECTOR_MIN_SIM,
     )
@@ -872,6 +877,10 @@ def handle_stop_or_end(vault: str | Path, event: str, payload: dict[str, Any], *
 def handle_subagent_start(vault: str | Path, payload: dict[str, Any]) -> dict[str, Any]:
     """Provide compact project context for a starting subagent."""
     vault_root = validate_vault_root(vault)
+    try:
+        sync_vault_if_needed(vault_root, interval_s=HOOK_SYNC_INTERVAL_S)
+    except Exception:
+        pass
     cwd = payload.get("cwd") if isinstance(payload.get("cwd"), str) else None
     project = _safe_project_name(resolve_project_label(vault_root, cwd))
 
