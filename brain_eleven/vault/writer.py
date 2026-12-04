@@ -486,6 +486,15 @@ def note_create(
         parsed_fm, eff_body = parse_note(_normalize_text(content))
         eff_fm = dict(parsed_fm)
 
+    if eff_fm.get("tags") and _norm_rel_fold(clean_rel) != "bilgi/etiketler.md":
+        from .tags import canonicalize_tags
+
+        canon_tags = canonicalize_tags(vault_root, eff_fm["tags"])
+        if canon_tags != eff_fm["tags"]:
+            eff_fm["tags"] = canon_tags
+            final_text = render_note(eff_fm, eff_body)
+            validate_note_content_safe(final_text)
+
     note_type = str(eff_fm.get("type") or "").strip().lower()
     note_project = str(eff_fm.get("project") or "").strip()
     if not note_project and _norm_rel_fold(clean_rel).startswith("projeler/"):
@@ -600,6 +609,12 @@ def note_edit(
 
     vault_root = validate_vault_root(vault)
     target_path, clean_rel = resolve_vault_note(vault_root, rel_path)
+    eff_updates = dict(frontmatter_updates) if frontmatter_updates is not None else None
+    is_tag_dict = _norm_rel_fold(clean_rel) == "bilgi/etiketler.md"
+    if eff_updates is not None and "tags" in eff_updates and not is_tag_dict:
+        from .tags import canonicalize_tags
+
+        eff_updates["tags"] = canonicalize_tags(vault_root, eff_updates["tags"])
     digest = _lock_digest(clean_rel)
 
     with _lock_by_digest(vault_root, digest, label=clean_rel):
@@ -619,16 +634,25 @@ def note_edit(
 
         if body is not None:
             merged_fm = dict(orig_fm)
-            if frontmatter_updates:
-                merged_fm.update(frontmatter_updates)
+            if eff_updates:
+                merged_fm.update(eff_updates)
             updated_text = render_note(merged_fm, body)
         elif content is not None:
             updated_text = _normalize_text(content)
-            if frontmatter_updates is not None:
+            if eff_updates is not None:
                 fm, parsed_body = parse_note(updated_text)
                 merged = dict(fm if fm else orig_fm)
-                merged.update(frontmatter_updates)
+                merged.update(eff_updates)
                 updated_text = render_note(merged, parsed_body)
+            elif not is_tag_dict:
+                fm, parsed_body = parse_note(updated_text)
+                if fm.get("tags"):
+                    from .tags import canonicalize_tags
+
+                    canon_tags = canonicalize_tags(vault_root, fm["tags"])
+                    if canon_tags != fm["tags"]:
+                        fm["tags"] = canon_tags
+                        updated_text = render_note(fm, parsed_body)
         elif replace_old is not None:
             norm_old = replace_old.replace("\r\n", "\n").replace("\r", "\n")
             norm_new = (replace_new or "").replace("\r\n", "\n").replace("\r", "\n")
@@ -638,22 +662,22 @@ def note_edit(
             if occurrences > 1:
                 raise ValueError("replace_old matched multiple times; provide a more specific snippet")
             updated_text = _normalize_text(current_text.replace(norm_old, norm_new, 1))
-            if frontmatter_updates is not None:
+            if eff_updates is not None:
                 fm, parsed_body = parse_note(updated_text)
                 merged = dict(fm)
-                merged.update(frontmatter_updates)
+                merged.update(eff_updates)
                 updated_text = render_note(merged, parsed_body)
         elif append is not None:
             sep = "" if (not current_text or current_text.endswith("\n")) else "\n"
             updated_text = _normalize_text(current_text + sep + append.replace("\r\n", "\n").lstrip("\n"))
-            if frontmatter_updates is not None:
+            if eff_updates is not None:
                 fm, parsed_body = parse_note(updated_text)
                 merged = dict(fm)
-                merged.update(frontmatter_updates)
+                merged.update(eff_updates)
                 updated_text = render_note(merged, parsed_body)
         else:
             merged = dict(orig_fm)
-            merged.update(frontmatter_updates or {})
+            merged.update(eff_updates or {})
             updated_text = render_note(merged, orig_body)
 
         validate_note_content_safe(updated_text)

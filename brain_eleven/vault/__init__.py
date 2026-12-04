@@ -36,6 +36,7 @@ from .project_map import generate_all_project_maps, generate_project_map
 from .records import log_daily_activity, vault_recap, vault_yakala, write_learning, write_receipt
 from .search_text import STOP_WORDS, meaningful_tokens, normalize_turkish, token_matches, tokenize
 from .standards import standard_init, standard_list, standard_record
+from .tags import canonicalize_tags, fix_vault_tags, list_tags, load_tag_dictionary
 from .tasks import TaskRevisionConflictError, list_tasks, task_create, task_update
 from .writer import (
     NoteConflictError,
@@ -66,6 +67,7 @@ __all__ = [
     "build_context_pack",
     "build_match_excerpt",
     "build_query_context",
+    "canonicalize_tags",
     "companion_compact",
     "default_vault_config_path",
     "dispatch_hook",
@@ -75,6 +77,7 @@ __all__ = [
     "extract_title",
     "extract_wikilinks",
     "find_similar_notes",
+    "fix_vault_tags",
     "generate_all_project_maps",
     "generate_project_map",
     "get_default_vault",
@@ -82,7 +85,9 @@ __all__ = [
     "get_note_links",
     "init_vault",
     "is_v2_vault",
+    "list_tags",
     "list_tasks",
+    "load_tag_dictionary",
     "log_daily_activity",
     "meaningful_tokens",
     "normalize_turkish",

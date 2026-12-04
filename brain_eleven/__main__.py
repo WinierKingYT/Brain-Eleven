@@ -75,8 +75,9 @@ def _build_contract_payload() -> dict[str, object]:
             {"name": "learn", "args": ["<title>", "<content>"], "flags": ["--project", "--tag", "--source", "--trace-id", "--new"]},
             {"name": "recap", "flags": ["--days", "--since", "--until", "--project", "--limit", "--json"]},
             {"name": "map", "args": ["[project]"], "flags": ["--all"]},
+            {"name": "tags", "flags": ["--json"]},
             {"name": "sync", "flags": ["--force"]},
-            {"name": "doctor", "flags": ["--home", "--fix"]},
+            {"name": "doctor", "flags": ["--home", "--fix", "--fix-tags"]},
             {
                 "name": "eval-retrieval",
                 "flags": ["--set", "--json", "--save", "--compare"],
@@ -236,6 +237,10 @@ def main(argv: list[str] | None = None) -> int:
     doc_cmd = sub.add_parser("doctor", help="check v2 vault, SQLite index, quality, hooks, and skills")
     doc_cmd.add_argument("--home", default=None)
     doc_cmd.add_argument("--fix", action="store_true", help="regenerate project Harita.md map notes")
+    doc_cmd.add_argument("--fix-tags", action="store_true", help="canonicalize existing note tags via Bilbao/Etiketler.md")
+
+    tags_cmd = sub.add_parser("tags", help="list canonical tags and unknown tag counts")
+    tags_cmd.add_argument("--json", action="store_true")
 
     map_cmd = sub.add_parser("map", help="generate or update Projeler/<project>/Harita.md map note")
     map_cmd.add_argument("project", nargs="?", default=None)
@@ -531,7 +536,23 @@ def main(argv: list[str] | None = None) -> int:
             elif args.command == "doctor":
                 from .vault import doctor
 
-                result = doctor(vault, home=args.home, fix=args.fix)
+                result = doctor(vault, home=args.home, fix=args.fix, fix_tags=args.fix_tags)
+            elif args.command == "tags":
+                from .vault import list_tags
+
+                result = list_tags(vault)
+                if not args.json:
+                    lines = ["Canonical tags:"]
+                    for item in result["canonical"]:
+                        al = f" <- {', '.join(item['aliases'])}" if item["aliases"] else ""
+                        lines.append(f"  - {item['tag']} ({item['count']}){al}")
+                    if result["unknown"]:
+                        lines.append("Unknown tags:")
+                        for u in result["unknown"]:
+                            sug = f" -> suggestion: {u['suggestion']}" if u["suggestion"] else ""
+                            lines.append(f"  - {u['tag']} ({u['count']}){sug}")
+                    print("\n".join(lines))
+                    return 0
             elif args.command == "map":
                 from .vault import generate_all_project_maps, generate_project_map
 
