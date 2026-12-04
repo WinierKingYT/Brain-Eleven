@@ -287,6 +287,7 @@ def _evaluate_door(
                     {
                         "id": case.get("id", f"case-{idx+1}"),
                         "category": case.get("category"),
+                        "split": case.get("split"),
                         "silent": True,
                         "clean_silent": clean_silent,
                         "returned": returned_paths,
@@ -320,6 +321,7 @@ def _evaluate_door(
                     {
                         "id": case.get("id", f"case-{idx+1}"),
                         "category": case.get("category"),
+                        "split": case.get("split"),
                         "silent": False,
                         "expected": expected,
                         "returned": returned_paths[:6],
@@ -398,14 +400,52 @@ def _strip_case_details(door_res: dict[str, Any]) -> dict[str, Any]:
     return {k: v for k, v in door_res.items() if k != "cases"}
 
 
-def _summarize_by_category(eval_res: dict[str, Any]) -> dict[str, Any]:
+def _door_subset_metrics(door: str, cases: list[dict[str, Any]]) -> dict[str, Any]:
+    n = len(cases)
+    if door == "pack":
+        return {
+            "cases_total": n,
+            "expected_in_output": round(
+                sum(float(c.get("expected_in_output") or 0.0) for c in cases) / n,
+                4,
+            )
+            if n
+            else 0.0,
+            "scope_leaks": sum(int(c.get("scope_leaks", 0)) for c in cases),
+        }
+    return {
+        "cases_total": n,
+        "hit_at_1": round(sum(1 for c in cases if c.get("best_rank") == 1) / n, 4) if n else 0.0,
+        "hit_at_3": round(
+            sum(1 for c in cases if c.get("best_rank") is not None and c["best_rank"] <= 3) / n,
+            4,
+        )
+        if n
+        else 0.0,
+        "mrr": round(
+            sum((1.0 / c["best_rank"]) for c in cases if c.get("best_rank") is not None) / n,
+            4,
+        )
+        if n
+        else 0.0,
+        "expected_in_output": round(
+            sum(float(c.get("expected_in_output") or 0.0) for c in cases) / n,
+            4,
+        )
+        if n
+        else 0.0,
+        "scope_leaks": sum(int(c.get("scope_leaks", 0)) for c in cases),
+    }
+
+
+def _summarize_by_category(eval_res: dict[str, Any], *, split: str | None = None) -> dict[str, Any]:
     """Group active per-case metrics by ``category`` across all evaluated doors."""
     categories = sorted(
         {
             str(c.get("category"))
             for door in ("context", "hook", "pack")
             for c in (eval_res.get(door) or {}).get("cases") or []
-            if c.get("category")
+            if c.get("category") and (split is None or c.get("split") == split)
         }
     )
     summary: dict[str, Any] = {}
@@ -416,48 +456,43 @@ def _summarize_by_category(eval_res: dict[str, Any]) -> dict[str, Any]:
             cat_cases = [
                 c
                 for c in (eval_res.get(door) or {}).get("cases") or []
-                if c.get("category") == cat and not c.get("silent")
+                if c.get("category") == cat
+                and not c.get("silent")
+                and (split is None or c.get("split") == split)
             ]
             total_cat = max(total_cat, len(cat_cases))
-            n = len(cat_cases)
-            if door == "pack":
-                entry[door] = {
-                    "cases_total": n,
-                    "expected_in_output": round(
-                        sum(float(c.get("expected_in_output") or 0.0) for c in cat_cases) / n,
-                        4,
-                    )
-                    if n
-                    else 0.0,
-                    "scope_leaks": sum(int(c.get("scope_leaks", 0)) for c in cat_cases),
-                }
-            else:
-                entry[door] = {
-                    "cases_total": n,
-                    "hit_at_1": round(sum(1 for c in cat_cases if c.get("best_rank") == 1) / n, 4) if n else 0.0,
-                    "hit_at_3": round(
-                        sum(1 for c in cat_cases if c.get("best_rank") is not None and c["best_rank"] <= 3) / n,
-                        4,
-                    )
-                    if n
-                    else 0.0,
-                    "mrr": round(
-                        sum((1.0 / c["best_rank"]) for c in cat_cases if c.get("best_rank") is not None) / n,
-                        4,
-                    )
-                    if n
-                    else 0.0,
-                    "expected_in_output": round(
-                        sum(float(c.get("expected_in_output") or 0.0) for c in cat_cases) / n,
-                        4,
-                    )
-                    if n
-                    else 0.0,
-                    "scope_leaks": sum(int(c.get("scope_leaks", 0)) for c in cat_cases),
-                }
+            entry[door] = _door_subset_metrics(door, cat_cases)
         entry["cases_total"] = total_cat
         summary[cat] = entry
     return summary
+
+
+def _summarize_by_split(eval_res: dict[str, Any]) -> dict[str, Any]:
+    """Group active per-case metrics into ``dev`` and ``holdout`` splits."""
+    splits = sorted(
+        {
+            str(c.get("split"))
+            for door in ("context", "hook", "pack")
+            for c in (eval_res.get(door) or {}).get("cases") or []
+            if c.get("split")
+        }
+    )
+    out: dict[str, Any] = {}
+    for sp in splits:
+        entry: dict[str, Any] = {}
+        total_sp = 0
+        for door in ("context", "hook", "pack"):
+            sp_cases = [
+                c
+                for c in (eval_res.get(door) or {}).get("cases") or []
+                if c.get("split") == sp and not c.get("silent")
+            ]
+            total_sp = max(total_sp, len(sp_cases))
+            entry[door] = _door_subset_metrics(door, sp_cases)
+        entry["cases_total"] = total_sp
+        entry["by_category"] = _summarize_by_category(eval_res, split=sp)
+        out[sp] = entry
+    return out
 
 
 def _history_path(state_vault: Path) -> Path:
@@ -562,6 +597,7 @@ def run_retrieval_eval(
             "hook": _strip_case_details(res_hard["hook"]),
             "pack": _strip_case_details(res_hard["pack"]),
             "by_category": _summarize_by_category(res_hard),
+            "by_split": _summarize_by_split(res_hard),
         }
         if state_target is None:
             state_target = f_vault
@@ -677,6 +713,29 @@ def format_retrieval_eval_text(result: dict[str, Any]) -> str:
                     f"hook(h@1={ch.get('hit_at_1')}, h@3={ch.get('hit_at_3')}, mrr={ch.get('mrr')}) "
                     f"pack(in_out={cp.get('expected_in_output')}, leaks={cp.get('scope_leaks')})"
                 )
+        by_split = sdata.get("by_split") or {}
+        if by_split:
+            lines.append("  by_split:")
+            for sp, sinfo in by_split.items():
+                sc = sinfo.get("context") or {}
+                sh = sinfo.get("hook") or {}
+                sp_pack = sinfo.get("pack") or {}
+                lines.append(
+                    f"    [{sp}] ({sinfo.get('cases_total')}): "
+                    f"context(h@1={sc.get('hit_at_1')}, h@3={sc.get('hit_at_3')}, mrr={sc.get('mrr')}) "
+                    f"hook(h@1={sh.get('hit_at_1')}, h@3={sh.get('hit_at_3')}, mrr={sh.get('mrr')}) "
+                    f"pack(in_out={sp_pack.get('expected_in_output')}, leaks={sp_pack.get('scope_leaks')})"
+                )
+                for cat, cdata in (sinfo.get("by_category") or {}).items():
+                    cc = cdata.get("context") or {}
+                    ch = cdata.get("hook") or {}
+                    cp = cdata.get("pack") or {}
+                    lines.append(
+                        f"      - {cat} ({cdata.get('cases_total')}): "
+                        f"context(h@1={cc.get('hit_at_1')}, h@3={cc.get('hit_at_3')}, mrr={cc.get('mrr')}) "
+                        f"hook(h@1={ch.get('hit_at_1')}, h@3={ch.get('hit_at_3')}, mrr={ch.get('mrr')}) "
+                        f"pack(in_out={cp.get('expected_in_output')}, leaks={cp.get('scope_leaks')})"
+                    )
     comp = result.get("comparison")
     if isinstance(comp, dict) and comp.get("status") == "OK":
         lines.append(f"\nCompare vs {comp.get('previous_at')}: {json.dumps(comp.get('deltas'), ensure_ascii=False)}")

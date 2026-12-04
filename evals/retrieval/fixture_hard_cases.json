@@ -1,9 +1,11 @@
 {
   "version": 1,
+  "rule": "TUNING RULE: Synonyms (G29), hook floors, and ranking parameters may ONLY be chosen by inspecting the 'dev' split. The 'holdout' split is frozen, reported for evaluation, and NEVER tuned on.",
   "cases": [
     {
       "id": "h01",
       "category": "paraphrase",
+      "split": "dev",
       "project": "roblox-ui",
       "question": "ip ile fırlatılan silah ne kadar uzağa gider",
       "expected": [
@@ -17,6 +19,7 @@
     {
       "id": "h02",
       "category": "paraphrase",
+      "split": "holdout",
       "project": "ai-tv",
       "question": "videolarda tekrar render etmemek için ne saklıyoruz",
       "expected": [
@@ -30,6 +33,7 @@
     {
       "id": "h03",
       "category": "paraphrase",
+      "split": "dev",
       "project": "roblox-ui",
       "question": "kullanıcı yanlışlıkla iki defa ödeme yapmasın diye ne yapılır",
       "expected": [
@@ -43,6 +47,7 @@
     {
       "id": "h04",
       "category": "paraphrase",
+      "split": "holdout",
       "project": "roblox-ui",
       "question": "parmakla basılan yerlerin en küçük boyutu nedir",
       "expected": [
@@ -56,6 +61,7 @@
     {
       "id": "h05",
       "category": "paraphrase",
+      "split": "dev",
       "project": "ai-tv",
       "question": "karanlık görüntülerde canlılık nasıl ayarlanır",
       "expected": [
@@ -69,6 +75,7 @@
     {
       "id": "h06",
       "category": "paraphrase",
+      "split": "holdout",
       "project": "ai-tv",
       "question": "yanıt gelmezse kaç saniyede alternatif akışa dönülür",
       "expected": [
@@ -82,6 +89,7 @@
     {
       "id": "h07",
       "category": "paraphrase",
+      "split": "dev",
       "project": null,
       "question": "dosya bozulmadan güvenli kayıt nasıl garanti edilir",
       "expected": [
@@ -96,6 +104,7 @@
     {
       "id": "h08",
       "category": "paraphrase",
+      "split": "holdout",
       "project": null,
       "question": "büyük kod değişikliklerini okurken satır uydurmamak için kural",
       "expected": [
@@ -110,6 +119,7 @@
     {
       "id": "h09",
       "category": "language_switch",
+      "split": "dev",
       "project": "ai-tv",
       "question": "frame caching",
       "expected": [
@@ -123,6 +133,7 @@
     {
       "id": "h10",
       "category": "language_switch",
+      "split": "holdout",
       "project": "ai-tv",
       "question": "loudness normalization target audio mixer",
       "expected": [
@@ -136,6 +147,7 @@
     {
       "id": "h11",
       "category": "language_switch",
+      "split": "dev",
       "project": "ai-tv",
       "question": "subtitle readability mobile shadow",
       "expected": [
@@ -149,6 +161,7 @@
     {
       "id": "h12",
       "category": "language_switch",
+      "split": "holdout",
       "project": "roblox-ui",
       "question": "underwater color palette accent border",
       "expected": [
@@ -162,6 +175,7 @@
     {
       "id": "h13",
       "category": "language_switch",
+      "split": "dev",
       "project": "roblox-ui",
       "question": "store purchase double charge lock",
       "expected": [
@@ -175,6 +189,7 @@
     {
       "id": "h14",
       "category": "language_switch",
+      "split": "holdout",
       "project": null,
       "question": "atomic file replacement temporary fsync journal",
       "expected": [
@@ -189,6 +204,7 @@
     {
       "id": "h15",
       "category": "typo_ascii",
+      "split": "dev",
       "project": "roblox-ui",
       "question": "zipkin mekanigi halat menzil",
       "expected": [
@@ -202,6 +218,7 @@
     {
       "id": "h16",
       "category": "typo_ascii",
+      "split": "holdout",
       "project": "ai-tv",
       "question": "video onbelek klp stratejisi",
       "expected": [
@@ -215,6 +232,7 @@
     {
       "id": "h17",
       "category": "typo_ascii",
+      "split": "dev",
       "project": "ai-tv",
       "question": "sahne gecisleri karrma egrisi",
       "expected": [
@@ -228,6 +246,7 @@
     {
       "id": "h18",
       "category": "typo_ascii",
+      "split": "holdout",
       "project": "roblox-ui",
       "question": "magza satn alma debouce",
       "expected": [
@@ -241,6 +260,7 @@
     {
       "id": "h19",
       "category": "typo_ascii",
+      "split": "dev",
       "project": null,
       "question": "turkce morfolji ek normlizasyonu",
       "expected": [
@@ -255,10 +275,584 @@
     {
       "id": "h20",
       "category": "typo_ascii",
+      "split": "holdout",
       "project": null,
       "question": "dayanklilik devre kesci idempoten anahtar",
       "expected": [
         "Bilgi/Derlemeler/resilience.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "ai-tv",
+        "roblox-ui"
+      ]
+    },
+    {
+      "id": "h21",
+      "category": "paraphrase",
+      "split": "dev",
+      "project": "ai-tv",
+      "question": "ardışık görüntü dilimleri birbirinin üstüne binerken tempo ayarı",
+      "expected": [
+        "Projeler/ai-tv/Sahne-Gecisleri.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "roblox-ui"
+      ]
+    },
+    {
+      "id": "h22",
+      "category": "paraphrase",
+      "split": "dev",
+      "project": "ai-tv",
+      "question": "diyaloglarla eşlik melodisi arasındaki gürlük seviyesi kuralı",
+      "expected": [
+        "Projeler/ai-tv/Ses-Mikser-EBU.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "roblox-ui"
+      ]
+    },
+    {
+      "id": "h23",
+      "category": "paraphrase",
+      "split": "dev",
+      "project": "ai-tv",
+      "question": "cep telefonunda konuşma metinlerinin zıtlık netliği",
+      "expected": [
+        "Projeler/ai-tv/Altyazi-Fontu.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "roblox-ui"
+      ]
+    },
+    {
+      "id": "h24",
+      "category": "paraphrase",
+      "split": "dev",
+      "project": "ai-tv",
+      "question": "grafik işlemci ram kapasitesi dolunca sürücüyü tazeleme",
+      "expected": [
+        "Projeler/ai-tv/Render-Kuyrugu.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "roblox-ui"
+      ]
+    },
+    {
+      "id": "h25",
+      "category": "paraphrase",
+      "split": "dev",
+      "project": "roblox-ui",
+      "question": "çanta içindeki eşyaların satır sütun yerleşim kuralları",
+      "expected": [
+        "Projeler/roblox-ui/Envanter-Grid.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "ai-tv"
+      ]
+    },
+    {
+      "id": "h26",
+      "category": "paraphrase",
+      "split": "dev",
+      "project": "roblox-ui",
+      "question": "ekrandaki öğeleri sırayla kaydırırken akıcılığı iyileştirme",
+      "expected": [
+        "Projeler/roblox-ui/Tween-Performans.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "ai-tv"
+      ]
+    },
+    {
+      "id": "h27",
+      "category": "paraphrase",
+      "split": "dev",
+      "project": "roblox-ui",
+      "question": "okyanus temalı kutuların çerçeve ve arka plan tonları",
+      "expected": [
+        "Projeler/roblox-ui/Tema-Paleti.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "ai-tv"
+      ]
+    },
+    {
+      "id": "h28",
+      "category": "paraphrase",
+      "split": "dev",
+      "project": null,
+      "question": "ortak depoya eş anlı kayıt atan süreçlerin çakışmasını giderme",
+      "expected": [
+        "Bilgi/Kavramlar/SQLite-WAL-Kilitleme.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "ai-tv",
+        "roblox-ui"
+      ]
+    },
+    {
+      "id": "h29",
+      "category": "paraphrase",
+      "split": "holdout",
+      "project": "ai-tv",
+      "question": "kurgulanmış görüntü yayını öncesi son onay rehberi",
+      "expected": [
+        "Bilgi/Standartlar/video-kompozisyon/Kart.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "roblox-ui"
+      ]
+    },
+    {
+      "id": "h30",
+      "category": "paraphrase",
+      "split": "holdout",
+      "project": "roblox-ui",
+      "question": "oyun ekranlarında erişilebilirlik boyutlandırma uyum belgesi",
+      "expected": [
+        "Bilgi/Standartlar/roblox-sahne/Kart.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "ai-tv"
+      ]
+    },
+    {
+      "id": "h31",
+      "category": "paraphrase",
+      "split": "holdout",
+      "project": "roblox-ui",
+      "question": "uzak makineden dönen sorun uyarısı pencerede ne kadar kalır",
+      "expected": [
+        "Projeler/roblox-ui/Hata-Bildirim-Toast.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "ai-tv"
+      ]
+    },
+    {
+      "id": "h32",
+      "category": "paraphrase",
+      "split": "holdout",
+      "project": null,
+      "question": "gecikmeli yürütülen taleplerin takip numarası doğrulaması",
+      "expected": [
+        "Bilgi/Kavramlar/Yazim-Hatasi-Orn.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "ai-tv",
+        "roblox-ui"
+      ]
+    },
+    {
+      "id": "h33",
+      "category": "paraphrase",
+      "split": "holdout",
+      "project": null,
+      "question": "çekim almış fiil ve isimlerin dizinde bulunabilmesi yöntemi",
+      "expected": [
+        "Bilgi/Kavramlar/Turkce-Morfoloji-Kural.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "ai-tv",
+        "roblox-ui"
+      ]
+    },
+    {
+      "id": "h34",
+      "category": "paraphrase",
+      "split": "holdout",
+      "project": null,
+      "question": "harici çağrılar aksadığında sistemin ayakta kalma ilkeleri",
+      "expected": [
+        "Bilgi/Derlemeler/resilience.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "ai-tv",
+        "roblox-ui"
+      ]
+    },
+    {
+      "id": "h35",
+      "category": "paraphrase",
+      "split": "holdout",
+      "project": null,
+      "question": "arızalı uç noktaya yığılmayı engellemek için rastlantısal mola stratejisi",
+      "expected": [
+        "Bilgi/Kavramlar/Derleme-Ders-1.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "ai-tv",
+        "roblox-ui"
+      ]
+    },
+    {
+      "id": "h36",
+      "category": "paraphrase",
+      "split": "holdout",
+      "project": null,
+      "question": "kredi kartı çekimi ağ kopunca yinelenirse mükerrer kaydı önleme",
+      "expected": [
+        "Bilgi/Kavramlar/Derleme-Ders-3.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "ai-tv",
+        "roblox-ui"
+      ]
+    },
+    {
+      "id": "h37",
+      "category": "language_switch",
+      "split": "dev",
+      "project": "ai-tv",
+      "question": "scene transition fade curve duration",
+      "expected": [
+        "Projeler/ai-tv/Sahne-Gecisleri.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "roblox-ui"
+      ]
+    },
+    {
+      "id": "h38",
+      "category": "language_switch",
+      "split": "dev",
+      "project": "ai-tv",
+      "question": "encoder network timeout fallback profile",
+      "expected": [
+        "Projeler/ai-tv/Zaman-Asimi-Gecikme.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "roblox-ui"
+      ]
+    },
+    {
+      "id": "h39",
+      "category": "language_switch",
+      "split": "dev",
+      "project": "ai-tv",
+      "question": "night scene saturation contrast grading",
+      "expected": [
+        "Projeler/ai-tv/Renk-Lut-Profili.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "roblox-ui"
+      ]
+    },
+    {
+      "id": "h40",
+      "category": "language_switch",
+      "split": "dev",
+      "project": "roblox-ui",
+      "question": "harpoon grappling rope tension raycast lock",
+      "expected": [
+        "Projeler/roblox-ui/Zipkin-Mekanigi.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "ai-tv"
+      ]
+    },
+    {
+      "id": "h41",
+      "category": "language_switch",
+      "split": "dev",
+      "project": "roblox-ui",
+      "question": "inventory responsive grid layout desktop constraint",
+      "expected": [
+        "Projeler/roblox-ui/Envanter-Grid.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "ai-tv"
+      ]
+    },
+    {
+      "id": "h42",
+      "category": "language_switch",
+      "split": "dev",
+      "project": "roblox-ui",
+      "question": "touchscreen tap button minimum pixels target",
+      "expected": [
+        "Projeler/roblox-ui/Mobil-Dokunma.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "ai-tv"
+      ]
+    },
+    {
+      "id": "h43",
+      "category": "language_switch",
+      "split": "holdout",
+      "project": "ai-tv",
+      "question": "video GPU memory overflow worker restart",
+      "expected": [
+        "Projeler/ai-tv/Render-Kuyrugu.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "roblox-ui"
+      ]
+    },
+    {
+      "id": "h44",
+      "category": "language_switch",
+      "split": "holdout",
+      "project": "roblox-ui",
+      "question": "animation scheduler single loop latency reduction",
+      "expected": [
+        "Projeler/roblox-ui/Tween-Performans.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "ai-tv"
+      ]
+    },
+    {
+      "id": "h45",
+      "category": "language_switch",
+      "split": "holdout",
+      "project": "roblox-ui",
+      "question": "server exception top right banner notification",
+      "expected": [
+        "Projeler/roblox-ui/Hata-Bildirim-Toast.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "ai-tv"
+      ]
+    },
+    {
+      "id": "h46",
+      "category": "language_switch",
+      "split": "holdout",
+      "project": "roblox-ui",
+      "question": "interface scaling accessibility checklist card",
+      "expected": [
+        "Bilgi/Standartlar/roblox-sahne/Kart.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "ai-tv"
+      ]
+    },
+    {
+      "id": "h47",
+      "category": "language_switch",
+      "split": "holdout",
+      "project": null,
+      "question": "concurrent writes journal mode busy wait lock",
+      "expected": [
+        "Bilgi/Kavramlar/SQLite-WAL-Kilitleme.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "ai-tv",
+        "roblox-ui"
+      ]
+    },
+    {
+      "id": "h48",
+      "category": "language_switch",
+      "split": "holdout",
+      "project": null,
+      "question": "exponential retry jitter circuit breaker resilience",
+      "expected": [
+        "Bilgi/Derlemeler/resilience.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "ai-tv",
+        "roblox-ui"
+      ]
+    },
+    {
+      "id": "h49",
+      "category": "typo_ascii",
+      "split": "dev",
+      "project": "ai-tv",
+      "question": "kodlayci gecikme limti saniye",
+      "expected": [
+        "Projeler/ai-tv/Zaman-Asimi-Gecikme.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "roblox-ui"
+      ]
+    },
+    {
+      "id": "h50",
+      "category": "typo_ascii",
+      "split": "dev",
+      "project": "roblox-ui",
+      "question": "oyun ici hata bildirm tost",
+      "expected": [
+        "Projeler/roblox-ui/Hata-Bildirim-Toast.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "ai-tv"
+      ]
+    },
+    {
+      "id": "h51",
+      "category": "typo_ascii",
+      "split": "dev",
+      "project": null,
+      "question": "guvenli atomk yazm gunlugu",
+      "expected": [
+        "Bilgi/Kavramlar/Guvenli-Atomik-Yazim.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "ai-tv",
+        "roblox-ui"
+      ]
+    },
+    {
+      "id": "h52",
+      "category": "typo_ascii",
+      "split": "holdout",
+      "project": "ai-tv",
+      "question": "renk lut profi gecee sahnesi",
+      "expected": [
+        "Projeler/ai-tv/Renk-Lut-Profili.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "roblox-ui"
+      ]
+    },
+    {
+      "id": "h53",
+      "category": "typo_ascii",
+      "split": "holdout",
+      "project": "roblox-ui",
+      "question": "envntr izgara duzeni mobil",
+      "expected": [
+        "Projeler/roblox-ui/Envanter-Grid.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "ai-tv"
+      ]
+    },
+    {
+      "id": "h54",
+      "category": "typo_ascii",
+      "split": "holdout",
+      "project": null,
+      "question": "sqlite mesgul kilid eszamanli yazim",
+      "expected": [
+        "Bilgi/Kavramlar/SQLite-WAL-Kilitleme.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "ai-tv",
+        "roblox-ui"
+      ]
+    },
+    {
+      "id": "h55",
+      "category": "concept",
+      "split": "dev",
+      "project": "ai-tv",
+      "question": "tekrar hesaplamayı önlemek için ara sonuçları diskte saklama",
+      "expected": [
+        "Projeler/ai-tv/Video-Onbellek.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "roblox-ui"
+      ]
+    },
+    {
+      "id": "h56",
+      "category": "concept",
+      "split": "dev",
+      "project": null,
+      "question": "elektrik kesilse bile yarı yazılmış bozuk dosya bırakmama",
+      "expected": [
+        "Bilgi/Kavramlar/Guvenli-Atomik-Yazim.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "ai-tv",
+        "roblox-ui"
+      ]
+    },
+    {
+      "id": "h57",
+      "category": "concept",
+      "split": "dev",
+      "project": "roblox-ui",
+      "question": "küçük mobil ekranda yanlış dokunmayı azaltma ergonomisi",
+      "expected": [
+        "Projeler/roblox-ui/Mobil-Dokunma.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "ai-tv"
+      ]
+    },
+    {
+      "id": "h58",
+      "category": "concept",
+      "split": "holdout",
+      "project": "roblox-ui",
+      "question": "yanlışlıkla tekrarlanan tıklamalarda çift kesintiyi önleme",
+      "expected": [
+        "Projeler/roblox-ui/Magaza-Butonu.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "ai-tv"
+      ]
+    },
+    {
+      "id": "h59",
+      "category": "concept",
+      "split": "holdout",
+      "project": null,
+      "question": "dış servis sürekli bozulduğunda çağrıları geçici kesme",
+      "expected": [
+        "Bilgi/Derlemeler/resilience.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "ai-tv",
+        "roblox-ui"
+      ]
+    },
+    {
+      "id": "h60",
+      "category": "concept",
+      "split": "holdout",
+      "project": null,
+      "question": "aynı anda okuyan ve yazan süreçlerin birbirini kilitlememesi",
+      "expected": [
+        "Bilgi/Kavramlar/SQLite-WAL-Kilitleme.md"
       ],
       "forbidden_projects": [
         "musteri-x",
