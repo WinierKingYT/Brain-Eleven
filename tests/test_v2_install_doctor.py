@@ -324,7 +324,7 @@ def test_install_migrates_unmodified_v15_hooks_skills_and_commands_while_preserv
     )
 
     res = install(vault, home=home, set_default=False, legacy_manifest=legacy_manifest)
-    assert sorted(res["skills"]) == ["beyin", "beyin-guncelle", "beyin-yakala"]
+    assert sorted(res["skills"]) == sorted(s for s in SKILLS if s != "beyin-doktor")
     assert res["skills_skipped_modified"] == ["beyin-doktor"]
     assert res["legacy_v15_commands_removed"] == ["remember"]
 

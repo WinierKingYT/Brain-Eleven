@@ -78,6 +78,9 @@ def _build_contract_payload() -> dict[str, object]:
             {"name": "recap", "flags": ["--days", "--since", "--until", "--project", "--limit", "--json"]},
             {"name": "map", "args": ["[project]"], "flags": ["--all"]},
             {"name": "tags", "flags": ["--json"]},
+            {"name": "compile-candidates", "flags": ["--project", "--min", "--all-projects", "--json"]},
+            {"name": "compile-prepare", "flags": ["--tag", "--cluster", "--project", "--budget", "--all-projects", "--json"]},
+            {"name": "compile-apply", "flags": ["--tag", "--file", "--project"]},
             {"name": "sync", "flags": ["--force"]},
             {"name": "doctor", "flags": ["--home", "--fix", "--fix-tags"]},
             {
@@ -258,6 +261,25 @@ def main(argv: list[str] | None = None) -> int:
 
     tags_cmd = sub.add_parser("tags", help="list canonical tags and unknown tag counts")
     tags_cmd.add_argument("--json", action="store_true")
+
+    cc_cmd = sub.add_parser("compile-candidates", help="list lesson clusters/tags ready to compile")
+    cc_cmd.add_argument("--project", default="")
+    cc_cmd.add_argument("--min", type=int, default=8, dest="min_lessons")
+    cc_cmd.add_argument("--all-projects", action="store_true")
+    cc_cmd.add_argument("--json", action="store_true")
+
+    cprep_cmd = sub.add_parser("compile-prepare", help="prepare token-bounded lesson bundle for compilation")
+    cprep_cmd.add_argument("--tag", default="")
+    cprep_cmd.add_argument("--cluster", default="")
+    cprep_cmd.add_argument("--project", default="")
+    cprep_cmd.add_argument("--budget", type=int, default=6000)
+    cprep_cmd.add_argument("--all-projects", action="store_true")
+    cprep_cmd.add_argument("--json", action="store_true")
+
+    capp_cmd = sub.add_parser("compile-apply", help="validate and apply an agent-written compilation note")
+    capp_cmd.add_argument("--tag", required=True)
+    capp_cmd.add_argument("--file", required=True, dest="file_path")
+    capp_cmd.add_argument("--project", default="")
 
     map_cmd = sub.add_parser("map", help="generate or update Projeler/<project>/Harita.md map note")
     map_cmd.add_argument("project", nargs="?", default=None)
@@ -602,6 +624,53 @@ def main(argv: list[str] | None = None) -> int:
                             lines.append(f"  - {u['tag']} ({u['count']}){sug}")
                     print("\n".join(lines))
                     return 0
+            elif args.command == "compile-candidates":
+                from .vault import compile_candidates
+
+                result = compile_candidates(
+                    vault,
+                    project=args.project,
+                    min_lessons=args.min_lessons,
+                    all_projects=args.all_projects,
+                )
+                if not args.json:
+                    if not result["candidates"]:
+                        print("Derlemeye hazır aday küme yok.")
+                        return 0
+                    lines = [f"Derleme adayları (min {result['min_lessons']}):"]
+                    for c in result["candidates"]:
+                        lines.append(f"  - [{c['kind']}] {c['key']} ({c['count']} ders)")
+                    print("\n".join(lines))
+                    return 0
+            elif args.command == "compile-prepare":
+                from .vault import compile_prepare
+
+                result = compile_prepare(
+                    vault,
+                    tag=args.tag,
+                    cluster=args.cluster,
+                    project=args.project,
+                    token_cap=args.budget,
+                    all_projects=args.all_projects,
+                )
+                if not args.json:
+                    lines = [
+                        f"Hazır: {len(result['included'])} ders ({result['used_tokens']}/{result['token_cap']} token), "
+                        f"dışlanan: {len(result['omitted'])}"
+                    ]
+                    for item in result["included"]:
+                        lines.append(f"  - {item['rel_path']} ({item['title']})")
+                    print("\n".join(lines))
+                    return 0
+            elif args.command == "compile-apply":
+                from .vault import compile_apply
+
+                result = compile_apply(
+                    vault,
+                    tag=args.tag,
+                    file_path=args.file_path,
+                    project=args.project,
+                )
             elif args.command == "map":
                 from .vault import generate_all_project_maps, generate_project_map
 

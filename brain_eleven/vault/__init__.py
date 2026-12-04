@@ -1,6 +1,7 @@
 """Brain-Eleven v2 Obsidian-first Markdown vault and SQLite index."""
 
 from .compact import companion_compact
+from .compilations import compile_apply, compile_candidates, compile_prepare
 from .context_pack import build_context_pack
 from .doctor import doctor
 from .frontmatter import (
@@ -71,6 +72,9 @@ __all__ = [
     "build_query_context",
     "canonicalize_tags",
     "companion_compact",
+    "compile_apply",
+    "compile_candidates",
+    "compile_prepare",
     "default_vault_config_path",
     "dispatch_hook",
     "doctor",
