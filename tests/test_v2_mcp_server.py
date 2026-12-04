@@ -121,6 +121,7 @@ def test_g19_mcp_subprocess_protocol_tools_scope_readonly_and_errors(tmp_path, c
             "brain_note_edit",
             "brain_receipt",
             "brain_learn",
+            "brain_ask",
         } == set(tools.keys())
         assert tools["brain_context"]["annotations"]["readOnlyHint"] is True
         assert tools["brain_context_pack"]["annotations"]["readOnlyHint"] is True
@@ -249,6 +250,7 @@ def test_g19_mcp_subprocess_protocol_tools_scope_readonly_and_errors(tmp_path, c
         assert "brain_note_edit" not in ro_tools
         assert "brain_receipt" not in ro_tools
         assert "brain_learn" not in ro_tools
+        assert "brain_ask" not in ro_tools
         assert "brain_context" in ro_tools
         denied = _rpc(ro, {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "brain_receipt", "arguments": {"summary": "hayır"}}})
         assert denied["error"]["code"] == -32601

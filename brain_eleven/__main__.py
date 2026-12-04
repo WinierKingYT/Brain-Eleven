@@ -73,6 +73,8 @@ def _build_contract_payload() -> dict[str, object]:
             {"name": "task-create", "args": ["<title>"], "flags": ["--project", "--priority", "--status", "--body"]},
             {"name": "task-update", "args": ["<task_ref>"], "flags": ["--expected-revision", "--status", "--priority", "--title", "--body", "--append"]},
             {"name": "learn", "args": ["<title>", "<content>"], "flags": ["--project", "--tag", "--source", "--trace-id", "--new"]},
+            {"name": "ask", "args": ["<question>"], "flags": ["--project", "--context", "--client", "--trace-id"]},
+            {"name": "questions", "flags": ["--project", "--all-projects", "--open", "--answered", "--json"]},
             {"name": "recap", "flags": ["--days", "--since", "--until", "--project", "--limit", "--json"]},
             {"name": "map", "args": ["[project]"], "flags": ["--all"]},
             {"name": "tags", "flags": ["--json"]},
@@ -200,6 +202,21 @@ def main(argv: list[str] | None = None) -> int:
     learn_cmd.add_argument("--source", default="")
     learn_cmd.add_argument("--trace-id", default=None)
     learn_cmd.add_argument("--new", action="store_true", help="create even if similar notes exist and record similar_to")
+
+    ask_cmd = sub.add_parser("ask", help="record a non-blocking open question in Açık-Sorular.md")
+    ask_cmd.add_argument("question")
+    ask_cmd.add_argument("--project", default="")
+    ask_cmd.add_argument("--context", default="")
+    ask_cmd.add_argument("--client", default="manual")
+    ask_cmd.add_argument("--trace-id", default=None)
+
+    q_cmd = sub.add_parser("questions", help="list open and answered questions in scope")
+    q_cmd.add_argument("--project", default="")
+    q_cmd.add_argument("--all-projects", action="store_true")
+    q_status = q_cmd.add_mutually_exclusive_group()
+    q_status.add_argument("--open", action="store_true", dest="only_open")
+    q_status.add_argument("--answered", action="store_true", dest="only_answered")
+    q_cmd.add_argument("--json", action="store_true")
 
     recap_cmd = sub.add_parser("recap", help="summarize recent Markdown receipts")
     recap_cmd.add_argument("--days", type=int, default=None)
@@ -475,6 +492,38 @@ def main(argv: list[str] | None = None) -> int:
                     trace_id=args.trace_id,
                     allow_similar=args.new,
                 )
+            elif args.command == "ask":
+                from .vault import ask_question
+
+                result = ask_question(
+                    vault,
+                    args.question,
+                    project=args.project,
+                    context_note=args.context,
+                    client=args.client,
+                    trace_id=args.trace_id,
+                )
+            elif args.command == "questions":
+                from .vault import list_questions
+
+                q_filter = "open" if args.only_open else ("answered" if args.only_answered else "all")
+                result = list_questions(
+                    vault,
+                    project=args.project,
+                    status=q_filter,
+                    all_projects=args.all_projects,
+                )
+                if not args.json:
+                    if not result["items"]:
+                        print("Soru bulunamadı.")
+                        return 0
+                    lines = []
+                    for item in result["items"]:
+                        tag = "[x]" if item["status"] == "answered" else "[ ]"
+                        ans = f" -> {item['answer']}" if item["answer"] else ""
+                        lines.append(f"{tag} ({item['rel_path']}) {item['question']}{ans}")
+                    print("\n".join(lines))
+                    return 0
             elif args.command == "recap":
                 from .vault import vault_recap
 

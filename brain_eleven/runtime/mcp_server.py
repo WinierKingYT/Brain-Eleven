@@ -10,6 +10,7 @@ from typing import Any, BinaryIO
 
 from brain_eleven import __version__
 from brain_eleven.vault import (
+    ask_question,
     build_context_pack,
     build_query_context,
     get_note_links,
@@ -185,6 +186,20 @@ def _tool_definitions(*, read_only: bool) -> list[dict[str, Any]]:
                     },
                     "annotations": _WRITE_ANNOTATIONS,
                 },
+                {
+                    "name": "brain_ask",
+                    "description": "Record a non-blocking open question in Projeler/<p>/Açık-Sorular.md or Bilgi/Açık-Sorular.md.",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {
+                            "question": {"type": "string"},
+                            "context": {"type": "string"},
+                            "trace_id": {"type": "string"},
+                        },
+                        "required": ["question"],
+                    },
+                    "annotations": _WRITE_ANNOTATIONS,
+                },
             ]
         )
     return tools
@@ -352,6 +367,22 @@ class BrainMcpServer:
                 trace_id=args.get("trace_id"),
                 allow_similar=bool(args.get("allow_similar", False)),
                 client=self.client,
+            )
+
+        if name == "brain_ask":
+            if bool(args.get("all_projects", False)):
+                raise PermissionError("all_projects is disabled (server started with fixed scope)")
+            if "project" in args and args["project"] is not None:
+                req_proj = normalize_turkish(str(args["project"]).strip())
+                if not self.allow_all_projects and req_proj != self.project_norm:
+                    raise PermissionError("Cannot widen or switch fixed server project scope via arguments")
+            return ask_question(
+                self.vault_root,
+                str(args.get("question") or ""),
+                project=self.project or "",
+                context_note=str(args.get("context") or ""),
+                client=self.client,
+                trace_id=args.get("trace_id"),
             )
 
         raise KeyError(name)
