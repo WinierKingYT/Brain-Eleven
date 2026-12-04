@@ -1024,6 +1024,44 @@ def build_query_context(
         tags=tags,
         trace_id=clean_trace_id,
     )
+    if (
+        project
+        and clean_trace_id is None
+        and (not query.strip() or not meaningful_tokens(query))
+        and (not note_types or "project_map" in {str(t).strip().lower() for t in note_types})
+        and not tags
+        and limit > 0
+    ):
+        vault_root = validate_vault_root(vault)
+        db_path = index_db_path(vault_root)
+        if db_path.is_file():
+            map_fold = _norm_rel_fold(f"Projeler/{project.strip()}/Harita.md")
+            with closing(_connect(db_path)) as conn:
+                for mrow in conn.execute(
+                    """
+                    SELECT rel_path, sha256, title, note_type, project, topic, trace_id, updated_at, body
+                    FROM notes
+                    WHERE note_type = 'project_map'
+                      AND COALESCE(LOWER(visibility), 'public') != 'private'
+                      AND COALESCE(LOWER(validity), 'valid') != 'rejected'
+                    """
+                ).fetchall():
+                    if _norm_rel_fold(mrow["rel_path"]) == map_fold:
+                        map_hit = {
+                            "rel_path": mrow["rel_path"],
+                            "title": _safe_meta(mrow["title"]),
+                            "score": 10.0,
+                            "snippet": _make_snippet(mrow["body"], []),
+                            "project": _safe_meta((mrow["project"] or "").strip()),
+                            "note_type": mrow["note_type"],
+                            "topic": _safe_meta(mrow["topic"]),
+                            "trace_id": _safe_meta(mrow["trace_id"]),
+                            "sha256": mrow["sha256"],
+                            "updated_at": mrow["updated_at"],
+                            "body": mrow["body"],
+                        }
+                        hits = [map_hit, *[h for h in hits if h["rel_path"] != mrow["rel_path"]]][:limit]
+                        break
     q_tokens = list(dict.fromkeys(tokenize(query)))
     lines: list[str] = []
     used_chars = 0

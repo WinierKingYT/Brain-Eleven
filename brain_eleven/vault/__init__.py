@@ -31,6 +31,7 @@ from .paths import (
     set_default_vault,
     state_dir_for_vault,
 )
+from .project_map import generate_all_project_maps, generate_project_map
 from .records import log_daily_activity, vault_recap, vault_yakala, write_learning, write_receipt
 from .search_text import STOP_WORDS, meaningful_tokens, normalize_turkish, token_matches, tokenize
 from .standards import standard_init, standard_list, standard_record
@@ -72,6 +73,8 @@ __all__ = [
     "extract_title",
     "extract_wikilinks",
     "find_similar_notes",
+    "generate_all_project_maps",
+    "generate_project_map",
     "get_default_vault",
     "get_model_cards_text",
     "get_note_links",
