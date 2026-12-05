@@ -311,6 +311,19 @@ def write_receipt(
     return out
 
 
+_DOMAIN_FORBIDDEN = frozenset('/\\:*?"<>|')
+
+
+def _clean_domain(domain: str) -> str:
+    """Validate ``domain`` as one safe folder name (Turkish letters allowed)."""
+    name = (domain or "").strip()
+    if not name:
+        return ""
+    if name.startswith(".") or any(c in _DOMAIN_FORBIDDEN or ord(c) < 32 for c in name):
+        raise ValueError(f"Invalid domain folder name: {name!r}")
+    return name
+
+
 def write_learning(
     vault: str | Path,
     title: str,
@@ -326,9 +339,27 @@ def write_learning(
     mined_from: str = "",
     scope: str | None = None,
     log_daily: bool = True,
+    domain: str = "",
+    review_at: str = "",
 ) -> dict[str, Any]:
-    """Record an immature learning note under ``Bilgi/Kavramlar/``."""
+    """Record an immature learning note under ``Bilgi/Kavramlar/`` (or ``Bilgi/<domain>/``).
+
+    With ``domain`` the note keeps ``type: learning`` (the folder does not decide the index type),
+    gets ``date`` / ``review_at`` frontmatter, and ``source`` is required.
+    """
     vault_root = validate_vault_root(vault)
+    clean_domain = _clean_domain(domain)
+    clean_review = (review_at or "").strip()
+    if clean_domain and not (source or "").strip():
+        raise ValueError("--source is required when --domain is given")
+    if clean_review and not clean_domain:
+        raise ValueError("--review-at requires --domain")
+    if clean_review:
+        try:
+            date.fromisoformat(clean_review)
+        except ValueError:
+            raise ValueError(f"Invalid review_at date (YYYY-MM-DD): {clean_review!r}") from None
+    base_dir = f"Bilgi/{clean_domain}" if clean_domain else "Bilgi/Kavramlar"
     clean_title = (title or "").strip()
     clean_content = (content or "").strip()
     if not clean_title or not clean_content:
@@ -351,7 +382,7 @@ def write_learning(
 
     slug = _slug(clean_title, limit=48)
     title_hash = hashlib.sha256(normalize_turkish(clean_title).encode("utf-8")).hexdigest()[:6]
-    rel_path = f"Bilgi/Kavramlar/{slug}.md"
+    rel_path = f"{base_dir}/{slug}.md"
     now_local = _local_now()
     now_iso = now_local.isoformat(timespec="seconds")
     clean_tags = [t.strip() for t in (tags or []) if t and t.strip()]
@@ -361,12 +392,14 @@ def write_learning(
             current = note_read(vault_root, rel_path)
             existing_title = str(current["frontmatter"].get("title") or "")
             if existing_title and normalize_turkish(existing_title) != normalize_turkish(clean_title):
-                rel_path = f"Bilgi/Kavramlar/{slug}-{title_hash}.md"
+                rel_path = f"{base_dir}/{slug}-{title_hash}.md"
                 continue
             section = f"## Öğrenim ({now_iso[:10]})\n\n{clean_content}\n"
             if source:
                 section += f"\n- Kaynak: {source}\n"
             updates: dict[str, Any] = {"updated_at": now_iso, "scope": target_scope}
+            if clean_review:
+                updates["review_at"] = clean_review
             if clean_client:
                 updates["client"] = clean_client
             if clean_author:
@@ -423,6 +456,10 @@ def write_learning(
             }
             if source:
                 fm["source"] = source
+            if clean_domain:
+                fm["date"] = now_iso[:10]
+            if clean_review:
+                fm["review_at"] = clean_review
             if clean_client:
                 fm["client"] = clean_client
             if clean_author:
@@ -808,3 +845,51 @@ def vault_yakala(
         return _install_shortcut(vault_root)
 
     raise ValueError(f"Unsupported yakala action: {action}")
+
+
+def stale_notes(
+    vault: str | Path,
+    *,
+    domain: str = "",
+    today: str = "",
+    project: str = "",
+) -> dict[str, Any]:
+    """Read-only: list notes under Bilgi/ (or Bilgi/<domain>/) whose ``review_at`` is before today."""
+    vault_root = validate_vault_root(vault)
+    clean_domain = _clean_domain(domain)
+    try:
+        today_d = date.fromisoformat(today.strip()) if (today or "").strip() else _local_now().date()
+    except ValueError:
+        raise ValueError(f"Invalid today date (YYYY-MM-DD): {today!r}") from None
+    base = vault_root / "Bilgi" / clean_domain if clean_domain else vault_root / "Bilgi"
+    items: list[dict[str, Any]] = []
+    if base.is_dir() and is_safe_vault_file(vault_root, base):
+        for f in sorted(base.rglob("*.md")):
+            if not f.is_file() or not is_safe_vault_file(vault_root, f):
+                continue
+            try:
+                fm, _ = parse_note(f.read_text(encoding="utf-8-sig", errors="replace"))
+            except OSError:
+                continue
+            raw = fm.get("review_at")
+            if not raw:
+                continue
+            try:
+                due = date.fromisoformat(str(raw).strip()[:10])
+            except ValueError:
+                continue
+            if due >= today_d:
+                continue
+            if project and str(fm.get("project") or "").strip() != project.strip():
+                continue
+            items.append(
+                {
+                    "rel_path": f.relative_to(vault_root).as_posix(),
+                    "title": str(fm.get("title") or f.stem),
+                    "review_at": due.isoformat(),
+                    "source": str(fm.get("source") or ""),
+                    "date": str(fm.get("date") or ""),
+                }
+            )
+    items.sort(key=lambda i: (i["review_at"], i["rel_path"]))
+    return {"status": "OK", "today": today_d.isoformat(), "count": len(items), "items": items}

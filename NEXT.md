@@ -3,7 +3,11 @@
 Tek durum dosyası. Her oturum sonunda en üste 2–3 satır eklenir; eskiyen
 satırlar silinir. Kontrat, rapor ya da inceleme dosyası açılmaz.
 
-## Şu an (2026-12-03)
+## Şu an (2026-12-05)
+
+- **T24 — `learn --domain <alan> --review-at` ve `stale` eklendi (PR açılıyor):** [records.py](brain_eleven/vault/records.py) `write_learning` alan notunu `Bilgi/<alan>/` altına yazar (`type: learning` kalır, `date`/`source`/`review_at` frontmatter, `--domain` için `--source` zorunlu); `stale_notes` salt okunur listeler. `contract: 1` korunur, `learn` bayrakları ve `stale` girdisi eklendi.
+
+## Önceki (2026-12-03)
 
 - **G32 — `SessionStart` anında Ollama model ısıtma ve `keep_alive="30m"` eklendi (PR açılıyor):** [embeddings.py](brain_eleven/vault/embeddings.py) (`EMBED_KEEP_ALIVE = "30m"`, `EMBED_WARM_CONNECT_TIMEOUT_S = 0.2`, `EMBED_WARM_TIMEOUT_S = 1.8`, `warm_embeddings`) tüm Ollama çağrılarına `keep_alive` gönderir ve [hooks.py](brain_eleven/vault/hooks.py) `SessionStart` başında paralel arka plan iş parçacığında model yüklemesini başlatır; Ollama kapalıysa 200 ms bağlanma kapısıyla bloklamadan geçer, kapatılan sokette Ollama iptali önlenir. Canlı soğuk-boşaltma testi (`BRAIN_ELEVEN_OLLAMA_TEST=1`): `bge-m3` VRAM'den silindikten sonra `SessionStart` (`1654.5 ms`) + ilk `UserPromptSubmit` (`139.0 ms`) toplam `1793.5 ms` (`<= 2.0 s`), ilk mesajda `"vector": "on"` (`149 passed, 1 skipped`; canlı Ollama testleri dahil `8 passed`).
 - **G31 — Hook tam Kasa taraması 60 sn / klasör mtime kısıtıyla hızlandırıldı (PR #157 birleşti):** [index.py](brain_eleven/vault/index.py) (`HOOK_SYNC_INTERVAL_S = 60.0`, `<state>/last_full_sync.json`, saat geri alım koruması + kök/üst klasör `mtime_ns` değişim denetimi + `sync_vault_if_needed`), [hooks.py](brain_eleven/vault/hooks.py) (`SessionStart` her zaman tam tarar; `UserPromptSubmit`/`SubagentStart` aralığa uyar ve `auto_sync=False` kullanır; CLI `context`, `context-pack`, MCP ve `eval-retrieval` tam taramayı korur) ve [doctor.py](brain_eleven/vault/doctor.py) (`last_full_sync`) eklendi. 2.007 notluk Windows benchmark: vektör kapalı `1026.7 ms -> 35.0 ms` (p95 `1047.0 -> 36.4 ms`), `bge-m3` vektör açık `1307.3 ms -> 313.6 ms` (p95 `1339.7 -> 326.4 ms`); normal kapı değişmedi (`148 passed, 1 skipped`).
