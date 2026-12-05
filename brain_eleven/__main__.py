@@ -73,7 +73,8 @@ def _build_contract_payload() -> dict[str, object]:
             },
             {"name": "task-create", "args": ["<title>"], "flags": ["--project", "--priority", "--status", "--body"]},
             {"name": "task-update", "args": ["<task_ref>"], "flags": ["--expected-revision", "--status", "--priority", "--title", "--body", "--append"]},
-            {"name": "learn", "args": ["<title>", "<content>"], "flags": ["--project", "--tag", "--source", "--trace-id", "--new"]},
+            {"name": "learn", "args": ["<title>", "<content>"], "flags": ["--project", "--tag", "--source", "--trace-id", "--new", "--domain", "--review-at"]},
+            {"name": "stale", "flags": ["--domain", "--today", "--project", "--json"], "fields": ["rel_path", "title", "review_at", "source", "date"]},
             {"name": "ask", "args": ["<question>"], "flags": ["--project", "--context", "--client", "--trace-id"]},
             {"name": "questions", "flags": ["--project", "--all-projects", "--open", "--answered", "--json"]},
             {"name": "recap", "flags": ["--days", "--since", "--until", "--project", "--limit", "--json"]},
@@ -216,6 +217,8 @@ def main(argv: list[str] | None = None) -> int:
     learn_cmd.add_argument("--tag", action="append", default=[])
     learn_cmd.add_argument("--source", default="")
     learn_cmd.add_argument("--trace-id", default=None)
+    learn_cmd.add_argument("--domain", default="", help="write to Bilgi/<domain>/ (requires --source)")
+    learn_cmd.add_argument("--review-at", default="", help="YYYY-MM-DD review date (needs --domain)")
     learn_cmd.add_argument("--new", action="store_true", help="create even if similar notes exist and record similar_to")
 
     ask_cmd = sub.add_parser("ask", help="record a non-blocking open question in Açık-Sorular.md")
@@ -349,6 +352,12 @@ def main(argv: list[str] | None = None) -> int:
 
     sl_cmd = sub.add_parser("standard-list", help="list standards under Bilgi/Standartlar/")
     sl_cmd.add_argument("--json", action="store_true")
+
+    st_cmd = sub.add_parser("stale", help="list Bilgi notes whose review_at is before today")
+    st_cmd.add_argument("--domain", default="")
+    st_cmd.add_argument("--today", default="", help="YYYY-MM-DD (default: today)")
+    st_cmd.add_argument("--project", default="", help="only notes with this project")
+    st_cmd.add_argument("--json", action="store_true")
 
     c_cmd = sub.add_parser("contract", help="print stable JSON CLI contract for orchestration")
     c_cmd.add_argument("--json", action="store_true")
@@ -568,7 +577,13 @@ def main(argv: list[str] | None = None) -> int:
                     source=args.source,
                     trace_id=args.trace_id,
                     allow_similar=args.new,
+                    domain=args.domain,
+                    review_at=args.review_at,
                 )
+            elif args.command == "stale":
+                from .vault import stale_notes
+
+                result = stale_notes(vault, domain=args.domain, today=args.today, project=args.project)
             elif args.command == "ask":
                 from .vault import ask_question
 
