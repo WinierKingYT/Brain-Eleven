@@ -314,13 +314,21 @@ def write_receipt(
 _DOMAIN_FORBIDDEN = frozenset('/\\:*?"<>|')
 
 
-def _clean_domain(domain: str) -> str:
+def _clean_domain(domain: str, vault_root: Path | None = None) -> str:
     """Validate ``domain`` as one safe folder name (Turkish letters allowed)."""
-    name = (domain or "").strip()
+    name = unicodedata.normalize("NFC", (domain or "").strip())
     if not name:
         return ""
+    if len(name) > 64:
+        raise ValueError(f"Domain folder name too long ({len(name)} > 64 chars)")
     if name.startswith(".") or any(c in _DOMAIN_FORBIDDEN or ord(c) < 32 for c in name):
         raise ValueError(f"Invalid domain folder name: {name!r}")
+    bilgi = vault_root / "Bilgi" if vault_root else None
+    if bilgi and bilgi.is_dir():
+        for entry in bilgi.iterdir():
+            # reuse on-disk spelling so the index path matches the disk
+            if entry.is_dir() and unicodedata.normalize("NFC", entry.name).casefold() == name.casefold():
+                return entry.name
     return name
 
 
@@ -348,7 +356,7 @@ def write_learning(
     gets ``date`` / ``review_at`` frontmatter, and ``source`` is required.
     """
     vault_root = validate_vault_root(vault)
-    clean_domain = _clean_domain(domain)
+    clean_domain = _clean_domain(domain, vault_root)
     clean_review = (review_at or "").strip()
     if clean_domain and not (source or "").strip():
         raise ValueError("--source is required when --domain is given")
@@ -856,13 +864,14 @@ def stale_notes(
 ) -> dict[str, Any]:
     """Read-only: list notes under Bilgi/ (or Bilgi/<domain>/) whose ``review_at`` is before today."""
     vault_root = validate_vault_root(vault)
-    clean_domain = _clean_domain(domain)
+    clean_domain = _clean_domain(domain, vault_root)
     try:
         today_d = date.fromisoformat(today.strip()) if (today or "").strip() else _local_now().date()
     except ValueError:
         raise ValueError(f"Invalid today date (YYYY-MM-DD): {today!r}") from None
     base = vault_root / "Bilgi" / clean_domain if clean_domain else vault_root / "Bilgi"
     items: list[dict[str, Any]] = []
+    skipped: list[dict[str, str]] = []
     if base.is_dir() and is_safe_vault_file(vault_root, base):
         for f in sorted(base.rglob("*.md")):
             if not f.is_file() or not is_safe_vault_file(vault_root, f):
@@ -877,6 +886,7 @@ def stale_notes(
             try:
                 due = date.fromisoformat(str(raw).strip()[:10])
             except ValueError:
+                skipped.append({"rel_path": f.relative_to(vault_root).as_posix(), "reason": f"invalid review_at: {raw!r}"})
                 continue
             if due >= today_d:
                 continue
@@ -892,4 +902,4 @@ def stale_notes(
                 }
             )
     items.sort(key=lambda i: (i["review_at"], i["rel_path"]))
-    return {"status": "OK", "today": today_d.isoformat(), "count": len(items), "items": items}
+    return {"status": "OK", "today": today_d.isoformat(), "count": len(items), "items": items, "skipped": skipped}

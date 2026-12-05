@@ -66,3 +66,21 @@ def test_contract_lists_new_flags(capsys):
     assert c["contract"] == 1
     assert {"--domain", "--review-at"} <= set(by["learn"]["flags"])
     assert "stale" in by
+
+
+def test_domain_nfc_case_length_and_skipped(vault, capsys):
+    import unicodedata
+
+    nfd = unicodedata.normalize("NFD", "Bahçe")
+    assert _run(vault, capsys, "learn", "Bir", "içerik bir", "--domain", "Bahçe", "--source", "s")[0] == 0
+    assert _run(vault, capsys, "learn", "Iki", "içerik iki", "--domain", nfd, "--source", "s")[0] == 0
+    assert _run(vault, capsys, "learn", "Uc", "içerik uc", "--domain", "bahçe", "--source", "s")[0] == 0
+    dirs = [p.name for p in (vault / "Bilgi").iterdir() if p.name.casefold().startswith("bah")]
+    assert dirs == ["Bahçe"]
+    assert len(list((vault / "Bilgi" / "Bahçe").glob("*.md"))) == 3
+    assert _run(vault, capsys, "learn", "X", "içerik", "--domain", "a" * 250, "--source", "s")[0] == 2
+    bad = vault / "Bilgi" / "Bahçe" / "bozuk.md"
+    bad.write_text("---\ntitle: Bozuk\nreview_at: yarin\n---\n\ngovde\n", encoding="utf-8")
+    _, out = _run(vault, capsys, "stale", "--today", "2026-06-01", "--json")
+    sk = json.loads(out)["skipped"]
+    assert sk[0]["rel_path"] == "Bilgi/Bahçe/bozuk.md" and sk[0]["reason"]
