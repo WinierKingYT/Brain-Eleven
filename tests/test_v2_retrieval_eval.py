@@ -317,8 +317,10 @@ def test_b1_standard_gate_runs_on_copies_without_touching_fixture(capsys):
             assert 0 <= m["content_hits"] <= 10
             assert "std_tokens_mean" in m
         assert scen["session_start_chars_max"] <= scen["session_start_limit"]
-        # today's hooks only give a pointer line at session/subagent start: no card content there
-        assert scen["session_start"]["content_hits"] == 0
+        # B3: session start gives the card essence; ai-tv (4 cases, one standard) always gets it
+        assert scen["session_start"]["content_hits"] >= 4
+        assert scen["any"]["content_hits"] >= 7
+        assert scen["user_prompt"]["false_injections"] <= 1
     assert std["scenarios"]["full"]["session_start_chars_max"] > std["scenarios"]["empty"]["session_start_chars_max"]
 
     after = sorted((p.relative_to(fixture).as_posix(), p.stat().st_mtime_ns) for p in fixture.rglob("*") if p.is_file())

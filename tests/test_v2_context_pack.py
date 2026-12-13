@@ -184,3 +184,22 @@ def test_g20_mcp_brain_context_pack_and_g18_eval(tmp_path, capsys):
     assert check_retrieval_gate(ev) == []
     assert "pack" in ev["sets"]["fixture"]
     assert ev["sets"]["fixture"]["pack"]["scope_leaks"] == 0
+
+
+def test_b3_context_pack_standard_section_carries_card_essence(tmp_path):
+    vault = tmp_path / "vault"
+    init_vault(vault)
+    standard_init(vault, "Zıpkın UI", domain="roblox", project="Alpha", tags=["roblox"])
+    card = vault / "Bilgi/Standartlar/zipkin-ui/Kart.md"
+    text = card.read_text(encoding="utf-8")
+    text = text.replace("- (İçerikten ayrılmış temel yapı ve stil teknikleri.)", "- TEKNIK-UZUN " + "x" * 50)
+    text = text.replace("- (Kaçınılacak hata ve anti-pattern'ler.)", "- Zıpkın nişangahını ekran kenarına yapıştırma.")
+    text = text.replace("- [ ] Çıktı standart kartı ölçütlerini karşılıyor.", "- [ ] Nişangah 48 piksel dokunma alanında.")
+    card.write_text(text, encoding="utf-8")
+    pack = build_context_pack(vault, "zıpkın nişangah arayüzü", project="Alpha", budget=2000)
+    std = next(sec for sec in pack["sections"] if sec["name"] == "standards")
+    item = next(i for i in std["items"] if i["rel_path"].endswith("zipkin-ui/Kart.md"))
+    assert item["text"].startswith("### Kontrol Listesi")
+    assert "Nişangah 48 piksel" in item["text"] and "kenarına yapıştırma" in item["text"]
+    assert "TEKNIK-UZUN" not in item["text"]
+    assert item["text"].rstrip().endswith("Tam kart: Bilgi/Standartlar/zipkin-ui/Kart.md")

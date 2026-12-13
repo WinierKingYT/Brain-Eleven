@@ -30,6 +30,8 @@ from .index import (
 from .paths import validate_vault_root
 from .questions import parse_questions_markdown
 from .search_text import normalize_turkish, tokenize
+from .standard_usage import standard_slug_from_rel
+from .standards import essence_from_body
 
 DEFAULT_PACK_BUDGET = 2000
 MAX_PACK_BUDGET = 8000
@@ -436,10 +438,16 @@ def build_context_pack(
                     if rel_path in suppressed_by_compilation:
                         continue
 
+            std_slug = standard_slug_from_rel(rel_path) if sec_name == "standards" else None
             if sec_name == "open_questions":
                 raw_excerpt = _format_open_questions_excerpt(row["body"], q_tokens)
                 if not raw_excerpt:
                     raw_excerpt = build_match_excerpt(row["body"], q_tokens, max_chars=2400)
+            elif std_slug:
+                # B3: a standard card contributes its essence (Kontrol Listesi + Kaçınılacaklar), not a head clip.
+                raw_excerpt = essence_from_body(row["body"], std_slug, max_chars=2400) or build_match_excerpt(
+                    row["body"], q_tokens, max_chars=2400
+                )
             else:
                 raw_excerpt = build_match_excerpt(row["body"], q_tokens, max_chars=2400)
             if not raw_excerpt:

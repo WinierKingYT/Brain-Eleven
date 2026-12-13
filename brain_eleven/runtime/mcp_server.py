@@ -19,6 +19,7 @@ from brain_eleven.vault import (
     note_read,
     resolve_project_label,
     standard_list,
+    standard_load,
     write_learning,
     write_receipt,
 )
@@ -108,6 +109,22 @@ def _tool_definitions(*, read_only: bool) -> list[dict[str, Any]]:
             "name": "brain_standard_list",
             "description": "List reusable quality standards under Bilgi/Standartlar/.",
             "inputSchema": {"type": "object", "properties": {}},
+            "annotations": _READ_ONLY_ANNOTATIONS,
+        },
+        {
+            "name": "brain_standard_load",
+            "description": (
+                "Load the short essence (Kontrol Listesi + Kaçınılacaklar) of a quality standard card, by slug or "
+                "for the server project. Example: {\"slug\": \"roblox-sahne\"} or {} for the project's best match."
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "slug": {"type": "string"},
+                    "tags": {"type": "array", "items": {"type": "string"}},
+                    "max_chars": {"type": "integer", "minimum": 200, "maximum": 6000},
+                },
+            },
             "annotations": _READ_ONLY_ANNOTATIONS,
         },
         {
@@ -313,6 +330,40 @@ class BrainMcpServer:
 
         if name == "brain_standard_list":
             return standard_list(self.vault_root)
+
+        if name == "brain_standard_load":
+            max_chars = int(args.get("max_chars") or 2000)
+            slug = str(args.get("slug") or "").strip()
+            if slug:
+                res = standard_load(self.vault_root, slug, max_chars=max_chars)
+                cards = res["standards"]
+            else:
+                if not self.project and not args.get("tags"):
+                    raise ValueError("brain_standard_load needs a slug when the server has no project")
+                res = standard_load(self.vault_root, project=self.project, tags=args.get("tags") or None, max_chars=max_chars)
+                cards = res["standards"]
+            kept = []
+            for card in cards:
+                note = note_read(self.vault_root, card["card_path"])
+                try:
+                    self._assert_path_in_scope(card["card_path"], frontmatter=note["frontmatter"], for_read=True)
+                except PermissionError:
+                    if slug:
+                        raise
+                    continue
+                kept.append(card)
+                if card.get("text"):
+                    record_usage(
+                        self.vault_root,
+                        "read",
+                        card["slug"],
+                        source=usage_source("mcp"),
+                        project=self.project,
+                        client=self.client,
+                        via="standard-load",
+                    )
+            text = "\n\n".join(c["text"] for c in kept if c.get("text"))
+            return {"status": "OK" if text else "EMPTY", "count": sum(1 for c in kept if c.get("text")), "standards": kept, "text": text}
 
         if name == "brain_contract":
             from brain_eleven.__main__ import _build_contract_payload

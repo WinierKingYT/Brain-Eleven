@@ -30,12 +30,16 @@ from .index import HOOK_SYNC_INTERVAL_S, build_match_excerpt, search_notes, sync
 from .paths import is_safe_vault_file, state_dir_for_vault, validate_vault_root
 from .search_text import meaningful_tokens, normalize_turkish
 from .standard_usage import record_usage, rule_file_slug, standard_slug_from_rel
-from .standards import standard_list
+from .standards import essence_from_body, is_ambiguous_match, matching_standards, standard_list
 from .tasks import list_tasks
 
 MAX_SESSION_START_CHARS = 9500
 MAX_PROMPT_CHARS = 3500
 MAX_SUBAGENT_CHARS = 2500
+# B3: room for a standard card essence (Kontrol Listesi + Kaçınılacaklar) per hook (estimates, see NEXT.md)
+SESSION_STANDARD_CHARS = 2000
+SUBAGENT_STANDARD_CHARS = 1200
+PROMPT_STANDARD_CHARS = 1200
 MAX_SKILL_CHARS = 800
 _AUTO_COMPACT_MAX_CHARS = 3000
 
@@ -359,6 +363,16 @@ def _recent_receipts_block(vault_root: Path, project: str | None, *, limit: int 
     return _fit_text("## Son İş Sonuçları\n" + "\n".join(ln for _, _, ln in collected[:limit]), max_chars)
 
 
+def _project_note_tags(proj_note: dict[str, Any] | None) -> list[str]:
+    if proj_note and isinstance(proj_note.get("fm"), dict):
+        raw_pt = proj_note["fm"].get("tags")
+        if isinstance(raw_pt, list):
+            return [str(t) for t in raw_pt if str(t).strip()]
+        if isinstance(raw_pt, str) and raw_pt.strip():
+            return [raw_pt]
+    return []
+
+
 def _matching_standards_line(
     vault_root: Path,
     project: str | None,
@@ -369,42 +383,107 @@ def _matching_standards_line(
     """Return one short <= 300-char line naming active standards matching *project* or its tags."""
     if not project:
         return ""
-    try:
-        items = standard_list(vault_root).get("standards") or []
-    except Exception:
-        return ""
-    if not items:
-        return ""
-
-    proj_fold = normalize_turkish(project)
-    proj_tags: set[str] = {proj_fold}
-    if proj_note and isinstance(proj_note.get("fm"), dict):
-        raw_pt = proj_note["fm"].get("tags")
-        if isinstance(raw_pt, list):
-            proj_tags.update(normalize_turkish(str(t)) for t in raw_pt if str(t).strip())
-        elif isinstance(raw_pt, str) and raw_pt.strip():
-            proj_tags.add(normalize_turkish(raw_pt))
-
-    matched: list[dict[str, Any]] = []
-    for item in items:
-        if str(item.get("validity") or "valid").lower() == "rejected":
-            continue
-        std_proj = normalize_turkish(str(item.get("project") or ""))
-        std_tokens: set[str] = set()
-        for t in item.get("tags") or []:
-            if str(t).strip():
-                std_tokens.add(normalize_turkish(str(t)))
-        if str(item.get("domain") or "").strip():
-            std_tokens.add(normalize_turkish(str(item["domain"])))
-        if (std_proj and std_proj == proj_fold) or bool(proj_tags & std_tokens):
-            matched.append(item)
-
+    matched = matching_standards(vault_root, project, project_tags=_project_note_tags(proj_note))
     if not matched:
         return ""
     names = ", ".join(str(m["slug"]) for m in matched[:3])
     first_card = str(matched[0].get("card_path") or f"Bilgi/Standartlar/{matched[0]['slug']}/Kart.md")
     line = f"Standartlar ({names}): note-read {first_card}"
     return _fit_text(line, max_chars)
+
+
+def _card_slug(item: dict[str, Any]) -> str:
+    card = str(item.get("card_path") or "")
+    parts = card.split("/")
+    return parts[2] if len(parts) >= 4 else str(item.get("slug") or "")
+
+
+def _standard_essence_block(vault_root: Path, item: dict[str, Any], max_chars: int) -> tuple[str, dict[str, str]]:
+    """B3: ``## Standart Özü (<slug>)`` + Kontrol Listesi + Kaçınılacaklar, or ("", {}) when the card is empty."""
+    slug = _card_slug(item)
+    if not slug:
+        return "", {}
+    note = _read_public_note(vault_root, f"Bilgi/Standartlar/{slug}/Kart.md")
+    if note is None:
+        return "", {}
+    text = essence_from_body(note["body"], slug, max_chars=max_chars, header=f"## Standart Özü ({slug})")
+    if not text:
+        return "", {}
+    return text, {note["rel_path"]: note["sha256"]}
+
+
+def _standards_block(
+    vault_root: Path,
+    project: str | None,
+    proj_note: dict[str, Any] | None,
+    *,
+    max_chars: int,
+) -> tuple[str, dict[str, str]]:
+    """B3: essence of the single best matching standard; names + ``standard-load`` when the match is a tie."""
+    if not project:
+        return "", {}
+    try:
+        matched = matching_standards(vault_root, project, project_tags=_project_note_tags(proj_note))
+    except Exception:
+        return "", {}
+    if not matched:
+        return "", {}
+    if is_ambiguous_match(matched):
+        top = matched[0]["match_score"]
+        names = ", ".join([str(m["slug"]) for m in matched if m["match_score"] == top][:3])
+        return _fit_text(f"Standartlar ({names}): standard-load --project {project}", 300), {}
+    text, refs = _standard_essence_block(vault_root, matched[0], max_chars)
+    if text:
+        return text, refs
+    return _matching_standards_line(vault_root, project, proj_note, max_chars=300), {}
+
+
+_PROMPT_STD_MIN_HITS = 2
+
+
+def _standard_vocab(item: dict[str, Any]) -> set[str]:
+    words: set[str] = set()
+    for t in item.get("tags") or []:
+        words.update(meaningful_tokens(str(t)))
+    for field in ("domain", "title", "slug"):
+        raw = str(item.get(field) or "").replace("-", " ")
+        words.update(meaningful_tokens(raw))
+    words.discard("standart")
+    return {w for w in words if w}
+
+
+def _prompt_standard_match(vault_root: Path, project: str | None, prompt_tokens: list[str]) -> dict[str, Any] | None:
+    """B3: the one standard whose tags/domain/title share >= 2 prompt words (prefix match for Turkish suffixes).
+
+    Only standards of the current project or with no project qualify; a tie returns None (stay silent).
+    """
+    try:
+        items = standard_list(vault_root).get("standards") or []
+    except Exception:
+        return None
+    proj_fold = normalize_turkish(project) if project else ""
+    scored: list[tuple[int, dict[str, Any]]] = []
+    for item in items:
+        if str(item.get("validity") or "valid").lower() == "rejected":
+            continue
+        std_proj = normalize_turkish(str(item.get("project") or ""))
+        if std_proj and std_proj != proj_fold:
+            continue
+        vocab = _standard_vocab(item)
+        hits = {
+            v
+            for v in vocab
+            for tok in prompt_tokens
+            if tok == v or (len(v) >= 3 and tok.startswith(v))
+        }
+        if len(hits) >= _PROMPT_STD_MIN_HITS:
+            scored.append((len(hits), item))
+    if not scored:
+        return None
+    scored.sort(key=lambda x: -x[0])
+    if len(scored) >= 2 and scored[0][0] == scored[1][0]:
+        return None
+    return scored[0][1]
 
 
 def _fallback_card_path(vault_root: Path, project: str | None) -> Path:
@@ -547,6 +626,15 @@ def _build_session_start_response(vault_root: Path, payload: dict[str, Any], *, 
     if karne_text:
         candidates.append((karne_text, karne_injected))
 
+    # 1b. B3: essence of the matching standard (Kontrol Listesi + Kaçınılacaklar), up to
+    # SESSION_STANDARD_CHARS, ahead of Core so a full vault cannot crowd it out. Unused room rolls over.
+    std_proj = _safe_project_name(project)
+    std_block, std_refs = _standards_block(
+        vault_root, std_proj, _find_project_main_note(vault_root, std_proj), max_chars=SESSION_STANDARD_CHARS
+    )
+    if std_block:
+        candidates.append((std_block, std_refs))
+
     # 2. Companion/Core.md
     core = _read_public_note(vault_root, "Companion/Core.md")
     if core and _has_real_markdown_content(core["body"]):
@@ -628,11 +716,6 @@ def _build_session_start_response(vault_root: Path, payload: dict[str, Any], *, 
         sec = _build_section(f"Proje Notu ({clean_proj})", proj_note["body"], 800)
         if sec:
             candidates.append((sec[0], {proj_note["rel_path"]: proj_note["sha256"]}))
-
-    # 7b. Matching quality standards hint line (<= 300 chars, never full card)
-    std_line = _matching_standards_line(vault_root, clean_proj, proj_note, max_chars=300)
-    if std_line:
-        candidates.append((std_line, {}))
 
     # 8. Active tasks
     if clean_proj:
@@ -721,9 +804,18 @@ def handle_user_prompt(vault: str | Path, payload: dict[str, Any], *, client: st
         vector_timeout=EMBED_HOOK_TIMEOUT_S,
         vector_min_sim=HOOK_VECTOR_MIN_SIM,
     )
+    # B3: essence of a standard the prompt names strongly (tags/domain/title), once per session.
+    std_text = ""
+    std_item = _prompt_standard_match(vault_root, project, m_tokens)
+    if std_item is not None:
+        cand_text, cand_refs = _standard_essence_block(vault_root, std_item, PROMPT_STANDARD_CHARS)
+        if cand_text and not any(injected.get(rel) == sha for rel, sha in cand_refs.items()):
+            std_text = cand_text
+            injected.update(cand_refs)
+
     header_prefix = "## İlgili Kasa Notları\n\n"
     blocks: list[str] = []
-    used = len(header_prefix)
+    used = len(header_prefix) + (len(std_text) + 2 if std_text else 0)
 
     from .synonyms import expand_query_tokens
 
@@ -761,11 +853,14 @@ def handle_user_prompt(vault: str | Path, payload: dict[str, Any], *, client: st
         used += sep + len(block)
         injected[rel_path] = sha
 
-    if not blocks:
+    if not blocks and not std_text:
         return {}
     sess["injected"] = injected
     _atomic_write_json(state_path, sess)
-    text = _fit_text(header_prefix + "\n\n".join(blocks), MAX_PROMPT_CHARS)
+    parts = [std_text] if std_text else []
+    if blocks:
+        parts.append(header_prefix + "\n\n".join(blocks))
+    text = _fit_text("\n\n".join(parts), MAX_PROMPT_CHARS)
     return {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": text}}
 
 
@@ -918,13 +1013,13 @@ def handle_subagent_start(vault: str | Path, payload: dict[str, Any]) -> dict[st
             if sec:
                 sections.append(sec[0])
         proj_note = _find_project_main_note(vault_root, project)
+        std_block, _ = _standards_block(vault_root, project, proj_note, max_chars=SUBAGENT_STANDARD_CHARS)
+        if std_block:
+            sections.append(std_block)
         if proj_note and _has_real_markdown_content(proj_note["body"]):
             sec = _build_section(f"Proje Notu ({project})", proj_note["body"], 700)
             if sec:
                 sections.append(sec[0])
-        std_line = _matching_standards_line(vault_root, project, proj_note, max_chars=300)
-        if std_line:
-            sections.append(std_line)
         tasks = list_tasks(vault_root, project=project, active_only=True)
         if tasks:
             task_lines = [
@@ -1000,7 +1095,8 @@ def handle_skill_opened(vault: str | Path, event: str, payload: dict[str, Any]) 
     return {"hookSpecificOutput": {"hookEventName": event, "additionalContext": text}}
 
 
-_STD_POINTER_RE = re.compile(r"Standartlar \(([^)]*)\): note-read")
+_STD_POINTER_RE = re.compile(r"Standartlar \(([^)]*)\): (?:note-read|standard-load)")
+_STD_ESSENCE_RE = re.compile(r"^## Standart Özü \(([^)\n]+)\)", re.MULTILINE)
 _STD_LINK_RE = re.compile(r"\[\[(Bilgi/Standartlar/[^\]/]+/Kart)\]\]", re.IGNORECASE)
 
 
@@ -1031,7 +1127,7 @@ def handle_instructions_loaded(vault: str | Path, payload: dict[str, Any], *, cl
 
 
 def _injected_standard_slugs(event: str, text: str) -> list[str]:
-    slugs: list[str] = []
+    slugs: list[str] = [m.group(1).strip() for m in _STD_ESSENCE_RE.finditer(text)]
     if event in ("SessionStart", "SubagentStart"):
         for m in _STD_POINTER_RE.finditer(text):
             slugs.extend(s.strip() for s in m.group(1).split(",") if s.strip())
@@ -1047,7 +1143,7 @@ def _record_injected_standards(vault: str | Path, client: str, event: str, paylo
     try:
         hso = result.get("hookSpecificOutput") if isinstance(result, dict) else None
         text = hso.get("additionalContext") if isinstance(hso, dict) else None
-        if not isinstance(text, str) or "Standartlar" not in text:
+        if not isinstance(text, str) or "Standart" not in text:
             return
         slugs = _injected_standard_slugs(event, text)
         if not slugs:
