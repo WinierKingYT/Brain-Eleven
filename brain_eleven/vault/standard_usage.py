@@ -167,7 +167,12 @@ def usage_summary(vault: str | Path, *, days: int = 7, now: datetime | None = No
     """Summarize the last *days* of usage per slug; ``orchestra`` events are counted separately."""
     cutoff = (now or datetime.now(timezone.utc)) - timedelta(days=days)
     per_slug: dict[str, dict[str, Any]] = defaultdict(
-        lambda: {**{e: 0 for e in USAGE_EVENTS}, "orchestra": {e: 0 for e in USAGE_EVENTS}, "clients": {}}
+        lambda: {
+            **{e: 0 for e in USAGE_EVENTS},
+            "orchestra": {e: 0 for e in USAGE_EVENTS},
+            "clients": {},
+            "client_events": {},
+        }
     )
     total = 0
     for row in read_usage(vault):
@@ -192,6 +197,9 @@ def usage_summary(vault: str | Path, *, days: int = 7, now: datetime | None = No
             client = row.get("client")
             if client:
                 entry["clients"][client] = entry["clients"].get(client, 0) + 1
+                # B12: per-client event split so e.g. `client: codex` injections are visible on their own.
+                per_client = entry["client_events"].setdefault(str(client), {e: 0 for e in USAGE_EVENTS})
+                per_client[event] += 1
     standards = {slug: per_slug[slug] for slug in sorted(per_slug)}
     lines = [format_usage_line(slug, data) for slug, data in standards.items()]
     return {"days": days, "events_total": total, "standards": standards, "lines": lines}
@@ -204,4 +212,8 @@ def format_usage_line(slug: str, data: dict[str, Any]) -> str:
     orch_parts = [f"{orch[e]} {_EVENT_LABELS[e]}" for e in USAGE_EVENTS if orch.get(e)]
     if orch_parts:
         line += f" (orchestra: {', '.join(orch_parts)})"
+    codex = (data.get("client_events") or {}).get("codex") or {}
+    codex_parts = [f"{codex[e]} {_EVENT_LABELS[e]}" for e in USAGE_EVENTS if codex.get(e)]
+    if codex_parts:
+        line += f" (codex: {', '.join(codex_parts)})"
     return line

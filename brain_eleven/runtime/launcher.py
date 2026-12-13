@@ -32,15 +32,22 @@ def hook(vault: str | Path, client: str, event: str, payload: dict) -> dict:
     return dispatch_hook(vault, client, event, payload)
 
 
+def _emit(client: str, result: dict) -> None:
+    """Write the hook result. Codex adds plain stdout as developer context, so it gets nothing when empty."""
+    if client == "codex" and not result:
+        return
+    print(json.dumps(result, ensure_ascii=True), flush=True)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m brain_eleven.runtime.launcher")
     parser.add_argument("--vault", required=True)
-    parser.add_argument("--client", default="claude", choices=["claude"])
+    parser.add_argument("--client", default="claude", choices=["claude", "codex"])
     parser.add_argument("--event", required=True, choices=list(ALL_EVENTS))
     args = parser.parse_args(argv)
 
     if os.environ.get("BRAIN_ELEVEN_MODE", "").strip().lower() == "orchestra":
-        print("{}", flush=True)
+        _emit(args.client, {})
         return 0
 
     try:
@@ -70,7 +77,7 @@ def main(argv: list[str] | None = None) -> int:
         except (OSError, ValueError):
             pass
 
-    print(json.dumps(result, ensure_ascii=True), flush=True)
+    _emit(args.client, result)
     return 0
 
 

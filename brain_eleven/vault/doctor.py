@@ -126,6 +126,36 @@ def _scan_note_quality(vault_root: Path, db_path: Path) -> dict[str, Any]:
     }
 
 
+def _codex_health(state_dir: Path, manifest: dict[str, Any], home: str | Path | None) -> dict[str, Any] | None:
+    """B12: Codex hook state. Codex keeps hook trust itself (not readable here), so the signal for a
+    granted `/hooks` trust is a recorded Codex hook run."""
+    from brain_eleven.runtime.install import client_file_state, client_paths
+
+    entry = (manifest.get("clients") or {}).get("codex")
+    if not isinstance(entry, dict) or not isinstance(entry.get("entries"), dict) or not entry["entries"]:
+        return None
+    path = Path(entry["path"]) if isinstance(entry.get("path"), str) and entry["path"] else client_paths(home)["codex"]
+    file_state = client_file_state(path)
+    configured = False
+    if file_state == "OK":
+        doc = _read_json_safe(path, {})
+        hooks_map = doc.get("hooks") if isinstance(doc, dict) and isinstance(doc.get("hooks"), dict) else {}
+        configured = all(
+            isinstance(hooks_map.get(ev), list) and item in hooks_map[ev] for ev, item in entry["entries"].items()
+        )
+    by_client = _read_json_safe(state_dir / "last-hook-by-client.json", {})
+    last = by_client.get("codex") if isinstance(by_client, dict) else None
+    return {
+        "configured": configured,
+        "file": file_state,
+        "path": str(path),
+        "installed_at": entry.get("installed_at"),
+        "last_seen": last.get("at") if isinstance(last, dict) else None,
+        "last_event": last.get("event") if isinstance(last, dict) else None,
+        "trust": "REVIEW_IN_CODEX_HOOKS",
+    }
+
+
 def _long_standard_essences(vault_root: Path) -> list[dict[str, Any]]:
     """B3: standard cards whose essence (Kontrol Listesi + Kaçınılacaklar) exceeds the hook budget (fail-open)."""
     try:
@@ -296,6 +326,18 @@ def doctor(
     clients_health["claude"] = {"configured": configured, "file": file_state, "path": str(claude_path)}
     if not configured:
         advice.append(f'Claude hooks are not configured; run `python -m brain_eleven --vault "{vault_root}" install`.')
+
+    codex_health = _codex_health(state_dir, manifest, home)
+    if codex_health is not None:
+        clients_health["codex"] = codex_health
+        if not codex_health["configured"]:
+            advice.append(
+                f'Codex hooks are recorded but missing from {codex_health["path"]}; run `python -m brain_eleven --vault "{vault_root}" install --client codex`.'
+            )
+        elif not codex_health["last_seen"]:
+            advice.append(
+                "Codex hook'ları kurulu ama hiç çalışmadı: Codex'te `/hooks` ekranında Brain hook'larını güvenilir işaretle."
+            )
 
     home_root = Path(home) if home else Path.home()
     skills_dir = home_root / ".claude" / "skills"

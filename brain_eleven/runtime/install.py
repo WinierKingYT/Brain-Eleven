@@ -32,7 +32,17 @@ EVENTS: tuple[str, ...] = (
 )
 # B2: events that only count usage; they run async so they never delay the client.
 ASYNC_EVENTS: frozenset[str] = frozenset({"InstructionsLoaded"})
-CLIENT_EVENTS: dict[str, tuple[str, ...]] = {"claude": EVENTS}
+# B12: Codex hook events (developers.openai.com/codex/hooks). No Skill/InstructionsLoaded events there.
+CODEX_EVENTS: tuple[str, ...] = (
+    "SessionStart",
+    "UserPromptSubmit",
+    "SubagentStart",
+    "PreCompact",
+    "Stop",
+    "SessionEnd",
+)
+CLIENT_EVENTS: dict[str, tuple[str, ...]] = {"claude": EVENTS, "codex": CODEX_EVENTS}
+HOOK_TIMEOUT_S = 3  # Codex caps SessionEnd at 3 s; same value everywhere keeps entries uniform.
 SKILLS: tuple[str, ...] = ("beyin", "beyin-derle", "beyin-doktor", "beyin-guncelle", "beyin-maden", "beyin-yakala")
 SKILL_TEMPLATES = Path(__file__).resolve().parents[2] / "templates" / "claude" / "skills"
 
@@ -186,9 +196,37 @@ def merge_hooks(document: dict[str, Any], additions: dict[str, Any], previous: d
     return value
 
 
+def codex_home(home: str | Path | None = None) -> Path:
+    """Codex config dir: ``<home>/.codex`` when *home* is given (tests), else ``$CODEX_HOME`` or ``~/.codex``."""
+    if home:
+        return Path(home) / ".codex"
+    env = os.environ.get("CODEX_HOME", "").strip()
+    return Path(env) if env else Path.home() / ".codex"
+
+
 def client_paths(home: str | Path | None = None) -> dict[str, Path]:
     home_root = Path(home) if home else Path.home()
-    return {"claude": home_root / ".claude" / "settings.json"}
+    return {"claude": home_root / ".claude" / "settings.json", "codex": codex_home(home) / "hooks.json"}
+
+
+def _hook_entry(vault_root: Path, client: str, event: str, launcher_path: str) -> dict[str, Any]:
+    if client == "codex":
+        # Codex documents only `command` (+ Windows override), not `args`.
+        handler: dict[str, Any] = {"type": "command", "command": hook_command(vault_root, client, event)}
+        if os.name == "nt":
+            handler["commandWindows"] = handler["command"]
+        handler["timeout"] = HOOK_TIMEOUT_S
+        return {"hooks": [handler]}
+    return {
+        "hooks": [
+            {
+                "type": "command",
+                "command": hook_python(),
+                "args": [launcher_path, "--vault", str(vault_root), "--client", client, "--event", event],
+                "timeout": HOOK_TIMEOUT_S,
+            }
+        ]
+    }
 
 
 def owned_entries(item: dict[str, Any]) -> list[dict[str, Any]]:
@@ -233,7 +271,7 @@ def install(
     vault_root = validate_vault_root(vault)
     for client in clients:
         if client not in CLIENT_EVENTS:
-            raise ValueError(f"Unsupported client for v2 (Codex deferred to v2.x): {client}")
+            raise ValueError(f"Unsupported client for v2: {client}")
 
     paths = client_paths(home)
     before_docs: dict[str, dict[str, Any]] = {}
@@ -272,17 +310,9 @@ def install(
                     raise ValueError("Invalid client configuration")
             additions: dict[str, Any] = {}
             for event in CLIENT_EVENTS[client]:
-                additions[event] = {
-                    "hooks": [
-                        {
-                            "type": "command",
-                            "command": hook_python(),
-                            "args": [launcher_path, "--vault", str(vault_root), "--client", client, "--event", event],
-                            "timeout": 3,
-                        }
-                    ]
-                }
-            additions["PostToolUse"]["matcher"] = "Skill"
+                additions[event] = _hook_entry(vault_root, client, event, launcher_path)
+            if "PostToolUse" in additions:
+                additions["PostToolUse"]["matcher"] = "Skill"
             for event in ASYNC_EVENTS:
                 if event in additions:
                     additions[event]["hooks"][0]["async"] = True
@@ -310,12 +340,15 @@ def install(
                 current = _read_json(path, {})
                 if current != before:
                     raise ValueError("Client settings changed during installation; retry")
-                _write_json(path, after)
+                # B12: a repeat install with nothing new leaves the client file untouched.
+                if after != current or not path.is_file():
+                    _write_json(path, after)
             manifest["clients"][client]["owned_entries"] = [entries]
             _write_json(manifest_path, manifest)
 
         legacy_codex = legacy_clients.get("codex")
-        if isinstance(legacy_codex, dict):
+        # When Codex is installed now, its plan above already removed the v1.5 entries.
+        if isinstance(legacy_codex, dict) and "codex" not in clients:
             codex_path = (
                 (Path(home) / ".codex" / "hooks.json")
                 if home is not None
@@ -379,6 +412,7 @@ def install(
         "state_dir": str(state_dir),
         "clients": list(clients),
         "hook_trust": "CLIENT_REVIEW_REQUIRED",
+        **({"codex_trust": "Codex'te `/hooks` ekranında Brain hook'larını güvenilir işaretle."} if "codex" in clients else {}),
         "skills": sorted(skills),
         "skills_skipped_modified": skipped,
         "legacy_v15_commands_removed": sorted(removed_cmds),

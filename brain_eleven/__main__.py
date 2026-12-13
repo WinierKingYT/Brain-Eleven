@@ -292,6 +292,13 @@ def main(argv: list[str] | None = None) -> int:
     install_cmd = sub.add_parser("install", help="install Claude Code hooks and v2 skills")
     install_cmd.add_argument("--home", default=None)
     install_cmd.add_argument("--no-default", action="store_true")
+    install_cmd.add_argument(
+        "--client",
+        action="append",
+        choices=["claude", "codex"],
+        default=None,
+        help="hook client(s) to install (repeatable; default: claude)",
+    )
 
     uninstall_cmd = sub.add_parser("uninstall", help="remove Brain-Eleven hooks and unmodified skills")
     uninstall_cmd.add_argument("--home", default=None)
@@ -714,7 +721,8 @@ def main(argv: list[str] | None = None) -> int:
             elif args.command == "install":
                 from .runtime.install import install
 
-                result = install(vault, home=args.home, set_default=not args.no_default)
+                clients = tuple(dict.fromkeys(args.client)) if args.client else ("claude",)
+                result = install(vault, home=args.home, clients=clients, set_default=not args.no_default)
             elif args.command == "uninstall":
                 from .runtime.install import uninstall
 
