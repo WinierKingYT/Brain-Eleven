@@ -3,7 +3,11 @@
 Tek durum dosyası. Her oturum sonunda en üste 2–3 satır eklenir; eskiyen
 satırlar silinir. Kontrat, rapor ya da inceleme dosyası açılmaz.
 
-## Şu an (2026-12-05)
+## Şu an (2026-12-13)
+
+- **B0 — Uygulama paketi (sürüm 2) başladı (PR açılıyor):** `v2` hâlâ `a891756`, arada değişiklik yok; Görev 1-12'nin hepsi "yapılacak" (kodla çelişen yok, Görev 9'daki `rejected` süzgeci `index.py:797`'de doğrulandı). Bu ortamda sahibin kasası yok (`~/.brain-eleven/vault.json` yok), gerçek not sayısı ölçülemedi: gerçek veri kapısı kapalı sayılır, Görev 6-7 ağırlıkları "geçici". Başlangıç testleri `153 passed, 2 skipped`.
+
+## Önceki (2026-12-05)
 
 - **T24 — `learn --domain <alan> --review-at` ve `stale` eklendi (PR açılıyor):** [records.py](brain_eleven/vault/records.py) `write_learning` alan notunu `Bilgi/<alan>/` altına yazar (`type: learning` kalır, `date`/`source`/`review_at` frontmatter, `--domain` için `--source` zorunlu); `stale_notes` salt okunur listeler. `contract: 1` korunur, `learn` bayrakları ve `stale` girdisi eklendi.
 
