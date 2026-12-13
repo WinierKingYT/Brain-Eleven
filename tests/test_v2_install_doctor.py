@@ -366,3 +366,50 @@ def test_b2_install_adds_async_instructions_loaded_and_doctor_shows_usage(isolat
     ]
     snap = measure(vault, home=home, save=False)
     assert snap["standard_usage"]["events_total"] == 2
+
+
+def test_b12_install_codex_hooks_idempotent_uninstall_and_doctor(isolated_env, capsys):
+    from brain_eleven.runtime.install import CODEX_EVENTS
+    from brain_eleven.vault.hooks import dispatch_hook
+
+    vault, home, _ = isolated_env
+    codex_hooks = home / ".codex" / "hooks.json"
+    codex_hooks.parent.mkdir(parents=True)
+    user_hook = {"hooks": [{"type": "command", "command": "echo user-codex"}]}
+    codex_hooks.write_text(json.dumps({"description": "mine", "hooks": {"Stop": [user_hook]}}), encoding="utf-8")
+
+    assert main(["--vault", str(vault), "install", "--home", str(home), "--no-default", "--client", "codex"]) == 0
+    res = json.loads(capsys.readouterr().out)
+    assert res["clients"] == ["codex"] and "/hooks" in res["codex_trust"]
+    assert not (home / ".claude" / "settings.json").exists()  # only Codex was asked for
+
+    doc = json.loads(codex_hooks.read_text(encoding="utf-8"))
+    assert doc["description"] == "mine"
+    assert set(doc["hooks"]) == set(CODEX_EVENTS)
+    assert user_hook in doc["hooks"]["Stop"] and len(doc["hooks"]["Stop"]) == 2
+    for event in CODEX_EVENTS:
+        handler = [g for g in doc["hooks"][event] if g != user_hook][0]["hooks"][0]
+        assert handler["type"] == "command" and "args" not in handler
+        assert "--client codex" in handler["command"] and f"--event {event}" in handler["command"]
+        assert handler["timeout"] <= 3
+    assert "PostToolUse" not in doc["hooks"] and "InstructionsLoaded" not in doc["hooks"]
+
+    # A second install leaves the file untouched.
+    before = codex_hooks.read_bytes()
+    mtime = codex_hooks.stat().st_mtime_ns
+    install(vault, home=home, clients=("codex",), set_default=False)
+    assert codex_hooks.read_bytes() == before and codex_hooks.stat().st_mtime_ns == mtime
+
+    # Doctor: installed but never ran -> ask for /hooks trust; after a Codex run it shows last_seen.
+    install(vault, home=home, set_default=False)  # Claude too, so doctor can be READY
+    rep = doctor(vault, home=home)
+    assert rep["clients"]["codex"]["configured"] is True and rep["clients"]["codex"]["last_seen"] is None
+    assert any("/hooks" in a for a in rep["advice"])
+    dispatch_hook(vault, "codex", "SessionStart", {"session_id": "s", "cwd": str(home)})
+    rep = doctor(vault, home=home)
+    assert rep["clients"]["codex"]["last_seen"] and not any("/hooks" in a for a in rep["advice"])
+    assert rep["status"] == "READY"
+
+    uninstall(vault, home=home)
+    restored = json.loads(codex_hooks.read_text(encoding="utf-8"))
+    assert restored == {"description": "mine", "hooks": {"Stop": [user_hook]}}

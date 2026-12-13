@@ -898,3 +898,60 @@ def test_b3_cli_standard_load_and_doctor_long_essence_warning(tmp_path, capsys):
     rep = doctor(vault)
     assert rep["quality"]["long_standard_essences"][0]["card_path"] == "Bilgi/Standartlar/react-kart/Kart.md"
     assert any("Kart özü uzun, kısalt" in a for a in rep["advice"])
+
+
+def test_b12_codex_session_start_stays_under_token_cap_and_keeps_essence(tmp_path, monkeypatch):
+    from brain_eleven.runtime.token_estimate import ConservativeTokenEstimator
+    from brain_eleven.vault.hooks import CODEX_MAX_CONTEXT_TOKENS
+    from brain_eleven.vault.standard_usage import usage_summary
+
+    vault, proj = _b2_setup(tmp_path)
+    _write_card(vault, "react-kart", checklist=["Her düğme 48 piksel."], avoid=["Gri üstüne gri yazı."])
+    filler = "\n".join(f"- Uzun madde {i}: " + "dolgu çğüşıö " * 30 for i in range(80))
+    short = "\n".join(f"- Kısa madde {i}: çğüşıö dolgu" for i in range(60))
+    for rel in ("Projeler/ProjeWeb/Last-Session.md", "Projeler/ProjeWeb/Threads.md"):
+        (vault / rel).parent.mkdir(parents=True, exist_ok=True)
+        (vault / rel).write_text(f"---\ntype: companion\n---\n\n# Başlık\n\n{short}\n", encoding="utf-8")
+    for rel in ("Companion/Core.md", "Companion/Kurallar.md", "Companion/Threads.md", "Projeler/ProjeWeb/Kurallar.md"):
+        path = vault / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f"---\ntype: rules\n---\n\n# Başlık\n\n{filler}\n", encoding="utf-8")
+    est = ConservativeTokenEstimator()
+
+    claude = dispatch_hook(vault, "claude", "SessionStart", {"session_id": "s-b12", "cwd": str(proj)})
+    claude_ctx = claude["hookSpecificOutput"]["additionalContext"]
+    assert est.estimate(claude_ctx).count > CODEX_MAX_CONTEXT_TOKENS  # Claude output would be too large for Codex
+
+    codex = dispatch_hook(vault, "codex", "SessionStart", {"session_id": "s-b12", "cwd": str(proj), "source": "startup"})
+    ctx = codex["hookSpecificOutput"]["additionalContext"]
+    assert est.estimate(ctx).count <= CODEX_MAX_CONTEXT_TOKENS
+    assert "## Standart Özü (react-kart)" in ctx and "Her düğme 48 piksel." in ctx
+    assert ctx.index("## Standart Özü") < ctx.index("Core (Sahip Profili)")
+
+    long_prompt = {"session_id": "s-b12", "cwd": str(proj), "prompt": "react kart düğmelerini frontend için düzenle"}
+    up = dispatch_hook(vault, "codex", "UserPromptSubmit", long_prompt)
+    if up:
+        assert est.estimate(up["hookSpecificOutput"]["additionalContext"]).count <= CODEX_MAX_CONTEXT_TOKENS
+    sub = dispatch_hook(vault, "codex", "SubagentStart", {"session_id": "s-b12", "cwd": str(proj)})
+    assert est.estimate(sub["hookSpecificOutput"]["additionalContext"]).count <= CODEX_MAX_CONTEXT_TOKENS
+
+    # B2 counter keeps `client: codex` apart from Claude.
+    summary = usage_summary(vault)
+    data = summary["standards"]["react-kart"]
+    assert data["client_events"]["codex"]["injected"] >= 2
+    assert data["client_events"]["claude"]["injected"] == 1
+    assert "(codex: " in summary["lines"][0]
+
+    # Orchestra mode: Codex hook is silent too, and the launcher prints nothing for an empty Codex result.
+    monkeypatch.setenv("BRAIN_ELEVEN_MODE", "orchestra")
+    assert dispatch_hook(vault, "codex", "SessionStart", {"session_id": "s-orch", "cwd": str(proj)}) == {}
+
+
+def test_b12_launcher_prints_nothing_for_empty_codex_result(tmp_path, monkeypatch, capsys):
+    vault = tmp_path / "vault"
+    init_vault(vault)
+    monkeypatch.setenv("BRAIN_ELEVEN_MODE", "orchestra")
+    assert launcher.main(["--vault", str(vault), "--client", "codex", "--event", "SessionStart"]) == 0
+    assert capsys.readouterr().out == ""
+    assert launcher.main(["--vault", str(vault), "--client", "claude", "--event", "SessionStart"]) == 0
+    assert capsys.readouterr().out.strip() == "{}"

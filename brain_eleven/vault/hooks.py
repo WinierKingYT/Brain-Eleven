@@ -16,7 +16,7 @@ import re
 import subprocess
 import threading
 import time
-from typing import Any
+from typing import Any, Callable
 import unicodedata
 import uuid
 
@@ -36,6 +36,11 @@ from .tasks import list_tasks
 MAX_SESSION_START_CHARS = 9500
 MAX_PROMPT_CHARS = 3500
 MAX_SUBAGENT_CHARS = 2500
+# B12: Codex replaces a hook message above ~2,500 tokens with a file preview; stay below with a margin
+# (tahmin). Measured with the conservative UTF-8 estimator: ceil(bytes / 3) + 1 tokens.
+CODEX_MAX_CONTEXT_TOKENS = 2200
+CODEX_MAX_CONTEXT_BYTES = (CODEX_MAX_CONTEXT_TOKENS - 1) * 3
+LAST_HOOK_BY_CLIENT = "last-hook-by-client.json"
 # B3: room for a standard card essence (Kontrol Listesi + Kaçınılacaklar) per hook (estimates, see NEXT.md)
 SESSION_STANDARD_CHARS = 2000
 SUBAGENT_STANDARD_CHARS = 1200
@@ -90,6 +95,38 @@ def _fit_text(text: str, limit: int) -> str:
     if cut <= 0 or cut < limit // 4:
         return text[: max(0, limit - 1)].rstrip() + "…"
     return text[:cut].rstrip() + marker
+
+
+def _utf8_len(text: str) -> int:
+    return len(text.encode("utf-8"))
+
+
+def _fit_measured(text: str, limit: int, measure: Callable[[str], int]) -> str:
+    """Like ``_fit_text`` but for any length measure (chars or UTF-8 bytes)."""
+    if limit <= 0:
+        return ""
+    if measure(text) <= limit:
+        return text
+    n = min(len(text), limit)
+    fitted = _fit_text(text, n)
+    while n > 0 and measure(fitted) > limit:
+        n = max(0, min(n - 1, int(n * limit / max(1, measure(fitted))) - 1))
+        fitted = _fit_text(text, n)
+    return fitted
+
+
+def _context_budget(client: str, max_chars: int) -> tuple[int, Callable[[str], int]]:
+    """Budget for one model-visible hook message: chars for Claude, UTF-8 bytes under the token cap for Codex."""
+    if client == "codex":
+        return min(CODEX_MAX_CONTEXT_BYTES, max_chars * 4), _utf8_len
+    return max_chars, len
+
+
+def _cap_for_client(text: str, client: str, max_chars: int) -> str:
+    text = _fit_text(text, max_chars)
+    if client == "codex":
+        text = _fit_measured(text, CODEX_MAX_CONTEXT_BYTES, _utf8_len)
+    return text
 
 
 def _atomic_write_json(path: Path, data: dict[str, Any]) -> None:
@@ -747,18 +784,20 @@ def _build_session_start_response(vault_root: Path, payload: dict[str, Any], *, 
 
     kept_sections: list[str] = []
     injected = dict(sess.get("injected", {}))
+    # B12: Codex counts UTF-8 bytes under its token cap; order (karne, standard essence, Core, ...) is kept.
+    budget, measure = _context_budget(client, MAX_SESSION_START_CHARS)
     used_chars = 0
     for block_text, block_refs in candidates:
         sep = 2 if kept_sections else 0
-        if used_chars + sep + len(block_text) > MAX_SESSION_START_CHARS:
-            remaining = MAX_SESSION_START_CHARS - used_chars - sep
+        if used_chars + sep + measure(block_text) > budget:
+            remaining = budget - used_chars - sep
             if remaining < 80:
                 break
-            kept_sections.append(_fit_text(block_text, remaining))
+            kept_sections.append(_fit_measured(block_text, remaining, measure))
             injected.update(block_refs)
             break
         kept_sections.append(block_text)
-        used_chars += sep + len(block_text)
+        used_chars += sep + measure(block_text)
         injected.update(block_refs)
 
     sess["injected"] = injected
@@ -766,7 +805,7 @@ def _build_session_start_response(vault_root: Path, payload: dict[str, Any], *, 
 
     if not kept_sections:
         return {}
-    context_text = _fit_text("\n\n".join(kept_sections), MAX_SESSION_START_CHARS)
+    context_text = _cap_for_client("\n\n".join(kept_sections), client, MAX_SESSION_START_CHARS)
     return {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": context_text}}
 
 
@@ -860,7 +899,7 @@ def handle_user_prompt(vault: str | Path, payload: dict[str, Any], *, client: st
     parts = [std_text] if std_text else []
     if blocks:
         parts.append(header_prefix + "\n\n".join(blocks))
-    text = _fit_text("\n\n".join(parts), MAX_PROMPT_CHARS)
+    text = _cap_for_client("\n\n".join(parts), client, MAX_PROMPT_CHARS)
     return {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": text}}
 
 
@@ -992,7 +1031,7 @@ def handle_stop_or_end(vault: str | Path, event: str, payload: dict[str, Any], *
     return {"systemMessage": msg}
 
 
-def handle_subagent_start(vault: str | Path, payload: dict[str, Any]) -> dict[str, Any]:
+def handle_subagent_start(vault: str | Path, payload: dict[str, Any], *, client: str = "claude") -> dict[str, Any]:
     """Provide compact project context for a starting subagent."""
     vault_root = validate_vault_root(vault)
     try:
@@ -1034,7 +1073,7 @@ def handle_subagent_start(vault: str | Path, payload: dict[str, Any]) -> dict[st
 
     if not sections:
         return {}
-    text = _fit_text("\n\n".join(sections), MAX_SUBAGENT_CHARS)
+    text = _cap_for_client("\n\n".join(sections), client, MAX_SUBAGENT_CHARS)
     return {"hookSpecificOutput": {"hookEventName": "SubagentStart", "additionalContext": text}}
 
 
@@ -1191,7 +1230,7 @@ def dispatch_hook(vault: str | Path, client: str, event: str, payload: dict[str,
         elif event in ("Stop", "SessionEnd"):
             result = handle_stop_or_end(vault, event, payload, client=clean_client)
         elif event == "SubagentStart":
-            result = handle_subagent_start(vault, payload)
+            result = handle_subagent_start(vault, payload, client=clean_client)
         elif event in ("PostToolUse", "UserPromptExpansion"):
             result = handle_skill_opened(vault, event, payload)
         elif event == "InstructionsLoaded":
@@ -1208,17 +1247,22 @@ def dispatch_hook(vault: str | Path, client: str, event: str, payload: dict[str,
 
     try:
         state_dir = state_dir_for_vault(vault)
-        _atomic_write_json(
-            state_dir / "last-hook.json",
-            {
-                "at": _utc_now(),
-                "client": clean_client,
-                "event": event,
-                "status": status,
-                "error": error_name,
-                "latency_ms": round((time.perf_counter() - started) * 1000, 2),
-            },
-        )
+        last = {
+            "at": _utc_now(),
+            "client": clean_client,
+            "event": event,
+            "status": status,
+            "error": error_name,
+            "latency_ms": round((time.perf_counter() - started) * 1000, 2),
+        }
+        _atomic_write_json(state_dir / "last-hook.json", last)
+        # B12: last run per client, so doctor can tell whether Codex hooks ever ran (trust given in /hooks).
+        if clean_client != "claude" or (state_dir / LAST_HOOK_BY_CLIENT).is_file():
+            by_client = _read_json(state_dir / LAST_HOOK_BY_CLIENT, {})
+            if not isinstance(by_client, dict):
+                by_client = {}
+            by_client[clean_client] = last
+            _atomic_write_json(state_dir / LAST_HOOK_BY_CLIENT, by_client)
     except Exception:
         pass
     return result
