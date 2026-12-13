@@ -9,9 +9,11 @@ The fixture vault itself is never modified.
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import statistics
 import tempfile
+import time
 import uuid
 from pathlib import Path
 from typing import Any
@@ -105,6 +107,13 @@ def _prepare_vault(dst: Path, fixture_vault: Path, overlay: Path, scenario: str)
         src = overlay / layer
         if src.is_dir():
             shutil.copytree(src, dst, dirs_exist_ok=True)
+    # One mtime for every copied file: notes without frontmatter dates take their date from mtime, and the
+    # generated project map (Harita.md) orders notes by it. Checkout timing (seconds apart on Windows CI) used
+    # to reorder the map, so an excerpt sometimes reached the standards section (flaky false injection).
+    stamp = time.time()
+    for path in dst.rglob("*"):
+        if path.is_file():
+            os.utime(path, (stamp, stamp))
 
 
 def _run_hooks(vault_root: Path, case: dict[str, Any], nonce: str) -> dict[str, str]:
