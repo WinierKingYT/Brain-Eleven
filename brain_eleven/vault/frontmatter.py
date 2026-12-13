@@ -350,6 +350,25 @@ def extract_title(rel_path: str, frontmatter: dict[str, Any], body: str) -> str:
     return Path(rel_path).stem
 
 
+def relation_links(values: Any) -> list[str]:
+    """B9: normalize `yerine` / `dayanir` targets (``Not``, ``[[Not]]`` or a list) to ``["[[Not]]", ...]``."""
+    items = values if isinstance(values, list) else [values]
+    out: list[str] = []
+    for item in items:
+        if not isinstance(item, str):
+            continue
+        clean = item.strip()
+        if clean.startswith("[[") and clean.endswith("]]"):
+            clean = clean[2:-2].strip()
+        clean = clean.removesuffix(".md").strip()
+        if not clean or "\n" in clean or "[" in clean or "]" in clean:
+            continue
+        link = f"[[{clean}]]"
+        if link not in out:
+            out.append(link)
+    return out
+
+
 DESCRIPTION_MAX_CHARS = 160
 _HEADING_OR_RULE = re.compile(r"^\s*(#{1,6}\s|[-*_]{3,}\s*$|>|\||<!--)")
 _LIST_MARK = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?")

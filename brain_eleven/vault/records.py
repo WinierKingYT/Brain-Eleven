@@ -21,7 +21,7 @@ import unicodedata
 from brain_eleven.runtime.capture_safety import contains_any_secret
 from brain_eleven.runtime.secret_check import contains_secret
 
-from .frontmatter import parse_note, resolve_trace_id, validate_description
+from .frontmatter import parse_note, relation_links, resolve_trace_id, validate_description
 from .paths import is_safe_vault_file, state_dir_for_vault, validate_vault_root
 from .search_text import normalize_turkish
 from .writer import (
@@ -356,6 +356,8 @@ def write_learning(
     domain: str = "",
     review_at: str = "",
     description: str = "",
+    yerine: list[str] | str | None = None,
+    dayanir: list[str] | str | None = None,
 ) -> dict[str, Any]:
     """Record an immature learning note under ``Bilgi/Kavramlar/`` (or ``Bilgi/<domain>/``).
 
@@ -488,6 +490,10 @@ def write_learning(
                 fm["trace_id"] = clean_trace_id
             if clean_desc:
                 fm["description"] = clean_desc
+            if relation_links(yerine):
+                fm["yerine"] = relation_links(yerine)
+            if relation_links(dayanir):
+                fm["dayanir"] = relation_links(dayanir)
             body = f"# {clean_title}\n\n{clean_content}\n"
             if source:
                 body += f"\n- Kaynak: {source}\n"

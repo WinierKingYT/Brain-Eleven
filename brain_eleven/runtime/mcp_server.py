@@ -492,7 +492,9 @@ class BrainMcpServer:
                     **res,
                     "next": (
                         "Similar notes exist. To add to one, brain_note_read it and call brain_note_edit with its "
-                        "sha256 (append=...). To create anyway, call brain_note_create again with allow_similar=true."
+                        "sha256 (append=...). To create anyway, call brain_note_create again with allow_similar=true; "
+                        "add frontmatter yerine: [[old note]] if the new note replaces it, or dayanir: [[old note]] "
+                        "if it builds on it."
                     ),
                 }
             return res

@@ -517,10 +517,17 @@ def note_create(
         )
         if candidates:
             if not allow_similar:
+                first = candidates[0]["rel_path"]
                 return {
                     "status": "SIMILAR_EXISTS",
                     "path": clean_rel,
                     "candidates": candidates,
+                    # B9: three ways forward; the default (stop, write nothing) stays.
+                    "options": [
+                        {"action": "update", "how": f"note-read {first} then note-edit {first} --expected-hash <sha256>"},
+                        {"action": "replace", "how": f"repeat with --new --yerine {first.removesuffix('.md')}"},
+                        {"action": "based_on", "how": f"repeat with --new --dayanir {first.removesuffix('.md')}"},
+                    ],
                 }
             similar_links = [f"[[{c['rel_path'].removesuffix('.md')}]]" for c in candidates]
             existing_sim = eff_fm.get("similar_to")

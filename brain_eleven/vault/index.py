@@ -25,7 +25,7 @@ from .frontmatter import extract_links, extract_title, first_meaningful_sentence
 from .paths import is_safe_vault_file, resolve_vault_note, state_dir_for_vault, validate_vault_root
 from .search_text import meaningful_tokens, normalize_turkish, token_matches, tokenize
 
-SCHEMA_VERSION = "4"
+SCHEMA_VERSION = "5"
 HOOK_SYNC_INTERVAL_S = 60.0
 LAST_FULL_SYNC_FILENAME = "last_full_sync.json"
 SIMILAR_BODY_SAMPLE_CHARS = 500
@@ -64,6 +64,7 @@ def _ensure_schema(conn: sqlite3.Connection, vault_root: Path) -> bool:
         stored_ver = str(ver_row[0]) if ver_row else ""
         cols = {col["name"] for col in conn.execute("PRAGMA table_info(notes)").fetchall()}
         if stored_ver != SCHEMA_VERSION or "trace_id" not in cols or "links" not in tables:
+            # B9: links gained `relation`; drop it too so the new primary key is created.
             conn.executescript(
                 """
                 DROP TABLE IF EXISTS links;
@@ -108,7 +109,8 @@ def _ensure_schema(conn: sqlite3.Connection, vault_root: Path) -> bool:
             target_rel TEXT,
             kind TEXT NOT NULL,
             status TEXT NOT NULL,
-            PRIMARY KEY (src_rel, target_raw, kind)
+            relation TEXT NOT NULL DEFAULT '',
+            PRIMARY KEY (src_rel, target_raw, kind, relation)
         );
         CREATE INDEX IF NOT EXISTS idx_links_src ON links(src_rel);
         CREATE INDEX IF NOT EXISTS idx_links_target ON links(target_rel);
@@ -190,7 +192,11 @@ def _build_note_record(rel_path: str, mtime_ns: int, size: int, raw_bytes: bytes
     text = raw_bytes.decode("utf-8-sig", errors="replace")
     fm, body = parse_note(text)
     title = extract_title(rel_path, fm, body)
-    links = [[target, kind] for target, kind in extract_links(fm, body)]
+    plain_fm = {k: v for k, v in fm.items() if k not in RELATION_FIELDS}
+    links: list[list[str]] = [[target, kind] for target, kind in extract_links(plain_fm, body)]
+    for field, relation in RELATION_FIELDS.items():
+        for target, kind in extract_links({field: fm.get(field)}, ""):
+            links.append([target, kind, relation])
     tags_raw = fm.get("tags")
     if isinstance(tags_raw, list):
         tags = [str(item).strip() for item in tags_raw if str(item).strip()]
@@ -274,21 +280,30 @@ def _upsert_note_tx(conn: sqlite3.Connection, row: tuple[Any, ...], term_rows: l
         )
 
 
-def _decode_links_field(links_json: str) -> list[tuple[str, str]]:
+# B9: two typed relations, written as frontmatter wikilinks. `yerine` = this note replaces that one
+# (the old note leaves search but stays on disk), `dayanir` = this note is based on that one.
+RELATION_FIELDS: dict[str, str] = {"yerine": "replaces", "dayanir": "based_on"}
+RELATIONS: tuple[str, ...] = tuple(RELATION_FIELDS.values())
+
+
+def _decode_links_field(links_json: str) -> list[tuple[str, str, str]]:
     try:
         parsed = json.loads(links_json or "[]")
     except json.JSONDecodeError:
         return []
-    out: list[tuple[str, str]] = []
+    out: list[tuple[str, str, str]] = []
     if not isinstance(parsed, list):
         return out
     for entry in parsed:
         if isinstance(entry, (list, tuple)) and len(entry) >= 2:
             raw, kind = str(entry[0]).strip(), str(entry[1]).strip() or "wikilink"
+            relation = str(entry[2]).strip() if len(entry) >= 3 else ""
+            if relation not in RELATIONS:
+                relation = ""
             if raw:
-                out.append((raw, kind))
+                out.append((raw, kind, relation))
         elif isinstance(entry, str) and entry.strip():
-            out.append((entry.strip(), "wikilink"))
+            out.append((entry.strip(), "wikilink", ""))
     return out
 
 
@@ -380,16 +395,16 @@ def _rebuild_links_table(conn: sqlite3.Connection, vault_root: Path) -> None:
     rows = conn.execute("SELECT rel_path, links_json FROM notes").fetchall()
     note_paths = [row["rel_path"] for row in rows]
     lookup = _build_target_lookup(note_paths, vault_root)
-    link_rows: list[tuple[str, str, str | None, str, str]] = []
+    link_rows: list[tuple[str, str, str | None, str, str, str]] = []
     for row in rows:
         src_rel = row["rel_path"]
-        for target_raw, kind in _decode_links_field(row["links_json"]):
+        for target_raw, kind, relation in _decode_links_field(row["links_json"]):
             target_rel, status = _resolve_link(src_rel, target_raw, kind, lookup)
-            link_rows.append((src_rel, target_raw, target_rel, kind, status))
+            link_rows.append((src_rel, target_raw, target_rel, kind, status, relation))
     conn.execute("DELETE FROM links")
     if link_rows:
         conn.executemany(
-            "INSERT INTO links(src_rel, target_raw, target_rel, kind, status) VALUES (?, ?, ?, ?, ?)",
+            "INSERT OR IGNORE INTO links(src_rel, target_raw, target_rel, kind, status, relation) VALUES (?, ?, ?, ?, ?, ?)",
             link_rows,
         )
 
@@ -414,12 +429,12 @@ def update_note_in_index(vault: str | Path, abs_path: Path, rel_path: str, raw_b
             lookup = _build_target_lookup(note_paths, vault_root)
             conn.execute("DELETE FROM links WHERE src_rel = ?", (clean_rel,))
             outgoing = []
-            for target_raw, kind in _decode_links_field(row[12]):
+            for target_raw, kind, relation in _decode_links_field(row[12]):
                 target_rel, status = _resolve_link(clean_rel, target_raw, kind, lookup)
-                outgoing.append((clean_rel, target_raw, target_rel, kind, status))
+                outgoing.append((clean_rel, target_raw, target_rel, kind, status, relation))
             if outgoing:
                 conn.executemany(
-                    "INSERT INTO links(src_rel, target_raw, target_rel, kind, status) VALUES (?, ?, ?, ?, ?)",
+                    "INSERT OR IGNORE INTO links(src_rel, target_raw, target_rel, kind, status, relation) VALUES (?, ?, ?, ?, ?, ?)",
                     outgoing,
                 )
             clean_stem = posixpath.basename(_norm_rel_fold(clean_rel).removesuffix(".md"))
@@ -869,6 +884,143 @@ def _make_snippet(body: str, q_tokens: list[str], max_chars: int = 240) -> str:
     return best_line
 
 
+# B9: when two notes score within RECENCY_TIE_RATIO of each other, are in the same project and share a tag
+# (or both have none), the one with the newer `updated_at` goes first. It only reorders; scores and the
+# threshold are untouched. Rule fixed before measuring (Kural 10).
+RECENCY_TIEBREAK = True
+RECENCY_TIE_RATIO = 0.10
+
+
+def replaced_notes_of(vault: str | Path, rel_paths: list[str]) -> dict[str, list[dict[str, str]]]:
+    """B9: ``{new_rel: [{"rel_path", "title"}]}`` for the notes each given note replaces (`yerine`)."""
+    wanted = [p for p in dict.fromkeys(rel_paths) if p]
+    out: dict[str, list[dict[str, str]]] = {}
+    if not wanted:
+        return out
+    vault_root = validate_vault_root(vault)
+    db_path = index_db_path(vault_root)
+    if not db_path.is_file():
+        return out
+    with closing(_connect(db_path)) as conn:
+        for start in range(0, len(wanted), _SQL_CHUNK):
+            batch = wanted[start : start + _SQL_CHUNK]
+            placeholders = ",".join("?" for _ in batch)
+            for row in conn.execute(
+                f"""
+                SELECT l.src_rel, l.target_rel, n.title FROM links l JOIN notes n ON n.rel_path = l.target_rel
+                WHERE l.relation = 'replaces' AND l.src_rel IN ({placeholders}) AND l.target_rel != l.src_rel
+                ORDER BY l.src_rel, l.target_rel
+                """,
+                batch,
+            ):
+                out.setdefault(row["src_rel"], []).append({"rel_path": row["target_rel"], "title": _safe_meta(row["title"])})
+    return out
+
+
+def _replaces_edges(conn: sqlite3.Connection, *, live_only: bool) -> list[tuple[str, str]]:
+    live = (
+        """
+              AND COALESCE(LOWER(n.validity), 'valid') != 'rejected'
+              AND COALESCE(LOWER(n.visibility), 'public') != 'private'
+        """
+        if live_only
+        else ""
+    )
+    try:
+        rows = conn.execute(
+            "SELECT DISTINCT l.src_rel, l.target_rel FROM links l JOIN notes n ON n.rel_path = l.src_rel "
+            "WHERE l.relation = 'replaces' AND l.target_rel IS NOT NULL" + live
+        ).fetchall()
+    except sqlite3.Error:
+        return []
+    return [(r[0], r[1]) for r in rows]
+
+
+def _replace_cycles(edges: list[tuple[str, str]]) -> list[list[str]]:
+    """Cycles (length >= 2) in the `yerine` graph, each listed once from its smallest path."""
+    graph: dict[str, list[str]] = {}
+    for src, dst in edges:
+        if src != dst:
+            graph.setdefault(src, []).append(dst)
+    cycles: list[list[str]] = []
+    seen: set[tuple[str, ...]] = set()
+    for start in sorted(graph):
+        stack: list[tuple[str, list[str]]] = [(start, [start])]
+        while stack:
+            node, path = stack.pop()
+            for nxt in graph.get(node, []):
+                if nxt == start and len(path) >= 2:
+                    key = tuple(sorted(path))
+                    if key not in seen and min(path) == start:
+                        seen.add(key)
+                        cycles.append(list(path))
+                elif nxt not in path and nxt > start and len(path) < 20:
+                    stack.append((nxt, path + [nxt]))
+    return cycles
+
+
+def _replaced_paths(conn: sqlite3.Connection) -> set[str]:
+    """Notes that a live (not rejected/private) note names in its `yerine` field.
+
+    Self-replacement and notes inside a `yerine` cycle are never hidden, so a wrong
+    relation can't make every version disappear; doctor reports both.
+    """
+    edges = _replaces_edges(conn, live_only=True)
+    in_cycle = {node for cycle in _replace_cycles(edges) for node in cycle}
+    return {dst for src, dst in edges if src != dst and dst not in in_cycle}
+
+
+def replace_relation_problems(vault: str | Path) -> dict[str, list[Any]]:
+    """B9 doctor check: notes that replace themselves and cycles among `yerine` relations."""
+    vault_root = validate_vault_root(vault)
+    db_path = index_db_path(vault_root)
+    if not db_path.is_file():
+        return {"self": [], "cycles": []}
+    with closing(_connect(db_path)) as conn:
+        edges = _replaces_edges(conn, live_only=False)
+    return {
+        "self": sorted({src for src, dst in edges if src == dst}),
+        "cycles": _replace_cycles(edges),
+    }
+
+
+def _tag_set(row: sqlite3.Row) -> frozenset[str]:
+    try:
+        raw = json.loads(row["tags_json"] or "[]")
+    except (json.JSONDecodeError, TypeError):
+        return frozenset()
+    if not isinstance(raw, list):
+        return frozenset()
+    return frozenset(normalize_turkish(str(t)) for t in raw if str(t).strip())
+
+
+def _recency_peers(a: tuple[Any, ...], b: tuple[Any, ...]) -> bool:
+    if normalize_turkish(str(a[2] or "")) != normalize_turkish(str(b[2] or "")):
+        return False
+    # A compilation and its source lessons are different kinds of note: never reorder them.
+    if str(a[1]["note_type"] or "") != str(b[1]["note_type"] or ""):
+        return False
+    ta, tb = _tag_set(a[1]), _tag_set(b[1])
+    return bool(ta & tb) if (ta or tb) else True
+
+
+def _recency_tiebreak(items: list[tuple[Any, ...]]) -> list[tuple[Any, ...]]:
+    """Stable adjacent pass: (score, row, project, ...) tuples already sorted by score desc."""
+    out = list(items)
+    for _ in range(len(out)):
+        moved = False
+        for i in range(len(out) - 1):
+            hi, lo = out[i], out[i + 1]
+            if hi[0] <= 0 or lo[0] < hi[0] * (1.0 - RECENCY_TIE_RATIO):
+                continue
+            if str(lo[1]["updated_at"] or "") > str(hi[1]["updated_at"] or "") and _recency_peers(hi, lo):
+                out[i], out[i + 1] = lo, hi
+                moved = True
+        if not moved:
+            break
+    return out
+
+
 def _filter_row_eligible(
     row: sqlite3.Row,
     *,
@@ -881,8 +1033,11 @@ def _filter_row_eligible(
     wanted_types: set[str],
     wanted_tags: set[str],
     tag_dict_data: dict[str, Any] | None,
+    replaced: frozenset[str] | set[str] = frozenset(),
 ) -> tuple[bool, str]:
     if row["visibility"] == "private" or row["validity"] == "rejected":
+        return False, ""
+    if row["rel_path"] in replaced:
         return False, ""
     rel_path = row["rel_path"]
     rel_folded = _norm_rel_fold(rel_path)
@@ -1026,6 +1181,7 @@ def search_notes(
             conn.close()
             sync_vault(vault_root, force=True)
             conn = _connect(db_path)
+        replaced = _replaced_paths(conn)
 
         if not q_tokens and clean_trace_id is not None:
             meta_rows = conn.execute(
@@ -1081,6 +1237,7 @@ def search_notes(
                 wanted_types=wanted_types,
                 wanted_tags=wanted_tags,
                 tag_dict_data=tag_dict_data,
+                replaced=replaced,
             )
             if not eligible:
                 continue
@@ -1127,6 +1284,8 @@ def search_notes(
                 scored_with_phrase.append((score, row, note_project, body_text))
 
             scored_with_phrase.sort(key=lambda item: (-item[0], item[1]["rel_path"]))
+            if RECENCY_TIEBREAK:
+                scored_with_phrase = _recency_tiebreak(scored_with_phrase)
             kw_results = scored_with_phrase[:kw_limit]
 
         if vec_enabled:
@@ -1149,6 +1308,7 @@ def search_notes(
                     wanted_types=wanted_types,
                     wanted_tags=wanted_tags,
                     tag_dict_data=tag_dict_data,
+                    replaced=replaced,
                 )
                 if eligible:
                     allowed_meta[row["rel_path"]] = (row, note_project)
@@ -1363,16 +1523,16 @@ def get_note_links(vault: str | Path, note_path: str | Path) -> dict[str, Any]:
             raise FileNotFoundError(f"Note not found in vault index: {clean_rel}")
 
         out_rows = conn.execute(
-            "SELECT target_raw, target_rel, kind, status FROM links WHERE src_rel = ? ORDER BY target_raw, kind",
+            "SELECT target_raw, target_rel, kind, status, relation FROM links WHERE src_rel = ? ORDER BY target_raw, kind, relation",
             (clean_rel,),
         ).fetchall()
         back_rows = conn.execute(
             """
-            SELECT l.src_rel, l.target_raw, l.kind, n.title, n.project
+            SELECT l.src_rel, l.target_raw, l.kind, l.relation, n.title, n.project
             FROM links l
             LEFT JOIN notes n ON n.rel_path = l.src_rel
             WHERE l.target_rel = ?
-            ORDER BY l.src_rel, l.target_raw
+            ORDER BY l.src_rel, l.target_raw, l.relation
             """,
             (clean_rel,),
         ).fetchall()
@@ -1385,6 +1545,7 @@ def get_note_links(vault: str | Path, note_path: str | Path) -> dict[str, Any]:
             "target_rel": r["target_rel"],
             "kind": r["kind"],
             "status": r["status"],
+            "relation": r["relation"] or "",
         }
         for r in out_rows
     ]
@@ -1393,6 +1554,7 @@ def get_note_links(vault: str | Path, note_path: str | Path) -> dict[str, Any]:
             "src_rel": r["src_rel"],
             "target_raw": r["target_raw"],
             "kind": r["kind"],
+            "relation": r["relation"] or "",
             "title": _safe_meta(r["title"] or ""),
             "project": _safe_meta(r["project"] or ""),
         }
@@ -1513,11 +1675,19 @@ def build_query_context(
         selected.append(hit_meta)
         return True
 
+    older_by_hit = replaced_notes_of(vault, [h["rel_path"] for h in hits]) if hits else {}
     primary_selected: list[dict[str, Any]] = []
     for hit in hits:
         link_target = re.sub(r"\.md$", "", hit["rel_path"], flags=re.IGNORECASE)
         header = f"### [[{link_target}]] ({hit['title']})"
         hit_meta = {k: v for k, v in hit.items() if k != "body"}
+        older = older_by_hit.get(hit["rel_path"]) or []
+        if older:
+            # B9: the replaced note is hidden from search; point to it so the agent can open the history.
+            for o in older:
+                old_target = re.sub(r"\.md$", "", o["rel_path"], flags=re.IGNORECASE)
+                header += f"\n← eskisi: [[{old_target}]] ({o['title']})"
+            hit_meta["replaces"] = [o["rel_path"] for o in older]
         cont = _append_block(header, hit["body"], hit_meta, max_excerpt=700)
         if hit_meta in selected:
             primary_selected.append(hit_meta)

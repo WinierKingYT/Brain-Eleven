@@ -38,6 +38,7 @@ def _build_contract_payload() -> dict[str, object]:
                 "name": "links",
                 "args": ["<note>"],
                 "flags": ["--json"],
+                "relations": ["replaces", "based_on"],
             },
             {
                 "name": "search",
@@ -78,7 +79,7 @@ def _build_contract_payload() -> dict[str, object]:
                 "flags": ["--outcome", "--feedback", "--mode", "--tokens", "--turns", "--diff-note"],
             },
             {"name": "note-read", "args": ["<path>"]},
-            {"name": "note-create", "args": ["<path>"], "flags": ["--content", "--frontmatter", "--new", "--description"]},
+            {"name": "note-create", "args": ["<path>"], "flags": ["--content", "--frontmatter", "--new", "--description", "--yerine", "--dayanir"]},
             {
                 "name": "note-edit",
                 "args": ["<path>"],
@@ -86,7 +87,7 @@ def _build_contract_payload() -> dict[str, object]:
             },
             {"name": "task-create", "args": ["<title>"], "flags": ["--project", "--priority", "--status", "--body"]},
             {"name": "task-update", "args": ["<task_ref>"], "flags": ["--expected-revision", "--status", "--priority", "--title", "--body", "--append"]},
-            {"name": "learn", "args": ["<title>", "<content>"], "flags": ["--project", "--tag", "--source", "--trace-id", "--new", "--domain", "--review-at", "--description"]},
+            {"name": "learn", "args": ["<title>", "<content>"], "flags": ["--project", "--tag", "--source", "--trace-id", "--new", "--domain", "--review-at", "--description", "--yerine", "--dayanir"]},
             {"name": "stale", "flags": ["--domain", "--today", "--project", "--json"], "fields": ["rel_path", "title", "review_at", "source", "date"]},
             {"name": "ask", "args": ["<question>"], "flags": ["--project", "--context", "--client", "--trace-id"]},
             {"name": "questions", "flags": ["--project", "--all-projects", "--open", "--answered", "--json"]},
@@ -211,6 +212,8 @@ def main(argv: list[str] | None = None) -> int:
     nc_cmd.add_argument("--frontmatter", default=None, help="JSON object string")
     nc_cmd.add_argument("--new", action="store_true", help="create even if similar notes exist and record similar_to")
     nc_cmd.add_argument("--description", default="", help="one-line note description (max 160 chars)")
+    nc_cmd.add_argument("--yerine", action="append", default=[], help="this note replaces that note (hidden from search)")
+    nc_cmd.add_argument("--dayanir", action="append", default=[], help="this note is based on that note")
 
     ne_cmd = sub.add_parser("note-edit", help="edit a vault note with expected sha256 verification")
     ne_cmd.add_argument("path")
@@ -260,6 +263,8 @@ def main(argv: list[str] | None = None) -> int:
     learn_cmd.add_argument("--review-at", default="", help="YYYY-MM-DD review date (needs --domain)")
     learn_cmd.add_argument("--new", action="store_true", help="create even if similar notes exist and record similar_to")
     learn_cmd.add_argument("--description", default="", help="one-line note description (max 160 chars)")
+    learn_cmd.add_argument("--yerine", action="append", default=[], help="this note replaces that note (hidden from search)")
+    learn_cmd.add_argument("--dayanir", action="append", default=[], help="this note is based on that note")
 
     ask_cmd = sub.add_parser("ask", help="record a non-blocking open question in Açık-Sorular.md")
     ask_cmd.add_argument("question")
@@ -553,10 +558,12 @@ def main(argv: list[str] | None = None) -> int:
                     out_lines.append("Outgoing:")
                     for item in result["outgoing"]:
                         tgt = item["target_rel"] or "-"
-                        out_lines.append(f"  - [{item['kind']}] {item['target_raw']} -> {tgt} ({item['status']})")
+                        rel = f" {{{item['relation']}}}" if item.get("relation") else ""
+                        out_lines.append(f"  - [{item['kind']}]{rel} {item['target_raw']} -> {tgt} ({item['status']})")
                     out_lines.append("Backlinks:")
                     for item in result["backlinks"]:
-                        out_lines.append(f"  - {item['src_rel']} ({item['kind']})")
+                        rel = f", {item['relation']}" if item.get("relation") else ""
+                        out_lines.append(f"  - {item['src_rel']} ({item['kind']}{rel})")
                     print("\n".join(out_lines))
                     return 0
             elif args.command == "search":
@@ -593,12 +600,18 @@ def main(argv: list[str] | None = None) -> int:
                 if fm is not None and not isinstance(fm, dict):
                     raise ValueError("--frontmatter must be a JSON object")
                 content = args.content
-                if args.description:
-                    if fm is None:
-                        from .vault.frontmatter import parse_note
+                if args.description or args.yerine or args.dayanir:
+                    from .vault.frontmatter import parse_note, relation_links
 
+                    if fm is None:
                         fm, content = parse_note(content)
-                    fm = {**fm, "description": args.description}
+                    fm = dict(fm)
+                    if args.description:
+                        fm["description"] = args.description
+                    if relation_links(args.yerine):
+                        fm["yerine"] = relation_links(args.yerine)
+                    if relation_links(args.dayanir):
+                        fm["dayanir"] = relation_links(args.dayanir)
                 result = note_create(vault, args.path, content, frontmatter=fm, allow_similar=args.new)
             elif args.command == "note-edit":
                 from .vault import note_edit
@@ -667,6 +680,8 @@ def main(argv: list[str] | None = None) -> int:
                     domain=args.domain,
                     review_at=args.review_at,
                     description=args.description,
+                    yerine=args.yerine or None,
+                    dayanir=args.dayanir or None,
                 )
             elif args.command == "stale":
                 from .vault import stale_notes
