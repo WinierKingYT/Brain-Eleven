@@ -31,7 +31,8 @@ def _build_contract_payload() -> dict[str, object]:
             },
             {
                 "name": "context-pack",
-                "flags": ["--task", "--project", "--budget", "--type", "--tag", "--all-projects", "--json"],
+                "flags": ["--task", "--project", "--budget", "--type", "--tag", "--all-projects", "--json", "--index", "--skip-section"],
+                "sections": ["rules", "standards", "linked", "knowledge", "open_questions"],
             },
             {
                 "name": "links",
@@ -47,18 +48,18 @@ def _build_contract_payload() -> dict[str, object]:
             {
                 "name": "receipt",
                 "args": ["<summary>"],
-                "flags": ["--next", "--source", "--project-root", "--project", "--client", "--event-id", "--trace-id"],
+                "flags": ["--next", "--source", "--project-root", "--project", "--client", "--event-id", "--trace-id", "--description"],
                 "clients": ["claude", "manual", "orchestra"],
             },
             {
                 "name": "standard-init",
                 "args": ["<name>"],
-                "flags": ["--domain", "--reference", "--summary", "--project", "--tag", "--paths"],
+                "flags": ["--domain", "--reference", "--summary", "--project", "--tag", "--paths", "--description"],
             },
             {
                 "name": "standard-list",
                 "flags": ["--json"],
-                "fields": ["slug", "title", "domain", "project", "tags", "card_path", "trials_path", "paths"],
+                "fields": ["slug", "title", "domain", "project", "tags", "card_path", "trials_path", "paths", "description"],
             },
             {
                 "name": "standard-load",
@@ -77,7 +78,7 @@ def _build_contract_payload() -> dict[str, object]:
                 "flags": ["--outcome", "--feedback", "--mode", "--tokens", "--turns", "--diff-note"],
             },
             {"name": "note-read", "args": ["<path>"]},
-            {"name": "note-create", "args": ["<path>"], "flags": ["--content", "--frontmatter", "--new"]},
+            {"name": "note-create", "args": ["<path>"], "flags": ["--content", "--frontmatter", "--new", "--description"]},
             {
                 "name": "note-edit",
                 "args": ["<path>"],
@@ -85,7 +86,7 @@ def _build_contract_payload() -> dict[str, object]:
             },
             {"name": "task-create", "args": ["<title>"], "flags": ["--project", "--priority", "--status", "--body"]},
             {"name": "task-update", "args": ["<task_ref>"], "flags": ["--expected-revision", "--status", "--priority", "--title", "--body", "--append"]},
-            {"name": "learn", "args": ["<title>", "<content>"], "flags": ["--project", "--tag", "--source", "--trace-id", "--new", "--domain", "--review-at"]},
+            {"name": "learn", "args": ["<title>", "<content>"], "flags": ["--project", "--tag", "--source", "--trace-id", "--new", "--domain", "--review-at", "--description"]},
             {"name": "stale", "flags": ["--domain", "--today", "--project", "--json"], "fields": ["rel_path", "title", "review_at", "source", "date"]},
             {"name": "ask", "args": ["<question>"], "flags": ["--project", "--context", "--client", "--trace-id"]},
             {"name": "questions", "flags": ["--project", "--all-projects", "--open", "--answered", "--json"]},
@@ -182,6 +183,11 @@ def main(argv: list[str] | None = None) -> int:
     cp_cmd.add_argument("--tag", action="append", dest="tags", default=[])
     cp_cmd.add_argument("--all-projects", action="store_true")
     cp_cmd.add_argument("--json", action="store_true")
+    cp_cmd.add_argument("--index", action="store_true", help="prepend a 'Dizin' section (title — description — path)")
+    cp_cmd.add_argument(
+        "--skip-section", action="append", dest="skip_sections", default=[], choices=["rules", "standards", "linked", "knowledge", "open_questions"],
+        help="leave a section out (repeatable), e.g. standards",
+    )
 
     lnk_cmd = sub.add_parser("links", help="list outgoing links and incoming backlinks for a note")
     lnk_cmd.add_argument("note")
@@ -204,6 +210,7 @@ def main(argv: list[str] | None = None) -> int:
     nc_cmd.add_argument("--content", default="")
     nc_cmd.add_argument("--frontmatter", default=None, help="JSON object string")
     nc_cmd.add_argument("--new", action="store_true", help="create even if similar notes exist and record similar_to")
+    nc_cmd.add_argument("--description", default="", help="one-line note description (max 160 chars)")
 
     ne_cmd = sub.add_parser("note-edit", help="edit a vault note with expected sha256 verification")
     ne_cmd.add_argument("path")
@@ -240,6 +247,7 @@ def main(argv: list[str] | None = None) -> int:
     rcpt_cmd.add_argument("--client", default="manual", choices=["claude", "manual", "orchestra"])
     rcpt_cmd.add_argument("--event-id", default=None)
     rcpt_cmd.add_argument("--trace-id", default=None)
+    rcpt_cmd.add_argument("--description", default="", help="one-line note description (max 160 chars)")
 
     learn_cmd = sub.add_parser("learn", help="record an immature learning note under Bilgi/Kavramlar/")
     learn_cmd.add_argument("title")
@@ -251,6 +259,7 @@ def main(argv: list[str] | None = None) -> int:
     learn_cmd.add_argument("--domain", default="", help="write to Bilgi/<domain>/ (requires --source)")
     learn_cmd.add_argument("--review-at", default="", help="YYYY-MM-DD review date (needs --domain)")
     learn_cmd.add_argument("--new", action="store_true", help="create even if similar notes exist and record similar_to")
+    learn_cmd.add_argument("--description", default="", help="one-line note description (max 160 chars)")
 
     ask_cmd = sub.add_parser("ask", help="record a non-blocking open question in Açık-Sorular.md")
     ask_cmd.add_argument("question")
@@ -391,6 +400,7 @@ def main(argv: list[str] | None = None) -> int:
     si_cmd.add_argument(
         "--paths", action="append", dest="paths", default=[], help="glob for path-scoped rules (repeatable), e.g. **/*.blend"
     )
+    si_cmd.add_argument("--description", default="", help="one-line note description (max 160 chars)")
 
     sl_cmd = sub.add_parser("standard-list", help="list standards under Bilgi/Standartlar/")
     sl_cmd.add_argument("--json", action="store_true")
@@ -528,6 +538,8 @@ def main(argv: list[str] | None = None) -> int:
                     note_types=args.note_types or None,
                     tags=args.tags or None,
                     all_projects=args.all_projects,
+                    index=args.index,
+                    skip_sections=args.skip_sections or None,
                 )
                 if not args.json:
                     print(result["markdown"], end="")
@@ -580,7 +592,14 @@ def main(argv: list[str] | None = None) -> int:
                 fm = json.loads(args.frontmatter) if args.frontmatter else None
                 if fm is not None and not isinstance(fm, dict):
                     raise ValueError("--frontmatter must be a JSON object")
-                result = note_create(vault, args.path, args.content, frontmatter=fm, allow_similar=args.new)
+                content = args.content
+                if args.description:
+                    if fm is None:
+                        from .vault.frontmatter import parse_note
+
+                        fm, content = parse_note(content)
+                    fm = {**fm, "description": args.description}
+                result = note_create(vault, args.path, content, frontmatter=fm, allow_similar=args.new)
             elif args.command == "note-edit":
                 from .vault import note_edit
 
@@ -631,6 +650,7 @@ def main(argv: list[str] | None = None) -> int:
                     client=args.client,
                     event_id=args.event_id,
                     trace_id=args.trace_id,
+                    description=args.description,
                 )
             elif args.command == "learn":
                 from .vault import write_learning
@@ -646,6 +666,7 @@ def main(argv: list[str] | None = None) -> int:
                     allow_similar=args.new,
                     domain=args.domain,
                     review_at=args.review_at,
+                    description=args.description,
                 )
             elif args.command == "stale":
                 from .vault import stale_notes
@@ -869,6 +890,7 @@ def main(argv: list[str] | None = None) -> int:
                     project=args.project,
                     tags=args.tags or None,
                     paths=args.paths or None,
+                    description=args.description,
                 )
             elif args.command == "standard-list":
                 from .vault import standard_list

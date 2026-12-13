@@ -21,11 +21,11 @@ import unicodedata
 from brain_eleven.runtime.capture_safety import contains_any_secret
 from brain_eleven.runtime.secret_check import contains_secret
 
-from .frontmatter import extract_links, extract_title, parse_note, validate_trace_id
+from .frontmatter import extract_links, extract_title, first_meaningful_sentence, note_description, parse_note, validate_trace_id
 from .paths import is_safe_vault_file, resolve_vault_note, state_dir_for_vault, validate_vault_root
 from .search_text import meaningful_tokens, normalize_turkish, token_matches, tokenize
 
-SCHEMA_VERSION = "3"
+SCHEMA_VERSION = "4"
 HOOK_SYNC_INTERVAL_S = 60.0
 LAST_FULL_SYNC_FILENAME = "last_full_sync.json"
 SIMILAR_BODY_SAMPLE_CHARS = 500
@@ -209,6 +209,7 @@ def _build_note_record(rel_path: str, mtime_ns: int, size: int, raw_bytes: bytes
     if not updated_at:
         updated_at = datetime.fromtimestamp(mtime_ns / 1_000_000_000, tz=timezone.utc).isoformat()
     trace_id = str(fm.get("trace_id") or "").strip()
+    description = note_description(fm)
 
     title_meta_text = " ".join([title, topic, project, " ".join(tags), rel_path.rsplit(".", 1)[0].replace("/", " ")])
     title_tokens = tokenize(title_meta_text)
@@ -218,6 +219,7 @@ def _build_note_record(rel_path: str, mtime_ns: int, size: int, raw_bytes: bytes
 
     title_counts = Counter(title_tokens)
     body_counts = Counter(body_tokens)
+    desc_counts = Counter(tokenize(description)) if description else Counter()
     all_tokens = {"title": dict(title_counts), "body": dict(body_counts)}
 
     row = (
@@ -247,6 +249,8 @@ def _build_note_record(rel_path: str, mtime_ns: int, size: int, raw_bytes: bytes
         term_rows.append((term, rel_path, "title", freq))
     for term, freq in body_counts.items():
         term_rows.append((term, rel_path, "body", freq))
+    for term, freq in desc_counts.items():
+        term_rows.append((term, rel_path, "desc", freq))
     return row, term_rows
 
 
@@ -687,6 +691,8 @@ def sync_vault_if_needed(
 TERM_SCORING = "idf"
 BM25_K1 = 1.2
 BM25_B = 0.75
+# B7: optional one-line `description` frontmatter is its own scored field (title 3, description, body 1).
+DESC_WEIGHT = 2.0
 
 
 def _idf(n_docs: int, df: int) -> float:
@@ -708,6 +714,7 @@ def _score_candidates_from_terms(
     n_t = len(norm_terms)
     best_title: dict[str, list[float]] = {}
     best_body: dict[str, list[float]] = {}
+    best_desc: dict[str, list[float]] = {}
     body_freq: dict[str, list[int]] = {}
     want_freq = mode == "bm25"
 
@@ -753,21 +760,21 @@ def _score_candidates_from_terms(
                 weight_cache[doc_term] = w
             if w <= 0.0:
                 continue
-            target_map = best_title if field == "title" else best_body
+            target_map = best_title if field == "title" else (best_desc if field == "desc" else best_body)
             arr = target_map.get(rel_path)
             if arr is None:
                 arr = [0.0] * n_t
                 target_map[rel_path] = arr
             if w > arr[idx]:
                 arr[idx] = w
-            if want_freq and field != "title":
+            if want_freq and field == "body":
                 farr = body_freq.get(rel_path)
                 if farr is None:
                     farr = [0] * n_t
                     body_freq[rel_path] = farr
                 farr[idx] += int(freq or 0)
 
-    candidates = set(best_title) | set(best_body)
+    candidates = set(best_title) | set(best_body) | set(best_desc)
     term_idf = [1.0] * n_t
     len_norm: dict[str, float] = {}
     if mode in ("idf", "bm25") and candidates:
@@ -778,8 +785,13 @@ def _score_candidates_from_terms(
             for rp in candidates:
                 t_arr = best_title.get(rp)
                 b_arr = best_body.get(rp)
+                d_arr = best_desc.get(rp)
                 for idx in range(n_t):
-                    if (t_arr is not None and t_arr[idx] > 0.0) or (b_arr is not None and b_arr[idx] > 0.0):
+                    if (
+                        (t_arr is not None and t_arr[idx] > 0.0)
+                        or (b_arr is not None and b_arr[idx] > 0.0)
+                        or (d_arr is not None and d_arr[idx] > 0.0)
+                    ):
                         dfs[idx] += 1
             for idx, df in enumerate(dfs):
                 if df > 0 and idf_max > 0:
@@ -794,6 +806,7 @@ def _score_candidates_from_terms(
     for rel_path in candidates:
         t_arr = best_title.get(rel_path)
         b_arr = best_body.get(rel_path)
+        d_arr = best_desc.get(rel_path)
         f_arr = body_freq.get(rel_path)
         norm = len_norm.get(rel_path, 1.0)
         score = 0.0
@@ -802,8 +815,9 @@ def _score_candidates_from_terms(
         for idx, (_, weight, is_orig) in enumerate(norm_terms):
             tv = t_arr[idx] if t_arr is not None else 0.0
             bv = b_arr[idx] if b_arr is not None else 0.0
-            if tv > 0.0 or bv > 0.0:
-                if tv >= 0.75 or bv >= 0.75:
+            dv = d_arr[idx] if d_arr is not None else 0.0
+            if tv > 0.0 or bv > 0.0 or dv > 0.0:
+                if tv >= 0.75 or bv >= 0.75 or dv >= 0.75:
                     strong = True
                 if is_orig:
                     matched_orig += 1
@@ -812,7 +826,7 @@ def _score_candidates_from_terms(
                     # Saturated tf, scaled so tf=1 in an average-length note keeps weight 1.0.
                     sat = tf * (BM25_K1 + 1.0) / (tf + BM25_K1 * norm)
                     bv = bv * sat
-                score += (tv * 3.0 + bv * 1.0) * weight * term_idf[idx]
+                score += (tv * 3.0 + dv * DESC_WEIGHT + bv * 1.0) * weight * term_idf[idx]
         if score > 0.0:
             summary[rel_path] = (score, matched_orig, strong, matched_orig > 0)
     return summary
@@ -824,7 +838,7 @@ def _body_lengths(conn: sqlite3.Connection, rel_paths: list[str]) -> dict[str, i
         batch = rel_paths[start : start + _SQL_CHUNK]
         placeholders = ",".join("?" for _ in batch)
         for rp, total in conn.execute(
-            f"SELECT rel_path, SUM(freq) FROM note_terms WHERE field != 'title' AND rel_path IN ({placeholders}) GROUP BY rel_path",
+            f"SELECT rel_path, SUM(freq) FROM note_terms WHERE field = 'body' AND rel_path IN ({placeholders}) GROUP BY rel_path",
             batch,
         ):
             out[rp] = int(total or 0)
@@ -833,7 +847,7 @@ def _body_lengths(conn: sqlite3.Connection, rel_paths: list[str]) -> dict[str, i
 
 def _avg_body_length(conn: sqlite3.Connection) -> float:
     row = conn.execute(
-        "SELECT CAST(SUM(freq) AS REAL) / MAX(1, COUNT(DISTINCT rel_path)) FROM note_terms WHERE field != 'title'"
+        "SELECT CAST(SUM(freq) AS REAL) / MAX(1, COUNT(DISTINCT rel_path)) FROM note_terms WHERE field = 'body'"
     ).fetchone()
     return float(row[0] or 0.0)
 
@@ -1759,3 +1773,72 @@ def find_similar_notes(
         if len(deduped) >= limit:
             break
     return deduped
+
+
+def note_summaries(vault: str | Path, rel_paths: list[str]) -> dict[str, dict[str, str]]:
+    """B7: ``{rel_path: {"title", "description"}}`` from the index (description falls back to the first sentence)."""
+    vault_root = validate_vault_root(vault)
+    db_path = index_db_path(vault_root)
+    wanted = [p for p in dict.fromkeys(rel_paths) if p]
+    out: dict[str, dict[str, str]] = {}
+    if not wanted:
+        return out
+    if not db_path.is_file():
+        sync_vault(vault_root)
+    with closing(_connect(db_path)) as conn:
+        _ensure_schema(conn, vault_root)
+        for start in range(0, len(wanted), _SQL_CHUNK):
+            batch = wanted[start : start + _SQL_CHUNK]
+            placeholders = ",".join("?" for _ in batch)
+            for row in conn.execute(
+                f"SELECT rel_path, title, frontmatter_json, body FROM notes WHERE rel_path IN ({placeholders})", batch
+            ):
+                try:
+                    fm = json.loads(row["frontmatter_json"] or "{}")
+                except json.JSONDecodeError:
+                    fm = {}
+                desc = note_description(fm if isinstance(fm, dict) else {}) or first_meaningful_sentence(
+                    "\n".join(_scrub_secret_lines(row["body"]))
+                )
+                out[row["rel_path"]] = {"title": _safe_meta(row["title"]), "description": _safe_meta(desc)}
+    return out
+
+
+def closest_notes(
+    vault: str | Path,
+    name: str,
+    *,
+    project: str | None = None,
+    all_projects: bool = False,
+    limit: int = 3,
+) -> list[dict[str, str]]:
+    """B7: in-scope notes whose title or file name is closest to *name* (for "note not found" hints)."""
+    vault_root = validate_vault_root(vault)
+    db_path = index_db_path(vault_root)
+    if not db_path.is_file():
+        sync_vault(vault_root)
+    stem = posixpath.basename(str(name or "").replace("\\", "/"))
+    stem = stem[:-3] if stem.lower().endswith(".md") else stem
+    target = _norm_title_cmp(stem.replace("-", " ").replace("_", " "))
+    if not target:
+        return []
+    project_norm = normalize_turkish(project) if project else ""
+    scored: list[tuple[float, str, str]] = []
+    with closing(_connect(db_path)) as conn:
+        _ensure_schema(conn, vault_root)
+        for row in conn.execute(
+            "SELECT rel_path, title, project, visibility, validity, frontmatter_json FROM notes"
+        ):
+            if not _row_in_scope(row, project_norm=project_norm, all_projects=all_projects):
+                continue
+            rel = row["rel_path"]
+            file_stem = posixpath.basename(rel)[:-3].replace("-", " ").replace("_", " ")
+            best = 0.0
+            for cand in (row["title"] or "", file_stem):
+                norm = _norm_title_cmp(cand)
+                if norm:
+                    best = max(best, SequenceMatcher(None, target, norm).ratio())
+            if best > 0.0:
+                scored.append((best, rel, _safe_meta(row["title"])))
+    scored.sort(key=lambda item: (-item[0], item[1]))
+    return [{"rel_path": rel, "title": title} for _, rel, title in scored[: max(0, limit)]]

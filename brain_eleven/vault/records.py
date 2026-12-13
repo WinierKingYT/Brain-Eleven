@@ -21,7 +21,7 @@ import unicodedata
 from brain_eleven.runtime.capture_safety import contains_any_secret
 from brain_eleven.runtime.secret_check import contains_secret
 
-from .frontmatter import parse_note, resolve_trace_id
+from .frontmatter import parse_note, resolve_trace_id, validate_description
 from .paths import is_safe_vault_file, state_dir_for_vault, validate_vault_root
 from .search_text import normalize_turkish
 from .writer import (
@@ -172,6 +172,7 @@ def write_receipt(
     client: str = "claude",
     event_id: str | None = None,
     trace_id: str | None = None,
+    description: str = "",
 ) -> dict[str, Any]:
     """Create an idempotent Markdown receipt in ``Sonuçlar/`` and append to ``Günlük/``."""
     vault_root = validate_vault_root(vault)
@@ -187,6 +188,9 @@ def write_receipt(
     if clean_event_id:
         validate_note_content_safe(clean_event_id)
     clean_trace_id = resolve_trace_id(trace_id)
+    clean_desc = validate_description(description)
+    if clean_desc:
+        validate_note_content_safe(clean_desc)
     clean_sources = _clean_sources(sources)
     clean_project = (project or "").strip()
 
@@ -258,6 +262,8 @@ def write_receipt(
         fm["trace_id"] = clean_trace_id
     if clean_next:
         fm["next"] = clean_next
+    if clean_desc:
+        fm["description"] = clean_desc
 
     body_lines = [f"# İş Sonucu ({clean_project or 'Genel'})", "", clean_summary]
     if clean_next:
@@ -349,6 +355,7 @@ def write_learning(
     log_daily: bool = True,
     domain: str = "",
     review_at: str = "",
+    description: str = "",
 ) -> dict[str, Any]:
     """Record an immature learning note under ``Bilgi/Kavramlar/`` (or ``Bilgi/<domain>/``).
 
@@ -356,6 +363,9 @@ def write_learning(
     gets ``date`` / ``review_at`` frontmatter, and ``source`` is required.
     """
     vault_root = validate_vault_root(vault)
+    clean_desc = validate_description(description)
+    if clean_desc:
+        validate_note_content_safe(clean_desc)
     clean_domain = _clean_domain(domain, vault_root)
     clean_review = (review_at or "").strip()
     if clean_domain and not (source or "").strip():
@@ -476,6 +486,8 @@ def write_learning(
                 fm["mined_from"] = clean_mined
             if clean_trace_id:
                 fm["trace_id"] = clean_trace_id
+            if clean_desc:
+                fm["description"] = clean_desc
             body = f"# {clean_title}\n\n{clean_content}\n"
             if source:
                 body += f"\n- Kaynak: {source}\n"

@@ -350,6 +350,54 @@ def extract_title(rel_path: str, frontmatter: dict[str, Any], body: str) -> str:
     return Path(rel_path).stem
 
 
+DESCRIPTION_MAX_CHARS = 160
+_HEADING_OR_RULE = re.compile(r"^\s*(#{1,6}\s|[-*_]{3,}\s*$|>|\||<!--)")
+_LIST_MARK = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?")
+
+
+def validate_description(value: Any) -> str:
+    """B7: one-line note description, at most ``DESCRIPTION_MAX_CHARS`` characters (empty allowed)."""
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        raise ValueError("description must be a string")
+    clean = value.strip()
+    if "\n" in clean or "\r" in clean:
+        raise ValueError("description must be a single line")
+    if len(clean) > DESCRIPTION_MAX_CHARS:
+        raise ValueError(f"description is {len(clean)} characters; max {DESCRIPTION_MAX_CHARS}")
+    return clean
+
+
+def note_description(frontmatter: dict[str, Any] | None) -> str:
+    """Return the frontmatter ``description`` as one clean line (hand-edited notes are trimmed, never rejected)."""
+    raw = (frontmatter or {}).get("description")
+    if not isinstance(raw, str):
+        return ""
+    line = " ".join(raw.split())
+    if len(line) > DESCRIPTION_MAX_CHARS:
+        line = line[: DESCRIPTION_MAX_CHARS - 1].rstrip() + "…"
+    return line
+
+
+def first_meaningful_sentence(body: str, max_chars: int = DESCRIPTION_MAX_CHARS) -> str:
+    """First prose line of *body* (no headings, code, tables, quotes), cut at the first sentence end."""
+    cleaned = _FENCED_CODE.sub("", _strip_bom_and_crlf(body or ""))
+    for raw in cleaned.split("\n"):
+        if not raw.strip() or _HEADING_OR_RULE.match(raw):
+            continue
+        line = " ".join(_LIST_MARK.sub("", raw).split())
+        if len(line) < 3:
+            continue
+        match = re.search(r"[.!?](\s|$)", line)
+        if match:
+            line = line[: match.end()].strip()
+        if len(line) > max_chars:
+            line = line[: max_chars - 1].rstrip() + "…"
+        return line
+    return ""
+
+
 def validate_trace_id(value: str) -> str:
     """Validate and normalize a ``tr-<YYYYMMDD>-<8 hex>`` orchestration trace id."""
     if not isinstance(value, str):

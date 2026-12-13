@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 from typing import Any
 
-from .frontmatter import parse_note
+from .frontmatter import note_description, parse_note, validate_description
 from .index import sync_vault
 from .paths import is_safe_vault_file, validate_vault_root
 from .search_text import normalize_turkish
@@ -63,6 +63,7 @@ def standard_init(
     project: str = "",
     tags: list[str] | None = None,
     paths: list[str] | None = None,
+    description: str = "",
 ) -> dict[str, Any]:
     """Create a standard folder (`Kart.md`, `Denemeler.md`, `Araçlar/`) under Bilgi/Standartlar/.
 
@@ -76,6 +77,9 @@ def standard_init(
     clean_summary = _require_str(summary, "summary")
     clean_project = _require_str(project, "project")
     clean_tags = [_single_line(_require_str(t, "tag")) for t in (tags or []) if isinstance(t, str) and t.strip()]
+    clean_desc = validate_description(description)
+    if clean_desc:
+        validate_note_content_safe(clean_desc)
     clean_paths = [validate_rule_path_pattern(p) for p in (paths or []) if isinstance(p, str) and p.strip()]
 
     for piece in (clean_name, clean_domain, clean_ref, clean_summary, clean_project, *clean_tags):
@@ -132,6 +136,8 @@ def standard_init(
         card_fm["tags"] = clean_tags
     if clean_paths:
         card_fm["paths"] = clean_paths
+    if clean_desc:
+        card_fm["description"] = clean_desc
 
     trials_body = f"# Denemeler: {clean_name}\n\n"
     trials_fm: dict[str, Any] = {
@@ -236,6 +242,7 @@ def standard_list(vault: str | Path) -> dict[str, Any]:
                 "trials_count": trial_count,
                 "tools_count": tools_count,
                 "paths": path_list,
+                "description": note_description(fm),
             }
         )
 
