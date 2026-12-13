@@ -62,8 +62,12 @@ def standard_init(
     summary: str = "",
     project: str = "",
     tags: list[str] | None = None,
+    paths: list[str] | None = None,
 ) -> dict[str, Any]:
-    """Create a standard folder (`Kart.md`, `Denemeler.md`, `Araçlar/`) under Bilgi/Standartlar/."""
+    """Create a standard folder (`Kart.md`, `Denemeler.md`, `Araçlar/`) under Bilgi/Standartlar/.
+
+    *paths* (B5): optional glob patterns (e.g. ``**/*.blend``) for ``standard-rules`` path-scoped rule files.
+    """
     clean_name = _require_str(name, "name")
     if not clean_name:
         raise ValueError("Standard name cannot be empty")
@@ -72,6 +76,7 @@ def standard_init(
     clean_summary = _require_str(summary, "summary")
     clean_project = _require_str(project, "project")
     clean_tags = [_single_line(_require_str(t, "tag")) for t in (tags or []) if isinstance(t, str) and t.strip()]
+    clean_paths = [validate_rule_path_pattern(p) for p in (paths or []) if isinstance(p, str) and p.strip()]
 
     for piece in (clean_name, clean_domain, clean_ref, clean_summary, clean_project, *clean_tags):
         if piece:
@@ -125,6 +130,8 @@ def standard_init(
         card_fm["project"] = clean_project
     if clean_tags:
         card_fm["tags"] = clean_tags
+    if clean_paths:
+        card_fm["paths"] = clean_paths
 
     trials_body = f"# Denemeler: {clean_name}\n\n"
     trials_fm: dict[str, Any] = {
@@ -213,6 +220,7 @@ def standard_list(vault: str | Path) -> dict[str, Any]:
             tag_list = [raw_tags.strip()]
         else:
             tag_list = []
+        path_list = _rule_paths_from_fm(fm.get("paths"))
 
         standards.append(
             {
@@ -227,6 +235,7 @@ def standard_list(vault: str | Path) -> dict[str, Any]:
                 "trials_path": f"Bilgi/Standartlar/{entry.name}/Denemeler.md",
                 "trials_count": trial_count,
                 "tools_count": tools_count,
+                "paths": path_list,
             }
         )
 
@@ -530,3 +539,231 @@ def standard_load(
         loaded.append(res)
     text = "\n\n".join(r["text"] for r in loaded if r["text"])
     return {"status": "OK" if text else "EMPTY", "count": sum(1 for r in loaded if r["text"]), "standards": loaded, "text": text}
+
+
+# --- B5: path-scoped Claude Code rule files and the AGENTS.md fallback block --------------------------
+
+RULES_START = "<!-- b11-rules:start -->"
+RULES_END = "<!-- b11-rules:end -->"
+AGENTS_START = "<!-- b11-agents:start -->"
+AGENTS_END = "<!-- b11-agents:end -->"
+RULES_EXCLUDE_LINE = ".claude/rules/brain-*.md"
+AGENTS_MAX_LINES = 15
+RULE_ESSENCE_CHARS = DEFAULT_ESSENCE_CHARS
+_RULE_PATTERN_RE = re.compile(r"^[A-Za-z0-9_\-./*?\[\]{},!@ +]+$")
+
+
+def validate_rule_path_pattern(pattern: str) -> str:
+    """A relative glob for a rule's ``paths:`` list (no newline, quote, absolute path or ``..``)."""
+    value = _require_str(pattern, "paths").strip()
+    if not value or len(value) > 200 or not _RULE_PATTERN_RE.match(value):
+        raise ValueError(f"Invalid rule path pattern: {pattern!r}")
+    if value.startswith("/") or re.match(r"^[A-Za-z]:", value) or ".." in value.split("/"):
+        raise ValueError(f"Rule path pattern must be relative to the project: {pattern!r}")
+    return value
+
+
+def _rule_paths_from_fm(raw: Any) -> list[str]:
+    values = raw if isinstance(raw, list) else ([raw] if isinstance(raw, str) else [])
+    out: list[str] = []
+    for value in values:
+        try:
+            clean = validate_rule_path_pattern(str(value))
+        except ValueError:
+            continue
+        if clean not in out:
+            out.append(clean)
+    return out
+
+
+def rule_file_name(slug: str) -> str:
+    return f"brain-{slug}.md"
+
+
+def _render_rule_file(paths: list[str], essence: str, existing: str | None) -> str:
+    """Brain owns the frontmatter (``paths:``) and the marked block; owner text outside the markers stays."""
+    fm = "---\npaths:\n" + "".join(f'  - "{p}"\n' for p in paths) + "---\n"
+    block = f"{RULES_START}\n{essence.rstrip()}\n{RULES_END}"
+    if existing is None:
+        return f"{fm}{block}\n"
+    body = existing
+    if body.startswith("---"):
+        end = body.find("\n---", 3)
+        if end != -1:
+            nl = body.find("\n", end + 4)
+            body = body[nl + 1 :] if nl != -1 else ""
+    start_i = body.find(RULES_START)
+    end_i = body.find(RULES_END, start_i + len(RULES_START)) if start_i != -1 else -1
+    if start_i != -1 and end_i != -1:
+        body = body[:start_i] + block + body[end_i + len(RULES_END) :]
+    else:
+        body = block + "\n" + (("\n" + body.lstrip("\n")) if body.strip() else "")
+    if not body.endswith("\n"):
+        body += "\n"
+    return fm + body
+
+
+def _project_dir_checked(vault_root: Path, project_dir: str | Path) -> Path:
+    root = Path(project_dir).expanduser()
+    if not root.is_dir():
+        raise ValueError(f"Project directory not found: {project_dir}")
+    root = root.resolve()
+    if root == vault_root or vault_root in root.parents or root in vault_root.parents:
+        raise ValueError("Project directory must be outside the vault (and not contain it)")
+    return root
+
+
+def _inside(root: Path, target: Path) -> bool:
+    try:
+        target.resolve().relative_to(root)
+        return True
+    except (OSError, ValueError):
+        return False
+
+
+def _git_exclude_path(project_root: Path) -> Path | None:
+    git_dir = project_root / ".git"
+    if git_dir.is_dir() and not git_dir.is_symlink():
+        return git_dir / "info" / "exclude"
+    return None
+
+
+def _ensure_git_exclude(project_root: Path, *, write: bool) -> str:
+    """Status of the ``.claude/rules/brain-*.md`` line in ``.git/info/exclude`` (never touches .gitignore)."""
+    path = _git_exclude_path(project_root)
+    if path is None:
+        return "no_git_dir"
+    try:
+        current = path.read_text(encoding="utf-8") if path.is_file() else ""
+    except (OSError, UnicodeDecodeError):
+        return "unreadable"
+    if any(line.strip() == RULES_EXCLUDE_LINE for line in current.splitlines()):
+        return "present"
+    if not write:
+        return "missing"
+    if not _inside(project_root, path.parent if path.parent.exists() else project_root / ".git"):
+        return "unsafe"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    sep = "" if (not current or current.endswith("\n")) else "\n"
+    path.write_text(current + sep + RULES_EXCLUDE_LINE + "\n", encoding="utf-8")
+    return "added"
+
+
+def _project_standards(vault_root: Path, project: str | None, project_tags: Any = None) -> list[dict[str, Any]]:
+    return matching_standards(vault_root, project, project_tags=project_tags)
+
+
+def agents_block(vault: str | Path, project: str, *, project_tags: Any = None) -> str:
+    """At most ``AGENTS_MAX_LINES`` lines for a project's AGENTS.md (Codex fallback when hooks are off).
+
+    Lists each matching standard's Kontrol Listesi, its full-card path and the ``brain_standard_load`` tool.
+    Printed only; never written to a file.
+    """
+    vault_root = validate_vault_root(vault)
+    matched = _project_standards(vault_root, project, project_tags)
+    if not matched:
+        return ""
+    lines = [AGENTS_START, f"## Brain standartları ({project})"]
+    tail = [
+        "Tam kart için MCP `brain_standard_load` (slug ya da proje) veya `note-read <kart yolu>`.",
+        AGENTS_END,
+    ]
+    budget = AGENTS_MAX_LINES - len(lines) - len(tail)
+    for item in matched:
+        slug = _slug(str(item.get("slug") or ""))
+        if not slug or budget < 2:
+            break
+        try:
+            note = note_read(vault_root, _card_rel(slug))
+        except Exception:
+            continue
+        sections = _split_card_sections(str(note.get("body") or ""))
+        checks = _section_items(sections.get(normalize_turkish("Kontrol Listesi"), []))
+        title = str(item.get("title") or slug).replace("Standart: ", "", 1)
+        lines.append(f"### {_single_line(title)} — {_card_rel(slug)}")
+        budget -= 1
+        for check in checks:
+            if budget <= (1 if item is not matched[-1] else 0):
+                break
+            first = _single_line(check.splitlines()[0])[:160]
+            lines.append(first if first.startswith("-") else f"- {first}")
+            budget -= 1
+    return "\n".join(lines + tail)
+
+
+def standard_rules(
+    vault: str | Path,
+    project_dir: str | Path,
+    *,
+    project: str | None = None,
+    dry_run: bool = False,
+    exclude: bool = False,
+) -> dict[str, Any]:
+    """Write ``<project_dir>/.claude/rules/brain-<slug>.md`` for each matching standard that has ``paths``.
+
+    Writes only when called explicitly (never from hooks or install). Unchanged files are left untouched.
+    """
+    from .hooks import resolve_project_label
+
+    vault_root = validate_vault_root(vault)
+    root = _project_dir_checked(vault_root, project_dir)
+    proj = (project or "").strip() or resolve_project_label(vault_root, str(root))
+    if not proj:
+        raise ValueError("Project not resolved; pass --project or enroll the project directory")
+    rules_dir = root / ".claude" / "rules"
+    for part in (root / ".claude", rules_dir):
+        if part.is_symlink() or (part.exists() and not part.is_dir()):
+            raise ValueError(f"Unsafe rules directory: {part}")
+
+    files: list[dict[str, Any]] = []
+    skipped: list[dict[str, str]] = []
+    for item in _project_standards(vault_root, proj):
+        slug = _slug(str(item.get("slug") or ""))
+        paths = list(item.get("paths") or [])
+        if not paths:
+            skipped.append({"slug": slug, "reason": "no_paths"})
+            continue
+        ess = standard_essence(vault_root, slug, max_chars=RULE_ESSENCE_CHARS)
+        if ess.get("status") != "OK" or not ess.get("text"):
+            skipped.append({"slug": slug, "reason": "empty_essence"})
+            continue
+        target = rules_dir / rule_file_name(slug)
+        if target.is_symlink() or (target.exists() and not target.is_file()):
+            skipped.append({"slug": slug, "reason": "unsafe_target"})
+            continue
+        existing = None
+        if target.is_file():
+            try:
+                existing = target.read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError):
+                skipped.append({"slug": slug, "reason": "unreadable_target"})
+                continue
+        text = _render_rule_file(paths, ess["text"], existing)
+        if existing == text:
+            status = "unchanged"
+        else:
+            status = ("would_create" if existing is None else "would_update") if dry_run else (
+                "created" if existing is None else "updated"
+            )
+            if not dry_run:
+                rules_dir.mkdir(parents=True, exist_ok=True)
+                if not _inside(root, rules_dir):
+                    raise ValueError("Rules directory escapes the project directory")
+                tmp = target.with_name(target.name + ".tmp")
+                tmp.write_text(text, encoding="utf-8")
+                tmp.replace(target)
+        files.append({"slug": slug, "path": str(target), "paths": paths, "status": status, "chars": len(text)})
+
+    exclude_status = _ensure_git_exclude(root, write=exclude and not dry_run and bool(files))
+    out: dict[str, Any] = {
+        "status": "OK",
+        "project": proj,
+        "project_dir": str(root),
+        "dry_run": dry_run,
+        "files": files,
+        "skipped": skipped,
+        "git_exclude": exclude_status,
+    }
+    if exclude_status == "missing":
+        out["advice"] = f"Kural dosyaları commit'lenmesin: `--exclude` ile .git/info/exclude'a `{RULES_EXCLUDE_LINE}` ekle."
+    return out

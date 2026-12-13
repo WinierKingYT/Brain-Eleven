@@ -53,18 +53,23 @@ def _build_contract_payload() -> dict[str, object]:
             {
                 "name": "standard-init",
                 "args": ["<name>"],
-                "flags": ["--domain", "--reference", "--summary", "--project", "--tag"],
+                "flags": ["--domain", "--reference", "--summary", "--project", "--tag", "--paths"],
             },
             {
                 "name": "standard-list",
                 "flags": ["--json"],
-                "fields": ["slug", "title", "domain", "project", "tags", "card_path", "trials_path"],
+                "fields": ["slug", "title", "domain", "project", "tags", "card_path", "trials_path", "paths"],
             },
             {
                 "name": "standard-load",
                 "args": ["[<slug>]"],
                 "flags": ["--project", "--tag", "--max-chars", "--json"],
                 "fields": ["slug", "title", "card_path", "chars", "text"],
+            },
+            {
+                "name": "standard-rules",
+                "flags": ["--project-dir", "--project", "--dry-run", "--exclude", "--format", "--json"],
+                "formats": ["rules", "agents"],
             },
             {
                 "name": "standard-record",
@@ -383,6 +388,9 @@ def main(argv: list[str] | None = None) -> int:
     si_cmd.add_argument("--summary", default="")
     si_cmd.add_argument("--project", default="")
     si_cmd.add_argument("--tag", action="append", dest="tags", default=[])
+    si_cmd.add_argument(
+        "--paths", action="append", dest="paths", default=[], help="glob for path-scoped rules (repeatable), e.g. **/*.blend"
+    )
 
     sl_cmd = sub.add_parser("standard-list", help="list standards under Bilgi/Standartlar/")
     sl_cmd.add_argument("--json", action="store_true")
@@ -396,6 +404,17 @@ def main(argv: list[str] | None = None) -> int:
     sload_cmd.add_argument("--tag", action="append", default=None, help="extra tag to match (repeatable)")
     sload_cmd.add_argument("--max-chars", dest="max_chars", type=int, default=2000)
     sload_cmd.add_argument("--json", action="store_true")
+
+    srules_cmd = sub.add_parser(
+        "standard-rules",
+        help="write .claude/rules/brain-<slug>.md for the project's standards with paths, or print an AGENTS.md block",
+    )
+    srules_cmd.add_argument("--project-dir", dest="project_dir", required=True)
+    srules_cmd.add_argument("--project", default=None)
+    srules_cmd.add_argument("--dry-run", dest="dry_run", action="store_true")
+    srules_cmd.add_argument("--exclude", action="store_true", help="add .claude/rules/brain-*.md to .git/info/exclude")
+    srules_cmd.add_argument("--format", dest="fmt", choices=["rules", "agents"], default="rules")
+    srules_cmd.add_argument("--json", action="store_true")
 
     st_cmd = sub.add_parser("stale", help="list Bilgi notes whose review_at is before today")
     st_cmd.add_argument("--domain", default="")
@@ -846,6 +865,7 @@ def main(argv: list[str] | None = None) -> int:
                     summary=args.summary,
                     project=args.project,
                     tags=args.tags or None,
+                    paths=args.paths or None,
                 )
             elif args.command == "standard-list":
                 from .vault import standard_list
@@ -865,6 +885,26 @@ def main(argv: list[str] | None = None) -> int:
                 if not args.json:
                     print((result["text"] or "(eşleşen standart özü yok)").rstrip())
                     return 0
+            elif args.command == "standard-rules":
+                if args.fmt == "agents":
+                    from .vault import agents_block
+                    from .vault.hooks import resolve_project_label
+
+                    proj = args.project or resolve_project_label(vault, str(Path(args.project_dir).expanduser().resolve()))
+                    if not proj:
+                        raise ValueError("Project not resolved; pass --project or enroll the project directory")
+                    text = agents_block(vault, proj)
+                    if args.json:
+                        result = {"status": "OK", "project": proj, "format": "agents", "lines": len(text.splitlines()), "text": text}
+                    else:
+                        print(text or "(eşleşen standart yok)")
+                        return 0
+                else:
+                    from .vault import standard_rules
+
+                    result = standard_rules(
+                        vault, args.project_dir, project=args.project, dry_run=args.dry_run, exclude=args.exclude
+                    )
             elif args.command == "standard-record":
                 from .vault import standard_record
 
