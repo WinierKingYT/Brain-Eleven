@@ -9,7 +9,6 @@ import time
 import pytest
 
 from brain_eleven.__main__ import main
-from brain_eleven.projects.registry import ProjectRegistry
 from brain_eleven.runtime.install import SKILLS, render_skill
 from brain_eleven.runtime.retrieval_eval import (
     check_retrieval_gate,
@@ -25,7 +24,6 @@ from brain_eleven.vault import (
     mine_prepare,
     mine_report,
     note_create,
-    note_edit,
     note_read,
     parse_transcript_jsonl,
     state_dir_for_vault,

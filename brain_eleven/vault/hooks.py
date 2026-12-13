@@ -7,12 +7,14 @@ PreCompact reminder + fallback backup card, and one-time Stop receipt nudge.
 
 from __future__ import annotations
 
+from contextlib import closing
 from datetime import datetime, timezone
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
+import sqlite3
 import subprocess
 import threading
 import time
@@ -26,7 +28,7 @@ from brain_eleven.runtime.secret_check import contains_secret
 
 from .compact import _split_sections, companion_compact
 from .frontmatter import parse_note
-from .index import HOOK_SYNC_INTERVAL_S, build_match_excerpt, search_notes, sync_vault, sync_vault_if_needed
+from .index import HOOK_SYNC_INTERVAL_S, build_match_excerpt, index_db_path, search_notes, sync_vault, sync_vault_if_needed
 from .paths import is_safe_vault_file, state_dir_for_vault, validate_vault_root
 from .search_text import meaningful_tokens, normalize_turkish
 from .standard_usage import record_usage, rule_file_slug, standard_slug_from_rel
@@ -37,6 +39,8 @@ MAX_SESSION_START_CHARS = 9500
 MAX_PROMPT_CHARS = 3500
 # Minimum keyword score for a UserPromptSubmit hit (scale depends on index.TERM_SCORING).
 HOOK_MIN_SCORE = 1.2
+# B15: SessionStart/SubagentStart find model cards through the index instead of reading every note.
+MODEL_CARDS_FROM_INDEX = True
 MAX_SUBAGENT_CHARS = 2500
 # B12: Codex replaces a hook message above ~2,500 tokens with a file preview; stay below with a margin
 # (tahmin). Measured with the conservative UTF-8 estimator: ceil(bytes / 3) + 1 tokens.
@@ -300,11 +304,76 @@ def _find_project_main_note(vault_root: Path, project: str | None) -> dict[str, 
     return None
 
 
+def _walk_order_key(rel_path: str) -> list[tuple[int, str]]:
+    """Sort key matching a sorted ``os.walk``: a folder's files come before its subfolders."""
+    parts = rel_path.split("/")
+    return [(1, p) for p in parts[:-1]] + [(0, parts[-1])]
+
+
+def _model_card_candidates(vault_root: Path) -> list[str] | None:
+    """B15: rel paths that may be model cards, read from the index; ``None`` when the index is unusable.
+
+    A superset: the final check is still made on the file itself, so the index only saves reading every note.
+    """
+    db_path = index_db_path(vault_root)
+    if not db_path.is_file():
+        return None
+    try:
+        with closing(sqlite3.connect(f"file:{db_path.as_posix()}?mode=ro", uri=True, timeout=2.0)) as conn:
+            rows = conn.execute(
+                "SELECT rel_path FROM notes WHERE LOWER(COALESCE(note_type, '')) = 'model_card' "
+                "OR norm_title LIKE '%model karnesi%'"
+            ).fetchall()
+    except sqlite3.Error:
+        return None
+    out = []
+    for (rel,) in rows:
+        rel = str(rel)
+        if _is_archive_rel(rel) or any(part.startswith(".") for part in rel.split("/")):
+            continue
+        out.append(rel)
+    return sorted(out, key=_walk_order_key)
+
+
+def _model_card_from_note(note: dict[str, Any], proj_fold: str) -> str | None:
+    fm = note["fm"]
+    note_type = str(fm.get("type") or "").strip().lower()
+    topic = str(fm.get("topic") or "").strip()
+    title = str(fm.get("title") or "").strip()
+    is_card = (
+        note_type == "model_card"
+        or normalize_turkish(topic).startswith("model karnesi")
+        or normalize_turkish(title).startswith("model karnesi")
+    )
+    if not is_card:
+        return None
+    note_proj = str(fm.get("project") or "").strip()
+    if note_proj and (not proj_fold or normalize_turkish(note_proj) != proj_fold):
+        return None
+    return _scrub_text(note["body"]) or None
+
+
 def _collect_model_cards(vault_root: Path, project: str | None, max_chars: int = 800) -> tuple[str, dict[str, str]]:
     """Collect active ``Model karnesi`` notes (global or matching project)."""
     cards: list[tuple[str, str]] = []
     injected: dict[str, str] = {}
     proj_fold = normalize_turkish(project) if project else ""
+
+    # B15: the index names the few candidate notes, so SessionStart/SubagentStart don't read the whole vault.
+    candidates = _model_card_candidates(vault_root) if MODEL_CARDS_FROM_INDEX else None
+    if candidates is not None:
+        for rel in candidates:
+            note = _read_public_note(vault_root, rel)
+            if note is None:
+                continue
+            body = _model_card_from_note(note, proj_fold)
+            if body:
+                cards.append((rel, body))
+                injected[rel] = note["sha256"]
+        if not cards:
+            return "", {}
+        text = _fit_text("## MODEL KARNESİ\n" + "\n\n".join(t for _, t in cards), max_chars)
+        return text, injected
 
     for dirpath, dirnames, filenames in os.walk(vault_root, followlinks=False):
         current = Path(dirpath)
@@ -1313,6 +1382,12 @@ def dispatch_hook(vault: str | Path, client: str, event: str, payload: dict[str,
     if status == "OK" and event in ("SessionStart", "SubagentStart", "UserPromptSubmit"):
         _record_injected_standards(vault, clean_client, event, payload, result)
 
+    latency_ms = round((time.perf_counter() - started) * 1000, 2)
+    if status != "IGNORED":
+        from .hook_events import record_hook_event
+
+        record_hook_event(vault, client=clean_client, event=event, status=status, latency_ms=latency_ms, result=result)
+
     try:
         state_dir = state_dir_for_vault(vault)
         last = {
@@ -1321,7 +1396,7 @@ def dispatch_hook(vault: str | Path, client: str, event: str, payload: dict[str,
             "event": event,
             "status": status,
             "error": error_name,
-            "latency_ms": round((time.perf_counter() - started) * 1000, 2),
+            "latency_ms": latency_ms,
         }
         _atomic_write_json(state_dir / "last-hook.json", last)
         # B12: last run per client, so doctor can tell whether Codex hooks ever ran (trust given in /hooks).
