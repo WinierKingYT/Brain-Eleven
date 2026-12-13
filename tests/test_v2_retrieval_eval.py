@@ -320,7 +320,7 @@ def test_b1_standard_gate_runs_on_copies_without_touching_fixture(capsys):
         # B3: session start gives the card essence; ai-tv (4 cases, one standard) always gets it
         assert scen["session_start"]["content_hits"] >= 4
         assert scen["any"]["content_hits"] >= 7
-        assert scen["user_prompt"]["false_injections"] <= 1
+        assert scen["user_prompt"]["false_injections"] <= 1, scen["user_prompt"]["false_injection_cases"]
     assert std["scenarios"]["full"]["session_start_chars_max"] > std["scenarios"]["empty"]["session_start_chars_max"]
 
     after = sorted((p.relative_to(fixture).as_posix(), p.stat().st_mtime_ns) for p in fixture.rglob("*") if p.is_file())

@@ -149,13 +149,15 @@ def _score_scenario(vault_root: Path, cases: list[dict[str, Any]]) -> dict[str, 
             tf = _fold(text)
             content = sorted(s for s, m in markers.items() if _has_content(tf, m))
             names = sorted(s for s, m in markers.items() if _has_name(tf, m))
-            std_text = "\n".join(_standard_lines(text, markers))
+            std_lines = _standard_lines(text, markers)
+            std_text = "\n".join(std_lines)
             entry["doors"][door] = {
                 "content": content,
                 "names": names,
                 "std_chars": len(std_text),
                 "std_tokens": estimator.estimate(std_text).count if std_text else 0,
                 "total_chars": len(text),
+                "std_lines": [ln[:160] for ln in std_lines[:3]],
             }
         per_case.append(entry)
 
@@ -187,6 +189,17 @@ def _score_scenario(vault_root: Path, cases: list[dict[str, Any]]) -> dict[str, 
             "wrong_standard_content": wrong,
             "nonmatching_cases": len(nonmatching),
             "false_injections": false_inj,
+            # which non-matching cases leaked a standard (ids + standards), to diagnose flaky runs
+            "false_injection_cases": [
+                {
+                    "id": c["id"],
+                    "content": c["doors"][door]["content"],
+                    "names": c["doors"][door]["names"],
+                    "lines": c["doors"][door]["std_lines"],
+                }
+                for c in nonmatching
+                if c["doors"][door]["content"] or c["doors"][door]["names"]
+            ],
             "false_content": false_content,
             "std_chars_mean": round(statistics.mean(std_chars), 2) if std_chars else 0.0,
             "std_chars_mean_when_injected": round(statistics.mean(injected_chars), 2) if injected_chars else 0.0,
