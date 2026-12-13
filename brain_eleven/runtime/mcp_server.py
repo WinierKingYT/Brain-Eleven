@@ -25,6 +25,7 @@ from brain_eleven.vault import (
 from brain_eleven.vault.index import _norm_rel_fold
 from brain_eleven.vault.paths import resolve_vault_note, validate_vault_root
 from brain_eleven.vault.search_text import normalize_turkish
+from brain_eleven.vault.standard_usage import record_usage, standard_slug_from_rel, usage_source
 
 SUPPORTED_PROTOCOL_VERSIONS: tuple[str, ...] = (
     "2025-11-25",
@@ -292,6 +293,16 @@ class BrainMcpServer:
             clean_rel = self._assert_path_in_scope(str(args.get("path") or ""), for_read=True)
             note = note_read(self.vault_root, clean_rel)
             self._assert_path_in_scope(clean_rel, frontmatter=note["frontmatter"], for_read=True)
+            std_slug = standard_slug_from_rel(clean_rel)
+            if std_slug:
+                record_usage(
+                    self.vault_root,
+                    "read",
+                    std_slug,
+                    source=usage_source("mcp"),
+                    project=self.project,
+                    client=self.client,
+                )
             return note
 
         if name == "brain_links":

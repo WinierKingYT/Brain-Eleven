@@ -23,6 +23,7 @@ ALL_EVENTS = (
     "SessionEnd",
     "SubagentStart",
     *SKILL_EVENTS,
+    "InstructionsLoaded",
 )
 
 

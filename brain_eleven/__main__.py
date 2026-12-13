@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import sqlite3
 import sys
+from typing import Any
 
 from . import __version__
 from .runtime.cli_output import use_utf8_stdout
@@ -113,6 +114,25 @@ def _build_contract_payload() -> dict[str, object]:
         ],
     }
 
+
+
+def _record_standard_usage(vault: Any, event: str, rel_path: Any, *, slug: str | None = None, **extra: Any) -> None:
+    """B2: count a standard card read / trial from the CLI (fail-open, out of vault)."""
+    try:
+        from .vault.standard_usage import record_usage, standard_slug_from_rel, usage_source
+
+        clean_slug = slug or standard_slug_from_rel(str(rel_path) if rel_path else None)
+        if not clean_slug:
+            return
+        from .vault import resolve_project_label
+
+        try:
+            project = resolve_project_label(vault, os.getcwd())
+        except Exception:
+            project = None
+        record_usage(vault, event, clean_slug, source=usage_source("cli"), project=project, **extra)
+    except Exception:
+        pass
 
 def main(argv: list[str] | None = None) -> int:
     use_utf8_stdout()
@@ -508,6 +528,7 @@ def main(argv: list[str] | None = None) -> int:
                 from .vault import note_read
 
                 result = note_read(vault, args.path)
+                _record_standard_usage(vault, "read", result.get("path"))
             elif args.command == "note-create":
                 from .vault import note_create
 
@@ -818,6 +839,9 @@ def main(argv: list[str] | None = None) -> int:
                     tokens=args.tokens,
                     turns=args.turns,
                     diff_note=args.diff_note,
+                )
+                _record_standard_usage(
+                    vault, "recorded", None, slug=result.get("slug") or args.slug, mode=args.mode, outcome=args.outcome
                 )
             elif args.command == "mine":
                 from .vault import mine_apply, mine_prepare, mine_report

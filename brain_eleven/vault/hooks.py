@@ -29,6 +29,7 @@ from .frontmatter import parse_note
 from .index import HOOK_SYNC_INTERVAL_S, build_match_excerpt, search_notes, sync_vault, sync_vault_if_needed
 from .paths import is_safe_vault_file, state_dir_for_vault, validate_vault_root
 from .search_text import meaningful_tokens, normalize_turkish
+from .standard_usage import record_usage, rule_file_slug, standard_slug_from_rel
 from .standards import standard_list
 from .tasks import list_tasks
 
@@ -999,6 +1000,80 @@ def handle_skill_opened(vault: str | Path, event: str, payload: dict[str, Any]) 
     return {"hookSpecificOutput": {"hookEventName": event, "additionalContext": text}}
 
 
+_STD_POINTER_RE = re.compile(r"Standartlar \(([^)]*)\): note-read")
+_STD_LINK_RE = re.compile(r"\[\[(Bilgi/Standartlar/[^\]/]+/Kart)\]\]", re.IGNORECASE)
+
+
+def handle_instructions_loaded(vault: str | Path, payload: dict[str, Any], *, client: str = "claude") -> dict[str, Any]:
+    """B2: count a ``brain-<slug>.md`` rule file loaded by path glob. Never returns context."""
+    if payload.get("load_reason") != "path_glob_match":
+        return {}
+    slug = rule_file_slug(payload.get("file_path") if isinstance(payload.get("file_path"), str) else None)
+    if not slug:
+        return {}
+    vault_root = validate_vault_root(vault)
+    cwd = payload.get("cwd") if isinstance(payload.get("cwd"), str) else None
+    try:
+        project = resolve_project_label(vault_root, cwd)
+    except Exception:
+        project = None
+    record_usage(
+        vault_root,
+        "rule_loaded",
+        slug,
+        source="hook",
+        project=project,
+        session_id=payload.get("session_id"),
+        client=client,
+        hook_event="InstructionsLoaded",
+    )
+    return {}
+
+
+def _injected_standard_slugs(event: str, text: str) -> list[str]:
+    slugs: list[str] = []
+    if event in ("SessionStart", "SubagentStart"):
+        for m in _STD_POINTER_RE.finditer(text):
+            slugs.extend(s.strip() for s in m.group(1).split(",") if s.strip())
+    for m in _STD_LINK_RE.finditer(text):
+        slug = standard_slug_from_rel(m.group(1) + ".md")
+        if slug:
+            slugs.append(slug)
+    return list(dict.fromkeys(slugs))
+
+
+def _record_injected_standards(vault: str | Path, client: str, event: str, payload: dict[str, Any], result: dict[str, Any]) -> None:
+    """B2: log which standards survived into the final hook output (fail-open)."""
+    try:
+        hso = result.get("hookSpecificOutput") if isinstance(result, dict) else None
+        text = hso.get("additionalContext") if isinstance(hso, dict) else None
+        if not isinstance(text, str) or "Standartlar" not in text:
+            return
+        slugs = _injected_standard_slugs(event, text)
+        if not slugs:
+            return
+        vault_root = validate_vault_root(vault)
+        cwd = payload.get("cwd") if isinstance(payload.get("cwd"), str) else None
+        try:
+            project = resolve_project_label(vault_root, cwd)
+        except Exception:
+            project = None
+        for slug in slugs:
+            record_usage(
+                vault_root,
+                "injected",
+                slug,
+                source="hook",
+                project=project,
+                session_id=payload.get("session_id"),
+                client=client,
+                hook_event=event,
+                chars=len(text),
+            )
+    except Exception:
+        pass
+
+
 def dispatch_hook(vault: str | Path, client: str, event: str, payload: dict[str, Any]) -> dict[str, Any]:
     """Fail-open hook dispatcher for v2 vaults."""
     if os.environ.get("BRAIN_ELEVEN_MODE", "").strip().lower() == "orchestra":
@@ -1023,12 +1098,17 @@ def dispatch_hook(vault: str | Path, client: str, event: str, payload: dict[str,
             result = handle_subagent_start(vault, payload)
         elif event in ("PostToolUse", "UserPromptExpansion"):
             result = handle_skill_opened(vault, event, payload)
+        elif event == "InstructionsLoaded":
+            result = handle_instructions_loaded(vault, payload, client=clean_client)
         else:
             status = "IGNORED"
     except Exception as exc:
         status = "ERROR"
         error_name = type(exc).__name__
         result = {}
+
+    if status == "OK" and event in ("SessionStart", "SubagentStart", "UserPromptSubmit"):
+        _record_injected_standards(vault, clean_client, event, payload, result)
 
     try:
         state_dir = state_dir_for_vault(vault)

@@ -308,3 +308,21 @@ def test_g19_two_concurrent_mcp_servers_lose_no_updates(tmp_path):
     for i in range(15):
         assert f"M1-{i}" in lines
         assert f"M2-{i}" in lines
+
+
+def test_b2_mcp_note_read_counts_standard_card(tmp_path, monkeypatch):
+    from brain_eleven.runtime.mcp_server import BrainMcpServer
+    from brain_eleven.vault.standard_usage import read_usage
+
+    vault = tmp_path / "kasa"
+    init_vault(vault)
+    standard_init(vault, "React Kart", domain="frontend", project="ProjeWeb", tags=["frontend"])
+    server = BrainMcpServer(vault, project="ProjeWeb", client="codex")
+    server._call_tool("brain_note_read", {"path": "Bilgi/Standartlar/react-kart/Kart.md"})
+    rows = read_usage(vault)
+    assert len(rows) == 1
+    assert rows[0]["event"] == "read" and rows[0]["source"] == "mcp" and rows[0]["client"] == "codex"
+    assert rows[0]["project"] == "ProjeWeb"
+    monkeypatch.setenv("BRAIN_ELEVEN_MODE", "orchestra")
+    server._call_tool("brain_note_read", {"path": "Bilgi/Standartlar/react-kart/Kart.md"})
+    assert read_usage(vault)[-1]["source"] == "orchestra"
