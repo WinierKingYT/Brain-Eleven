@@ -104,6 +104,7 @@ def _build_contract_payload() -> dict[str, object]:
             },
             {"name": "sync", "flags": ["--force"]},
             {"name": "doctor", "flags": ["--home", "--fix", "--fix-tags"]},
+            {"name": "dream", "args": ["<prepare|apply>", "[<plan.json>]"], "flags": ["--project", "--days", "--budget"]},
             {
                 "name": "embed",
                 "args": ["<enable|disable|status|sync>"],
@@ -466,6 +467,16 @@ def main(argv: list[str] | None = None) -> int:
     mr_cmd = mine_sub.add_parser("report", help="list recent mined notes and pending queue count")
     mr_cmd.add_argument("--last", type=int, default=10)
     mr_cmd.add_argument("--json", action="store_true")
+
+    dream_cmd = sub.add_parser("dream", help="weekly tidy-up: prepare a review packet or apply an agent's plan")
+    dream_sub = dream_cmd.add_subparsers(dest="dream_action", required=True)
+    dp_cmd = dream_sub.add_parser("prepare", help="build the review packet (no model call)")
+    dp_cmd.add_argument("--project", default="")
+    dp_cmd.add_argument("--days", type=int, default=7)
+    dp_cmd.add_argument("--budget", type=int, default=6000)
+    da_cmd = dream_sub.add_parser("apply", help="validate and apply a tidy-up plan JSON")
+    da_cmd.add_argument("plan_file")
+    da_cmd.add_argument("--project", default="")
 
     embed_cmd = sub.add_parser("embed", help="manage optional local Ollama vector embeddings")
     embed_sub = embed_cmd.add_subparsers(dest="embed_action", required=True)
@@ -990,6 +1001,13 @@ def main(argv: list[str] | None = None) -> int:
                             lines.append(f"  - {n['rel_path']} ({n['author']}, geri bağlantı: {n['backlinks_count']})")
                         print("\n".join(lines))
                         return 0
+            elif args.command == "dream":
+                from .vault.dream import dream_apply, dream_prepare
+
+                if args.dream_action == "prepare":
+                    result = dream_prepare(vault, project=args.project, days=args.days, token_cap=args.budget)
+                else:
+                    result = dream_apply(vault, args.plan_file, project=args.project)
             elif args.command == "embed":
                 from .vault import disable_embeddings, enable_embeddings, get_embed_status, sync_embeddings
 

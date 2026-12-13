@@ -779,10 +779,18 @@ def _build_session_start_response(vault_root: Path, payload: dict[str, Any], *, 
         from .mining import session_start_mining_reminder
 
         mine_msg = session_start_mining_reminder(vault_root)
-        if mine_msg:
-            candidates.append((mine_msg, {}))
     except Exception:
-        pass
+        mine_msg = None
+    try:
+        from .dream import session_start_dream_reminder
+
+        dream_msg = session_start_dream_reminder(vault_root, project=clean_proj or "")
+    except Exception:
+        dream_msg = None
+    # B8: both reminders on the same day share one line.
+    reminder = " · ".join(m for m in (mine_msg, dream_msg) if m)
+    if reminder:
+        candidates.append((reminder, {}))
 
     kept_sections: list[str] = []
     injected = dict(sess.get("injected", {}))
