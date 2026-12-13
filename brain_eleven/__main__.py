@@ -76,7 +76,17 @@ def _build_contract_payload() -> dict[str, object]:
             {
                 "name": "standard-record",
                 "args": ["<slug>"],
-                "flags": ["--outcome", "--feedback", "--mode", "--tokens", "--turns", "--diff-note"],
+                "flags": [
+                    "--outcome",
+                    "--feedback",
+                    "--mode",
+                    "--tokens",
+                    "--turns",
+                    "--diff-note",
+                    "--source",
+                    "--supersedes",
+                    "--promote",
+                ],
             },
             {"name": "note-read", "args": ["<path>"]},
             {"name": "note-create", "args": ["<path>"], "flags": ["--content", "--frontmatter", "--new", "--description", "--yerine", "--dayanir"]},
@@ -443,12 +453,15 @@ def main(argv: list[str] | None = None) -> int:
 
     sr_cmd = sub.add_parser("standard-record", help="record a standard evaluation into Denemeler.md (and Kart.md)")
     sr_cmd.add_argument("slug")
-    sr_cmd.add_argument("--outcome", required=True)
+    sr_cmd.add_argument("--outcome", default="", help="trial result (required unless --promote)")
     sr_cmd.add_argument("--feedback", default="")
     sr_cmd.add_argument("--mode", choices=["with_card", "without_card"], default="with_card")
     sr_cmd.add_argument("--tokens", type=int, default=None)
     sr_cmd.add_argument("--turns", type=int, default=None)
     sr_cmd.add_argument("--diff-note", default="")
+    sr_cmd.add_argument("--source", default="", help="where the difference came from (card line: date · source · fark)")
+    sr_cmd.add_argument("--supersedes", type=int, default=None, help="move Öğrenilen Farklar item N to Denemeler.md")
+    sr_cmd.add_argument("--promote", type=int, default=None, help="move Aday Farklar item N from Denemeler.md to the card")
 
     mine_cmd = sub.add_parser("mine", help="prepare, apply, and report session mining jobs")
     mine_sub = mine_cmd.add_subparsers(dest="mine_action", required=True)
@@ -956,9 +969,15 @@ def main(argv: list[str] | None = None) -> int:
                     result = standard_rules(
                         vault, args.project_dir, project=args.project, dry_run=args.dry_run, exclude=args.exclude
                     )
+            elif args.command == "standard-record" and args.promote is not None:
+                from .vault.standards import standard_promote
+
+                result = standard_promote(vault, args.slug, args.promote)
             elif args.command == "standard-record":
                 from .vault import standard_record
 
+                if not args.outcome.strip():
+                    raise ValueError("--outcome is required (or use --promote)")
                 result = standard_record(
                     vault,
                     args.slug,
@@ -968,6 +987,8 @@ def main(argv: list[str] | None = None) -> int:
                     tokens=args.tokens,
                     turns=args.turns,
                     diff_note=args.diff_note,
+                    source=args.source,
+                    supersedes=args.supersedes,
                 )
                 _record_standard_usage(
                     vault, "recorded", None, slug=result.get("slug") or args.slug, mode=args.mode, outcome=args.outcome

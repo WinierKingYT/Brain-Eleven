@@ -1,0 +1,217 @@
+"""B10: six-section standard cards, dated learned differences, supersede/promote, technique mining, tools."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import re
+
+import pytest
+
+from brain_eleven.__main__ import main
+from brain_eleven.vault import enqueue_mining_job, init_vault, mine_apply, mine_prepare, note_read
+from brain_eleven.vault.standards import (
+    standard_essence,
+    standard_init,
+    standard_list,
+    standard_promote,
+    standard_record,
+)
+
+FIXTURES_DIR = Path(__file__).resolve().parent / "fixtures" / "mining"
+OLD_FOUR = ("Teknikler", "Kaçınılacaklar", "Öğrenilen Farklar", "Kontrol Listesi")
+
+OLD_CARD = """---
+title: "Standart: Eski"
+type: standard
+standard: eski
+---
+# Standart: Eski
+
+## Referans
+
+- ref.png
+
+## Teknikler
+
+- Eski teknik.
+
+## Kaçınılacaklar
+
+- Eski hata.
+
+## Kontrol Listesi
+
+- [ ] Eski madde.
+
+## Araçlar
+
+- Bir not.
+
+## Öğrenilen Farklar
+
+- (2026-11-01) Eski fark.
+"""
+
+
+@pytest.fixture(autouse=True)
+def isolated_state(tmp_path, monkeypatch):
+    monkeypatch.setenv("BRAIN_ELEVEN_STATE_DIR", str(tmp_path / "b11_state"))
+    monkeypatch.delenv("BRAIN_ELEVEN_DEFAULT_VAULT", raising=False)
+    monkeypatch.delenv("BRAIN_ELEVEN_MODE", raising=False)
+
+
+def _split_by_heading(body: str) -> dict[str, str]:
+    """What 11 Orchestration does: cut the card at `## ` headings and keep sections by name."""
+    out: dict[str, str] = {}
+    for chunk in re.split(r"^## ", body, flags=re.MULTILINE)[1:]:
+        name, _, rest = chunk.partition("\n")
+        out[name.strip()] = rest.strip()
+    return out
+
+
+def _vault(tmp_path):
+    vault = tmp_path / "kasa"
+    init_vault(vault)
+    return vault
+
+
+def test_new_card_has_six_sections_and_old_four_headings_split_the_same(tmp_path):
+    vault = _vault(tmp_path)
+    res = standard_init(vault, "Sahne Işığı", domain="render")
+    body = note_read(vault, res["card_path"])["body"]
+    for heading in ("Referans", "Teknikler", "Kaçınılacaklar", "Kontrol Listesi", "Doğrulama", "Örnekler", "Araçlar"):
+        assert f"\n## {heading}\n" in body
+    standard_record(vault, res["slug"], outcome="iyi", diff_note="Yeni fark", source="test")
+    new_sections = _split_by_heading(note_read(vault, res["card_path"])["body"])
+
+    old_path = vault / "Bilgi/Standartlar/eski/Kart.md"
+    old_path.parent.mkdir(parents=True)
+    old_path.write_text(OLD_CARD, encoding="utf-8")
+    (old_path.parent / "Denemeler.md").write_text("# Denemeler: Eski\n", encoding="utf-8")
+    old_sections = _split_by_heading(note_read(vault, "Bilgi/Standartlar/eski/Kart.md")["body"])
+    for name in OLD_FOUR:
+        assert name in new_sections and name in old_sections
+    assert "Yeni fark" in new_sections["Öğrenilen Farklar"]
+    assert old_sections["Kontrol Listesi"] == "- [ ] Eski madde."
+
+
+def test_essence_adds_verification_and_clips_avoid_list_first(tmp_path):
+    vault = _vault(tmp_path)
+    path = vault / "Bilgi/Standartlar/dogru/Kart.md"
+    path.parent.mkdir(parents=True)
+    path.write_text(
+        "---\ntitle: Standart\ntype: standard\nstandard: dogru\n---\n# Standart\n\n"
+        "## Kaçınılacaklar\n\n" + "".join(f"- Kaçın {i} " + "x" * 60 + "\n" for i in range(10)) + "\n"
+        "## Kontrol Listesi\n\n- [ ] Kontrol bir.\n\n"
+        "## Doğrulama\n\n- Render al ve referansla yan yana bak.\n",
+        encoding="utf-8",
+    )
+    full = standard_essence(vault, "dogru", max_chars=5000)["text"]
+    assert full.index("### Kontrol Listesi") < full.index("### Doğrulama") < full.index("### Kaçınılacaklar")
+    small = standard_essence(vault, "dogru", max_chars=400)
+    assert small["chars"] <= 400
+    assert "Render al" in small["text"] and "Kontrol bir" in small["text"]
+    assert small["truncated"]
+
+
+def test_supersedes_moves_item_to_trials_without_deleting(tmp_path):
+    vault = _vault(tmp_path)
+    slug = standard_init(vault, "Kesim")["slug"]
+    standard_record(vault, slug, outcome="ok", diff_note="Kenar 2 px", source="ilk")
+    standard_record(vault, slug, outcome="ok", diff_note="Gölge yumuşak", source="ikinci")
+    res = standard_record(vault, slug, outcome="ok", diff_note="Kenar 3 px", source="üçüncü", supersedes=1)
+    assert "Kenar 2 px" in res["superseded"]
+    card = _split_by_heading(note_read(vault, f"Bilgi/Standartlar/{slug}/Kart.md")["body"])
+    learned = card["Öğrenilen Farklar"]
+    assert "Kenar 2 px" not in learned and "~~" not in learned
+    lines = learned.splitlines()
+    assert lines[0].endswith("· ikinci · Gölge yumuşak") and lines[1].endswith("· üçüncü · Kenar 3 px")
+    assert re.match(r"^- \d{4}-\d{2}-\d{2} · ", lines[0])
+    trials = note_read(vault, f"Bilgi/Standartlar/{slug}/Denemeler.md")["body"]
+    retired = _split_by_heading(trials)["Eskiyen Farklar"]
+    assert "Kenar 2 px" in retired and "yerine: Kenar 3 px" in retired
+    assert standard_list(vault)["standards"][0]["trials_count"] == 3
+
+    with pytest.raises(ValueError):
+        standard_record(vault, slug, outcome="ok", diff_note="x", supersedes=9)
+    with pytest.raises(ValueError):
+        standard_record(vault, slug, outcome="ok", supersedes=1)
+
+
+def test_technique_goes_to_candidates_and_promote_moves_it_to_card(tmp_path):
+    vault = _vault(tmp_path)
+    slug = standard_init(vault, "Veritabanı Havuzu")["slug"]
+    card_before = note_read(vault, f"Bilgi/Standartlar/{slug}/Kart.md")["sha256"]
+    job = enqueue_mining_job(
+        vault,
+        {"session_id": "tech-s1", "transcript_path": str(FIXTURES_DIR / "claude_session.jsonl")},
+        project="Alpha",
+        client="claude",
+    )["job"]["job_id"]
+    mine_prepare(vault, client="claude", job_id=job)
+    plan = tmp_path / "items.json"
+    plan.write_text(
+        json.dumps(
+            [
+                {
+                    "kind": "technique",
+                    "title": "WAL ile busy_timeout",
+                    "body": "Havuzda WAL kipi yanında busy_timeout 5000ms ver.",
+                    "project": "Alpha",
+                    "evidence": "WAL kipi yanında busy_timeout 5000ms ayarlamak kilitleme hatasını önledi.",
+                    "confidence": "high",
+                    "standard": slug,
+                }
+            ]
+        ),
+        encoding="utf-8",
+    )
+    res = mine_apply(vault, job_id=job, file_path=plan, client="claude")
+    assert res["candidates"] and res["created"] == []
+    assert note_read(vault, f"Bilgi/Standartlar/{slug}/Kart.md")["sha256"] == card_before
+    trials = _split_by_heading(note_read(vault, f"Bilgi/Standartlar/{slug}/Denemeler.md")["body"])
+    assert "WAL ile busy_timeout" in trials["Aday Farklar"]
+
+    promoted = standard_promote(vault, slug, 1)
+    assert promoted["status"] == "PROMOTED"
+    card = _split_by_heading(note_read(vault, f"Bilgi/Standartlar/{slug}/Kart.md")["body"])
+    assert "WAL ile busy_timeout" in card["Öğrenilen Farklar"]
+    trials = _split_by_heading(note_read(vault, f"Bilgi/Standartlar/{slug}/Denemeler.md")["body"])
+    assert "WAL ile busy_timeout" not in trials.get("Aday Farklar", "")
+    with pytest.raises(ValueError):
+        standard_promote(vault, slug, 1)
+
+
+def test_standard_list_tools_field_keeps_old_fields(tmp_path, capsys):
+    vault = _vault(tmp_path)
+    slug = standard_init(vault, "Model Kontrol")["slug"]
+    card = vault / f"Bilgi/Standartlar/{slug}/Kart.md"
+    text = card.read_text(encoding="utf-8").replace(
+        "## Araçlar\n\n", "## Araçlar\n\n- `tools/render_kontrol.py` — render alıp referansla yan yana koyar\n"
+    )
+    card.write_text(text, encoding="utf-8")
+    (vault / f"Bilgi/Standartlar/{slug}/Araçlar/olc.py").write_text('"""Üçgen sayısını ölçer."""\n', encoding="utf-8")
+    assert main(["--vault", str(vault), "standard-list", "--json"]) == 0
+    item = json.loads(capsys.readouterr().out)["standards"][0]
+    for key in ("slug", "title", "domain", "project", "tags", "reference", "validity", "card_path", "trials_path",
+                "trials_count", "tools_count", "paths", "description"):
+        assert key in item
+    assert item["tools"] == [
+        {"path": "tools/render_kontrol.py", "description": "render alıp referansla yan yana koyar", "source": "card"},
+        {"path": f"Bilgi/Standartlar/{slug}/Araçlar/olc.py", "description": "Üçgen sayısını ölçer.", "source": "vault"},
+    ]
+
+
+def test_cli_promote_and_supersede_flags(tmp_path, capsys):
+    vault = _vault(tmp_path)
+    slug = standard_init(vault, "Ses")["slug"]
+    assert main(["--vault", str(vault), "standard-record", slug, "--outcome", "ok", "--diff-note", "A", "--source", "s"]) == 0
+    assert main(["--vault", str(vault), "standard-record", slug, "--outcome", "ok", "--diff-note", "B", "--supersedes", "1"]) == 0
+    capsys.readouterr()
+    assert main(["--vault", str(vault), "standard-record", slug]) == 2
+    assert main(["--vault", str(vault), "standard-record", slug, "--promote", "1"]) == 2
+    capsys.readouterr()
+    assert main(["--vault", str(vault), "contract"]) == 0
+    out = capsys.readouterr().out
+    assert "--supersedes" in out and "--promote" in out

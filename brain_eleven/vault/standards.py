@@ -111,13 +111,18 @@ def standard_init(
         "## Referans\n\n"
         + "\n".join(ref_lines)
         + "\n\n## Teknikler\n\n"
-        "- (İçerikten ayrılmış temel yapı ve stil teknikleri.)\n\n"
+        "- (İçerikten ayrılmış temel yapı ve stil teknikleri.)\n"
+        "- (Örnek: Teknik. Neden: kısa gerekçe. Ne zaman uygulanmaz: istisna.)\n\n"
         "## Kaçınılacaklar\n\n"
         "- (Kaçınılacak hata ve anti-pattern'ler.)\n\n"
         "## Kontrol Listesi\n\n"
         "- [ ] Çıktı standart kartı ölçütlerini karşılıyor.\n\n"
+        "## Doğrulama\n\n"
+        "- (İşin bittiğini ne gösterir: render al, referansla yan yana bak, kontrol listesini işaretle ya da çalıştırılacak araç/test.)\n\n"
+        "## Örnekler\n\n"
+        "- (2-3 farklı referans: dosya yolu — bundan alınacak teknik, tek satır.)\n\n"
         "## Araçlar\n\n"
-        f"- `{tools_rel}/` altında şablon, parça kütüphanesi veya doğrulama script'i saklanır.\n"
+        "- (Proje reposundaki araç: `tools/ornek.py` — tek satır açıklama. Araç kodu kasaya kopyalanmaz.)\n"
     )
     card_fm: dict[str, Any] = {
         "title": f"Standart: {clean_name}",
@@ -182,6 +187,57 @@ def standard_init(
     return out
 
 
+_TRIAL_HEADING_RE = re.compile(r"^## \d{4}-\d{2}-\d{2}")
+_TOOL_LINE_RE = re.compile(r"^[-*]\s+`?([^`\s][^`]*?)`?\s+(?:—|–|-{1,2}|:)\s+(.+)$")
+
+
+def _first_line_description(path: Path) -> str:
+    """One-line description of a tool file: its first comment/docstring line."""
+    try:
+        with path.open("r", encoding="utf-8-sig", errors="replace") as fh:
+            for _ in range(5):
+                raw = fh.readline()
+                if not raw:
+                    break
+                line = raw.strip()
+                if not line or line.startswith("#!"):
+                    continue
+                line = line.lstrip("#/;-*\"' ").rstrip("\"' ").strip()
+                if line:
+                    return _single_line(line)[:160]
+    except OSError:
+        return ""
+    return ""
+
+
+def _card_tools(vault_root: Path, entry: Path, card_file: Path) -> list[dict[str, str]]:
+    """B10: tools a card points to. Card lines ``- `path` — açıklama`` (code stays in the project repo)
+    plus any file kept in the standard's ``Araçlar/`` folder (name + first-line description)."""
+    tools: list[dict[str, str]] = []
+    try:
+        _, body = parse_note(card_file.read_text(encoding="utf-8-sig", errors="replace"))
+    except OSError:
+        body = ""
+    for item in _section_items(_split_card_sections(body).get(normalize_turkish("Araçlar"), [])):
+        first = item.splitlines()[0].strip()
+        m = _TOOL_LINE_RE.match(first)
+        if m and ("/" in m.group(1) or "." in m.group(1)):
+            tools.append({"path": m.group(1).strip(), "description": _single_line(m.group(2))[:160], "source": "card"})
+    tools_dir = entry / "Araçlar"
+    if tools_dir.is_dir() and is_safe_vault_file(vault_root, tools_dir):
+        for item in sorted(tools_dir.iterdir(), key=lambda p: p.name.casefold()):
+            if item.name.startswith(".") or not item.is_file() or not is_safe_vault_file(vault_root, item):
+                continue
+            tools.append(
+                {
+                    "path": f"Bilgi/Standartlar/{entry.name}/Araçlar/{item.name}",
+                    "description": _first_line_description(item),
+                    "source": "vault",
+                }
+            )
+    return tools
+
+
 def standard_list(vault: str | Path) -> dict[str, Any]:
     """List standards under Bilgi/Standartlar/ safely with metadata and trial counts."""
     vault_root = validate_vault_root(vault)
@@ -206,7 +262,7 @@ def standard_list(vault: str | Path) -> dict[str, Any]:
         if trials_file.is_file() and is_safe_vault_file(vault_root, trials_file):
             try:
                 _, log_body = parse_note(trials_file.read_text(encoding="utf-8-sig", errors="replace"))
-                trial_count = sum(1 for ln in log_body.splitlines() if ln.startswith("## "))
+                trial_count = sum(1 for ln in log_body.splitlines() if _TRIAL_HEADING_RE.match(ln))
             except OSError:
                 trial_count = 0
 
@@ -243,10 +299,159 @@ def standard_list(vault: str | Path) -> dict[str, Any]:
                 "tools_count": tools_count,
                 "paths": path_list,
                 "description": note_description(fm),
+                "tools": _card_tools(vault_root, entry, card_file),
             }
         )
 
     return {"status": "OK", "count": len(standards), "standards": standards}
+
+
+LEARNED_SECTION = "Öğrenilen Farklar"
+RETIRED_SECTION = "Eskiyen Farklar"
+CANDIDATE_SECTION = "Aday Farklar"
+
+
+def _section_bounds(lines: list[str], heading: str) -> tuple[int, int] | None:
+    """(heading index, end index) of a ``## heading`` section; end is the next ``#``/``##`` heading."""
+    want = normalize_turkish(heading)
+    start = None
+    for i, line in enumerate(lines):
+        m = re.match(r"^(#{1,2})\s+(.*?)\s*$", line)
+        if not m:
+            continue
+        if start is not None:
+            return start, i
+        if len(m.group(1)) == 2 and normalize_turkish(m.group(2)) == want:
+            start = i
+    return (start, len(lines)) if start is not None else None
+
+
+def insert_section_lines(body: str, heading: str, new_lines: list[str]) -> str:
+    """Add lines at the end of a ``## heading`` section (created at the end of the note when missing)."""
+    lines = (body or "").rstrip("\n").split("\n") if (body or "").strip() else []
+    bounds = _section_bounds(lines, heading)
+    if bounds is None:
+        if lines:
+            lines.append("")
+        lines.extend([f"## {heading}", "", *new_lines])
+        return "\n".join(lines) + "\n"
+    start, end = bounds
+    last = end
+    while last > start + 1 and not lines[last - 1].strip():
+        last -= 1
+    insert_at = last
+    block = list(new_lines)
+    if insert_at == start + 1:
+        block = ["", *block]
+    if end < len(lines) and insert_at == end:
+        block.append("")
+    lines[insert_at:insert_at] = block
+    return "\n".join(lines) + "\n"
+
+
+def section_item_list(body: str, heading: str) -> list[str]:
+    lines = (body or "").split("\n")
+    bounds = _section_bounds(lines, heading)
+    if bounds is None:
+        return []
+    return _section_items(lines[bounds[0] + 1 : bounds[1]])
+
+
+def remove_section_item(body: str, heading: str, number: int) -> tuple[str, str]:
+    """Remove item *number* (1-based, placeholders not counted) from a section; return (body, item)."""
+    lines = (body or "").split("\n")
+    bounds = _section_bounds(lines, heading)
+    if bounds is None:
+        raise ValueError(f"Kartta '## {heading}' bölümü yok")
+    start, end = bounds
+    groups: list[tuple[int, int]] = []
+    i = start + 1
+    while i < end:
+        line = lines[i]
+        if re.match(r"^\s*[-*]\s+", line) and not line.startswith((" ", "\t")):
+            j = i + 1
+            while j < end and lines[j].strip() and (lines[j].startswith((" ", "\t"))):
+                j += 1
+            text = "\n".join(lines[i:j])
+            if not _PLACEHOLDER_RE.match(text):
+                groups.append((i, j))
+            i = j
+        else:
+            i += 1
+    if number < 1 or number > len(groups):
+        raise ValueError(f"'{heading}' bölümünde {number}. madde yok (madde sayısı {len(groups)})")
+    a, b = groups[number - 1]
+    item = "\n".join(lines[a:b])
+    del lines[a:b]
+    return "\n".join(lines), item
+
+
+def _edit_trials_section(vault_root: Path, trials_rel: str, heading: str, new_lines: list[str]) -> None:
+    for attempt in range(5):
+        cur = note_read(vault_root, trials_rel)
+        try:
+            note_edit(
+                vault_root,
+                trials_rel,
+                expected_hash=cur["sha256"],
+                body=insert_section_lines(cur["body"], heading, new_lines),
+            )
+            return
+        except NoteConflictError:
+            if attempt == 4:
+                raise
+
+
+def standard_add_candidate(vault: str | Path, slug: str, text: str, *, source: str = "maden") -> dict[str, Any]:
+    """B10: write a candidate difference to Denemeler.md "## Aday Farklar" (never to the card)."""
+    clean = _single_line(_require_str(text, "text"))
+    if not clean:
+        raise ValueError("candidate text cannot be empty")
+    clean_source = _single_line(_require_str(source, "source")).replace("·", "-") or "maden"
+    validate_note_content_safe(clean)
+    vault_root = validate_vault_root(vault)
+    std_slug = _slug(_require_str(slug, "slug"))
+    trials_rel = f"Bilgi/Standartlar/{std_slug}/Denemeler.md"
+    note_read(vault_root, _card_rel(std_slug))  # the standard must exist
+    stamp = _local_now().strftime("%Y-%m-%d")
+    _edit_trials_section(vault_root, trials_rel, CANDIDATE_SECTION, [f"- {stamp} · {clean_source} · {clean}"])
+    return {"status": "CANDIDATE_ADDED", "slug": std_slug, "trials_path": trials_rel}
+
+
+def standard_promote(vault: str | Path, slug: str, number: int) -> dict[str, Any]:
+    """B10: move candidate *number* from Denemeler.md "Aday Farklar" to the card's "Öğrenilen Farklar"."""
+    if isinstance(number, bool) or not isinstance(number, int) or number < 1:
+        raise ValueError("promote must be an item number >= 1")
+    vault_root = validate_vault_root(vault)
+    std_slug = _slug(_require_str(slug, "slug"))
+    card_rel = _card_rel(std_slug)
+    trials_rel = f"Bilgi/Standartlar/{std_slug}/Denemeler.md"
+    note_read(vault_root, card_rel)
+    item = ""
+    for attempt in range(5):
+        cur = note_read(vault_root, trials_rel)
+        body, item = remove_section_item(cur["body"], CANDIDATE_SECTION, number)
+        try:
+            note_edit(vault_root, trials_rel, expected_hash=cur["sha256"], body=body)
+            break
+        except NoteConflictError:
+            if attempt == 4:
+                raise
+    line = item.splitlines()[0].strip()
+    for attempt in range(5):
+        card_cur = note_read(vault_root, card_rel)
+        try:
+            note_edit(
+                vault_root,
+                card_rel,
+                expected_hash=card_cur["sha256"],
+                body=insert_section_lines(card_cur["body"], LEARNED_SECTION, [line]),
+            )
+            break
+        except NoteConflictError:
+            if attempt == 4:
+                raise
+    return {"status": "PROMOTED", "slug": std_slug, "card_path": card_rel, "item": line}
 
 
 def standard_record(
@@ -259,8 +464,15 @@ def standard_record(
     tokens: int | None = None,
     turns: int | None = None,
     diff_note: str = "",
+    source: str = "",
+    supersedes: int | None = None,
 ) -> dict[str, Any]:
-    """Append a trial evaluation to Denemeler.md and optionally fold diff_note into Kart.md."""
+    """Append a trial evaluation to Denemeler.md and optionally fold diff_note into Kart.md.
+
+    B10: the card line is ``- YYYY-MM-DD · <kaynak> · <fark>`` added at the end of "Öğrenilen Farklar"
+    (existing items stay as they are). ``supersedes=N`` moves item N of that section out of the card into
+    Denemeler.md "## Eskiyen Farklar" with a ``yerine: <yeni fark>`` note; nothing is struck through.
+    """
     if mode not in _MODES:
         raise ValueError(f"mode must be one of {sorted(_MODES)}")
     clean_outcome = _single_line(_require_str(outcome, "outcome"))
@@ -271,7 +483,13 @@ def standard_record(
 
     clean_feedback = _single_line(_require_str(feedback, "feedback"))
     clean_diff = _single_line(_require_str(diff_note, "diff_note"))
-    for piece in (clean_outcome, clean_feedback, clean_diff):
+    clean_source = _single_line(_require_str(source, "source")).replace("·", "-") or mode
+    if supersedes is not None:
+        if not clean_diff:
+            raise ValueError("--supersedes needs --diff-note (the item that replaces it)")
+        if isinstance(supersedes, bool) or not isinstance(supersedes, int) or supersedes < 1:
+            raise ValueError("supersedes must be an item number >= 1")
+    for piece in (clean_outcome, clean_feedback, clean_diff, clean_source):
         if piece:
             validate_note_content_safe(piece)
 
@@ -306,19 +524,31 @@ def standard_record(
                 raise
 
     card_updated = False
+    superseded = ""
     if clean_diff:
         stamp = now.strftime("%Y-%m-%d")
-        diff_line = f"- ({stamp}) {clean_diff}\n"
+        diff_line = f"- {stamp} · {clean_source} · {clean_diff}"
         for attempt in range(5):
             card_cur = note_read(vault_root, card_rel)
-            addition = diff_line if "## Öğrenilen Farklar" in card_cur["body"] else f"## Öğrenilen Farklar\n\n{diff_line}"
+            body = card_cur["body"]
+            if supersedes is not None:
+                body, superseded = remove_section_item(body, LEARNED_SECTION, supersedes)
+            body = insert_section_lines(body, LEARNED_SECTION, [diff_line])
             try:
-                note_edit(vault_root, card_rel, expected_hash=card_cur["sha256"], append=addition)
+                note_edit(vault_root, card_rel, expected_hash=card_cur["sha256"], body=body)
                 card_updated = True
                 break
             except NoteConflictError:
                 if attempt == 4:
                     raise
+        if superseded:
+            old_text = re.sub(r"^\s*[-*]\s+", "", superseded.splitlines()[0]).strip()
+            _edit_trials_section(
+                vault_root,
+                trials_rel,
+                RETIRED_SECTION,
+                [f"- {stamp} · {old_text} · yerine: {clean_diff}"],
+            )
 
     from .records import log_daily_activity
 
@@ -337,6 +567,8 @@ def standard_record(
         "card_updated": card_updated,
         "mode": mode,
     }
+    if superseded:
+        out["superseded"] = superseded
     if daily_status == "skipped":
         out["daily_note"] = "skipped"
     return out
@@ -346,7 +578,8 @@ def standard_record(
 # B3: card essence (Kontrol Listesi + Kaçınılacaklar) and project matching
 # ---------------------------------------------------------------------------
 
-ESSENCE_SECTIONS: tuple[str, ...] = ("Kontrol Listesi", "Kaçınılacaklar")
+# B10: Doğrulama joins the essence; Kaçınılacaklar comes last, so it is the first to be clipped.
+ESSENCE_SECTIONS: tuple[str, ...] = ("Kontrol Listesi", "Doğrulama", "Kaçınılacaklar")
 DEFAULT_ESSENCE_CHARS = 2000
 _PLACEHOLDER_RE = re.compile(r"^\s*(?:[-*]\s*(?:\[[ xX]\]\s*)?)?\([^()]*\)\s*$")
 
