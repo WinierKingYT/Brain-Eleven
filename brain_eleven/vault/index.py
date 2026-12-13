@@ -1080,6 +1080,60 @@ def _filter_row_eligible(
     return True, note_project
 
 
+# Time phrases ("dün", "geçen hafta", "son oturum"): dated result notes inside the range get a bonus and become
+# candidates even without a term match; "son oturum" favours Last-Session and the newest result up to today.
+TEMPORAL_SEARCH = True
+TEMPORAL_BONUS = 4.0
+
+
+def _apply_temporal_span(
+    conn: sqlite3.Connection,
+    term_summary: dict[str, tuple[float, int, bool, bool]],
+    span: Any,
+    project_norm: str,
+    today: Any,
+) -> dict[str, tuple[float, int, bool, bool]]:
+    from .temporal import note_date
+
+    out = dict(term_summary)
+
+    def _bump(rel_path: str) -> None:
+        score, matched_q, _, _ = out.get(rel_path, (0.0, 0, True, True))
+        out[rel_path] = (score + TEMPORAL_BONUS, matched_q, True, True)
+
+    dated: list[tuple[Any, str]] = []
+    for row in conn.execute(
+        "SELECT rel_path, project, note_type, frontmatter_json FROM notes WHERE note_type = 'receipt'"
+    ):
+        if project_norm and normalize_turkish(row["project"] or "") != project_norm:
+            continue
+        try:
+            fm = json.loads(row["frontmatter_json"] or "{}")
+        except (TypeError, ValueError):
+            fm = {}
+        day = note_date(row["rel_path"], fm if isinstance(fm, dict) else {})
+        if day is not None:
+            dated.append((day, row["rel_path"]))
+
+    if span.kind == "last_session":
+        past = [item for item in dated if item[0] <= today]
+        if past:
+            newest = max(day for day, _ in past)
+            for day, rel_path in past:
+                if day == newest:
+                    _bump(rel_path)
+        if project_norm:
+            for row in conn.execute("SELECT rel_path, project FROM notes WHERE note_type = 'session_card'"):
+                if normalize_turkish(row["project"] or "") == project_norm:
+                    _bump(row["rel_path"])
+        return out
+
+    for day, rel_path in dated:
+        if span.contains(day):
+            _bump(rel_path)
+    return out
+
+
 def search_notes(
     vault: str | Path,
     query: str,
@@ -1136,7 +1190,12 @@ def search_notes(
 
     raw_tokens = meaningful_tokens(query) if filter_stop_words else tokenize(query)
     q_tokens = list(dict.fromkeys(raw_tokens))
-    if not q_tokens and clean_trace_id is None and not vec_enabled:
+    from .temporal import current_today, parse_temporal, strip_temporal_tokens
+
+    span = parse_temporal(query) if TEMPORAL_SEARCH and clean_trace_id is None else None
+    if span is not None:
+        q_tokens = strip_temporal_tokens(q_tokens, span)
+    if not q_tokens and clean_trace_id is None and not vec_enabled and span is None:
         if meta_out is not None:
             meta_out.update(
                 {
@@ -1199,6 +1258,8 @@ def search_notes(
         else:
             meta_rows = []
             term_summary = _score_candidates_from_terms(conn, weighted_terms) if q_tokens else {}
+            if span is not None:
+                term_summary = _apply_temporal_span(conn, term_summary, span, project_norm, current_today())
             if term_summary:
                 eligible_paths = [
                     path

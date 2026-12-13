@@ -18,6 +18,7 @@ import uuid
 from brain_eleven.runtime.token_estimate import ConservativeTokenEstimator
 from brain_eleven.vault.frontmatter import extract_links, parse_note
 from brain_eleven.vault.hooks import handle_user_prompt
+from brain_eleven.vault.temporal import fixed_today
 from brain_eleven.vault.index import (
     _build_target_lookup,
     _connect,
@@ -204,6 +205,46 @@ def _is_scope_leak(
     return False
 
 
+def _run_door(
+    door: str,
+    vault_root: Path,
+    question: str,
+    project: Any,
+    run_nonce: str,
+    idx: int,
+    sessions_dir: Path,
+    temp_session_files: list[Path],
+) -> tuple[Any, list[str], str]:
+    if door == "context":
+        res = build_query_context(vault_root, question, project=project, limit=6)
+        returned_paths = [h["rel_path"] for h in res["hits"]]
+        text_out = str(res.get("text") or "")
+    elif door == "hook":
+        sid = f"eval-ret-{run_nonce}-{idx}"
+        sess_digest = hashlib.sha256(f"claude:{sid}".encode("utf-8")).hexdigest()[:24]
+        temp_session_files.append(sessions_dir / f"{sess_digest}.json")
+        cwd = str(vault_root / "Projeler" / project) if project else ""
+        res = handle_user_prompt(vault_root, {"session_id": sid, "cwd": cwd, "prompt": question})
+        text_out = str((res.get("hookSpecificOutput") or {}).get("additionalContext") or "")
+        returned_paths = []
+        for m in _INJECTED_HEADER_RE.finditer(text_out):
+            raw_target = m.group(1).strip()
+            rel_guess = raw_target if raw_target.lower().endswith(".md") else f"{raw_target}.md"
+            returned_paths.append(rel_guess)
+    elif door == "pack":
+        res = build_context_pack(vault_root, question, project=project, budget=2000)
+        returned_paths = [
+            item["rel_path"]
+            for sec in res.get("sections") or []
+            for item in sec.get("items") or []
+        ]
+        text_out = str(res.get("markdown") or "")
+    else:
+        raise ValueError(f"Unknown eval door: {door}")
+
+    return res, returned_paths, text_out
+
+
 def _evaluate_door(
     vault_root: Path,
     cases: list[dict[str, Any]],
@@ -240,32 +281,10 @@ def _evaluate_door(
             is_silent = bool(case.get("silent", False))
 
             t0 = time.perf_counter()
-            if door == "context":
-                res = build_query_context(vault_root, question, project=project, limit=6)
-                returned_paths = [h["rel_path"] for h in res["hits"]]
-                text_out = str(res.get("text") or "")
-            elif door == "hook":
-                sid = f"eval-ret-{run_nonce}-{idx}"
-                sess_digest = hashlib.sha256(f"claude:{sid}".encode("utf-8")).hexdigest()[:24]
-                temp_session_files.append(sessions_dir / f"{sess_digest}.json")
-                cwd = str(vault_root / "Projeler" / project) if project else ""
-                res = handle_user_prompt(vault_root, {"session_id": sid, "cwd": cwd, "prompt": question})
-                text_out = str((res.get("hookSpecificOutput") or {}).get("additionalContext") or "")
-                returned_paths = []
-                for m in _INJECTED_HEADER_RE.finditer(text_out):
-                    raw_target = m.group(1).strip()
-                    rel_guess = raw_target if raw_target.lower().endswith(".md") else f"{raw_target}.md"
-                    returned_paths.append(rel_guess)
-            elif door == "pack":
-                res = build_context_pack(vault_root, question, project=project, budget=2000)
-                returned_paths = [
-                    item["rel_path"]
-                    for sec in res.get("sections") or []
-                    for item in sec.get("items") or []
-                ]
-                text_out = str(res.get("markdown") or "")
-            else:
-                raise ValueError(f"Unknown eval door: {door}")
+            with fixed_today(case.get("today")):  # temporal cases pin "today" (dün, geçen hafta ...)
+                res, returned_paths, text_out = _run_door(
+                    door, vault_root, question, project, run_nonce, idx, sessions_dir, temp_session_files
+                )
 
             elapsed_ms = (time.perf_counter() - t0) * 1000.0
             latencies_ms.append(elapsed_ms)
