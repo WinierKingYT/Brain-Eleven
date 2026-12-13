@@ -525,6 +525,62 @@ def _prompt_standard_match(vault_root: Path, project: str | None, prompt_tokens:
     return scored[0][1]
 
 
+# B3b: when a project's standards tie (session start then gives only names), the prompt picks among the tied
+# cards by overlap with the card body (non-heading lines). A hit is an exact word or a shared prefix of >= 5 chars (Turkish suffixes).
+_TIE_PREFIX_CHARS = 5
+_TIE_MIN_HITS = 1
+_TIE_MIN_WORD_CHARS = 4  # card headings and short words ("ui") are left out
+
+
+def _shares_stem(a: str, b: str) -> bool:
+    if a == b:
+        return True
+    n = _TIE_PREFIX_CHARS
+    return len(a) >= n and len(b) >= n and a[:n] == b[:n]
+
+
+def _tied_standard_for_prompt(
+    vault_root: Path, project: str | None, prompt_tokens: list[str]
+) -> dict[str, Any] | None:
+    """B3b: among a project's tied standards, the one whose card body shares the most prompt words.
+
+    Returns None unless the project's match is a tie and one tied card leads strictly with >= 1 hit.
+    """
+    if not project or not prompt_tokens:
+        return None
+    try:
+        proj_note = _find_project_main_note(vault_root, project)
+        matched = matching_standards(vault_root, project, project_tags=_project_note_tags(proj_note))
+    except Exception:
+        return None
+    if not is_ambiguous_match(matched):
+        return None
+    top = matched[0]["match_score"]
+    scored: list[tuple[int, dict[str, Any]]] = []
+    for item in matched:
+        if item["match_score"] != top:
+            break
+        note = _read_public_note(vault_root, f"Bilgi/Standartlar/{_card_slug(item)}/Kart.md")
+        if note is None:
+            continue
+        body_text = "\n".join(
+            ln for ln in str(note.get("body") or "").splitlines() if ln.strip() and not ln.lstrip().startswith("#")
+        )
+        body_words = {w for w in meaningful_tokens(body_text) if len(w) >= _TIE_MIN_WORD_CHARS}
+        hits = {
+            tok
+            for tok in prompt_tokens
+            if len(tok) >= _TIE_MIN_WORD_CHARS and any(_shares_stem(tok, w) for w in body_words)
+        }
+        scored.append((len(hits), item))
+    if not scored:
+        return None
+    scored.sort(key=lambda x: -x[0])
+    if scored[0][0] < _TIE_MIN_HITS or (len(scored) >= 2 and scored[0][0] == scored[1][0]):
+        return None
+    return scored[0][1]
+
+
 def _fallback_card_path(vault_root: Path, project: str | None) -> Path:
     digest = hashlib.sha256(normalize_turkish(project or "global").encode("utf-8")).hexdigest()[:16]
     return state_dir_for_vault(vault_root) / "fallback-cards" / f"{digest}.json"
@@ -856,6 +912,8 @@ def handle_user_prompt(vault: str | Path, payload: dict[str, Any], *, client: st
     # B3: essence of a standard the prompt names strongly (tags/domain/title), once per session.
     std_text = ""
     std_item = _prompt_standard_match(vault_root, project, m_tokens)
+    if std_item is None:
+        std_item = _tied_standard_for_prompt(vault_root, project, m_tokens)
     if std_item is not None:
         cand_text, cand_refs = _standard_essence_block(vault_root, std_item, PROMPT_STANDARD_CHARS)
         if cand_text and not any(injected.get(rel) == sha for rel, sha in cand_refs.items()):
