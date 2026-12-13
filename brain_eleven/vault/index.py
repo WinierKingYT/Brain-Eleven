@@ -891,6 +891,69 @@ RECENCY_TIEBREAK = True
 RECENCY_TIE_RATIO = 0.10
 
 
+# B14: a note with the same title, type and project in the same folder as a strictly newer note is an
+# older version even without `yerine` (written by hand, or `--new` without `--yerine`). It is hidden like a
+# replaced note, and context points to it. Only fact notes (decision/learning) whose frontmatter carries a
+# date count, so a file's mtime never decides. Rule fixed before measuring (Kural 10).
+IMPLICIT_REPLACE = True
+_IMPLICIT_REPLACE_TYPES = ("decision", "learning")
+
+
+def _fm_date(frontmatter_json: Any) -> str:
+    try:
+        fm = json.loads(frontmatter_json or "{}")
+    except (json.JSONDecodeError, TypeError):
+        return ""
+    if not isinstance(fm, dict):
+        return ""
+    for key in ("updated_at", "created_at", "date"):
+        val = str(fm.get(key) or "").strip()
+        if val:
+            return val
+    return ""
+
+
+def _implicit_replace_edges(conn: sqlite3.Connection) -> list[tuple[str, str]]:
+    """B14: ``(newer_rel, older_rel)`` pairs among live same-title notes; empty when the flag is off."""
+    if not IMPLICIT_REPLACE:
+        return []
+    placeholders = ",".join("?" for _ in _IMPLICIT_REPLACE_TYPES)
+    live = (
+        "COALESCE(LOWER(validity), 'valid') != 'rejected' AND COALESCE(LOWER(visibility), 'public') != 'private'"
+    )
+    try:
+        rows = conn.execute(
+            f"""
+            SELECT rel_path, title, note_type, COALESCE(project, '') AS project, frontmatter_json
+            FROM notes WHERE note_type IN ({placeholders}) AND {live}
+            """,
+            _IMPLICIT_REPLACE_TYPES,
+        ).fetchall()
+    except sqlite3.Error:
+        return []
+    groups: dict[tuple[str, str, str, str], list[tuple[str, str]]] = {}
+    for row in rows:
+        title_key = " ".join(normalize_turkish(str(row["title"] or "")).split())
+        if not title_key:
+            continue
+        stamp = _fm_date(row["frontmatter_json"])
+        if not stamp:
+            continue
+        folder = posixpath.dirname(str(row["rel_path"]))
+        key = (folder, title_key, str(row["note_type"]), str(row["project"]))
+        groups.setdefault(key, []).append((stamp, str(row["rel_path"])))
+    edges: list[tuple[str, str]] = []
+    for members in groups.values():
+        if len(members) < 2:
+            continue
+        members.sort(key=lambda m: (m[0], m[1]))
+        newest_stamp, newest_rel = members[-1]
+        if members[-2][0] == newest_stamp:
+            continue  # two notes share the newest date: no version order, hide nothing
+        edges.extend((newest_rel, rel) for stamp, rel in members[:-1])
+    return edges
+
+
 def replaced_notes_of(vault: str | Path, rel_paths: list[str]) -> dict[str, list[dict[str, str]]]:
     """B9: ``{new_rel: [{"rel_path", "title"}]}`` for the notes each given note replaces (`yerine`)."""
     wanted = [p for p in dict.fromkeys(rel_paths) if p]
@@ -914,6 +977,13 @@ def replaced_notes_of(vault: str | Path, rel_paths: list[str]) -> dict[str, list
                 batch,
             ):
                 out.setdefault(row["src_rel"], []).append({"rel_path": row["target_rel"], "title": _safe_meta(row["title"])})
+        wanted_set = set(wanted)
+        implicit = [(src, dst) for src, dst in _implicit_replace_edges(conn) if src in wanted_set]
+        for src, dst in sorted(implicit):
+            if any(o["rel_path"] == dst for o in out.get(src, [])):
+                continue
+            t_row = conn.execute("SELECT title FROM notes WHERE rel_path = ?", (dst,)).fetchone()
+            out.setdefault(src, []).append({"rel_path": dst, "title": _safe_meta(t_row["title"] if t_row else "")})
     return out
 
 
@@ -967,7 +1037,12 @@ def _replaced_paths(conn: sqlite3.Connection) -> set[str]:
     """
     edges = _replaces_edges(conn, live_only=True)
     in_cycle = {node for cycle in _replace_cycles(edges) for node in cycle}
-    return {dst for src, dst in edges if src != dst and dst not in in_cycle}
+    hidden = {dst for src, dst in edges if src != dst and dst not in in_cycle}
+    # B14: an explicit `yerine` link always wins; the implicit rule never hides a note another note replaces
+    # explicitly in the other direction.
+    explicit_src = {src for src, _ in edges}
+    hidden.update(dst for src, dst in _implicit_replace_edges(conn) if src not in hidden and dst not in explicit_src)
+    return hidden
 
 
 def replace_relation_problems(vault: str | Path) -> dict[str, list[Any]]:
