@@ -139,8 +139,17 @@ def test_g26_hard_set_loads_per_category_and_gate_ignores_hard(tmp_path, capsys)
     raw_hard = json.loads(hard_file.read_text(encoding="utf-8"))
     assert "holdout" in raw_hard.get("rule", "").lower()
     raw_cases = raw_hard["cases"]
-    assert len(raw_cases) == 60
-    for cat, expected_n in (("paraphrase", 24), ("language_switch", 18), ("typo_ascii", 12), ("concept", 6)):
+    assert len(raw_cases) == 100
+    for cat, expected_n in (
+        ("paraphrase", 24),
+        ("language_switch", 18),
+        ("typo_ascii", 12),
+        ("concept", 6),
+        ("update", 10),
+        ("temporal", 10),
+        ("abstain", 10),
+        ("multi_note", 10),
+    ):
         cat_items = [c for c in raw_cases if c["category"] == cat]
         assert len(cat_items) == expected_n
         assert sum(1 for c in cat_items if c["split"] == "dev") == expected_n // 2
@@ -151,9 +160,10 @@ def test_g26_hard_set_loads_per_category_and_gate_ignores_hard(tmp_path, capsys)
     hard_out = json.loads(capsys.readouterr().out)
     hard = hard_out["sets"]["hard"]
     assert hard["gated"] is False
-    assert hard["context"]["cases_total"] == 60
+    assert hard["context"]["cases_total"] == 100
     by_cat = hard["by_category"]
-    assert set(by_cat.keys()) == {"concept", "language_switch", "paraphrase", "typo_ascii"}
+    all_cats = {"concept", "language_switch", "paraphrase", "typo_ascii", "update", "temporal", "abstain", "multi_note"}
+    assert set(by_cat.keys()) == all_cats
     assert by_cat["paraphrase"]["cases_total"] == 24
     assert by_cat["language_switch"]["cases_total"] == 18
     assert by_cat["typo_ascii"]["cases_total"] == 12
@@ -162,8 +172,9 @@ def test_g26_hard_set_loads_per_category_and_gate_ignores_hard(tmp_path, capsys)
     by_split = hard["by_split"]
     assert set(by_split.keys()) == {"dev", "holdout"}
     for sp in ("dev", "holdout"):
-        assert by_split[sp]["cases_total"] == 30
-        assert set(by_split[sp]["by_category"].keys()) == {"concept", "language_switch", "paraphrase", "typo_ascii"}
+        # 30 old + 15 new active cases per split (abstain cases are silent and reported separately)
+        assert by_split[sp]["cases_total"] == 45
+        assert set(by_split[sp]["by_category"].keys()) == all_cats
         assert "hit_at_1" not in by_split[sp]["pack"]
         assert "expected_in_output" in by_split[sp]["pack"]
 
@@ -175,8 +186,10 @@ def test_g26_hard_set_loads_per_category_and_gate_ignores_hard(tmp_path, capsys)
     assert "language_switch" in txt
     assert "typo_ascii" in txt
     assert "concept" in txt
-    assert "[dev] (30)" in txt
-    assert "[holdout] (30)" in txt
+    assert "[dev] (45)" in txt
+    assert "[holdout] (45)" in txt
+    assert "hook_silence=" in txt
+    assert "all@3(" in txt
 
     # --set both runs fixture + hard (+ vault when provided), and gate ignores hard
     assert main(["--vault", str(vault), "eval-retrieval", "--set", "both", "--json"]) == 0
@@ -251,3 +264,67 @@ def test_g27_exam_housekeeping_pack_shape_silence_note_baseline_and_help(capsys)
     )
     for token in ("context", "hook", "pack", "hard", "expected_in_output"):
         assert token in help_proc.stdout
+
+
+def test_b1_new_categories_shape_and_fixture_untouched():
+    root = Path(__file__).resolve().parents[1]
+    raw = json.loads((root / "evals" / "retrieval" / "fixture_hard_cases.json").read_text(encoding="utf-8"))
+    by_id = {c["id"]: c for c in raw["cases"]}
+    for c in raw["cases"]:
+        if c["category"] == "update":
+            assert len(c["expected"]) == 1 and c["expected"][0].endswith("-Yeni.md")
+            old = root / "evals" / "retrieval" / "fixture_vault" / c["expected"][0].replace("-Yeni.md", "-Eski.md")
+            assert old.is_file()
+            assert "validity: valid" in old.read_text(encoding="utf-8")
+        if c["category"] == "temporal":
+            assert len(c["today"]) == 10
+        if c["category"] == "abstain":
+            assert c["silent"] is True and c["expected"] == []
+        if c["category"] == "multi_note":
+            assert len(c["expected"]) == 2
+    assert by_id["h01"]["category"] == "paraphrase"
+
+    res = run_retrieval_eval(case_set="hard")
+    by_cat = res["sets"]["hard"]["by_category"]
+    assert by_cat["abstain"]["hook"]["silent_cases"] == 10
+    assert 0.0 <= by_cat["abstain"]["hook"]["silence_precision"] <= 1.0
+    assert "all_expected_at_3" in by_cat["multi_note"]["context"]
+    assert by_cat["multi_note"]["context"]["cases_total"] == 10
+
+
+def test_b1_standard_gate_runs_on_copies_without_touching_fixture(capsys):
+    root = Path(__file__).resolve().parents[1]
+    fixture = root / "evals" / "retrieval" / "fixture_vault"
+    before = sorted((p.relative_to(fixture).as_posix(), p.stat().st_mtime_ns) for p in fixture.rglob("*") if p.is_file())
+
+    raw = json.loads((root / "evals" / "retrieval" / "fixture_standard_cases.json").read_text(encoding="utf-8"))
+    cases = raw["cases"]
+    assert len(cases) == 20
+    matching = [c for c in cases if c["expected_standard"]]
+    assert len(matching) == 10
+    assert {c["expected_standard"] for c in matching} == {"roblox-sahne", "video-kompozisyon", "3d-model"}
+    assert sum(1 for c in cases if c["kind"] == "misleading") >= 4
+
+    assert main(["eval-retrieval", "--set", "standard", "--json"]) == 0
+    out = json.loads(capsys.readouterr().out)
+    std = out["sets"]["standard"]
+    assert std["gated"] is False
+    assert set(std["scenarios"].keys()) == {"empty", "full"}
+    for scen in std["scenarios"].values():
+        for door in ("session_start", "subagent_start", "user_prompt", "any"):
+            m = scen[door]
+            assert m["matching_cases"] == 10 and m["nonmatching_cases"] == 10
+            assert 0 <= m["content_hits"] <= 10
+            assert "std_tokens_mean" in m
+        assert scen["session_start_chars_max"] <= scen["session_start_limit"]
+        # today's hooks only give a pointer line at session/subagent start: no card content there
+        assert scen["session_start"]["content_hits"] == 0
+    assert std["scenarios"]["full"]["session_start_chars_max"] > std["scenarios"]["empty"]["session_start_chars_max"]
+
+    after = sorted((p.relative_to(fixture).as_posix(), p.stat().st_mtime_ns) for p in fixture.rglob("*") if p.is_file())
+    assert before == after
+
+    assert main(["eval-retrieval", "--set", "standard"]) == 0
+    txt = capsys.readouterr().out
+    assert "[standard] (not gated)" in txt
+    assert "session_start" in txt

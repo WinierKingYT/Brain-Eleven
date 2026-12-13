@@ -1,0 +1,146 @@
+{
+  "version": 1,
+  "rule": "STANDARD GATE: hooks are called directly (no model). A matching case passes when at least one Kontrol Listesi item of expected_standard appears in the hook output (the name alone does not count). Non-matching cases must not receive any standard name or content. Runs on a temp copy of fixture_vault + standard_overlay/base (empty scenario) and + standard_overlay/full (full scenario).",
+  "cases": [
+    {
+      "id": "s01",
+      "kind": "match",
+      "project": "roblox-ui",
+      "prompt": "envanter ekranını telefonda da düzgün görünecek şekilde ölçekle",
+      "expected_standard": "roblox-sahne"
+    },
+    {
+      "id": "s02",
+      "kind": "match",
+      "project": "roblox-ui",
+      "prompt": "mağaza paneline yeni satın al düğmesi ekle, dokunma alanı küçük kalmasın",
+      "expected_standard": "roblox-sahne"
+    },
+    {
+      "id": "s03",
+      "kind": "match",
+      "project": "roblox-ui",
+      "prompt": "ayarlar menüsündeki yazıların kontrastını iyileştir",
+      "expected_standard": "roblox-sahne"
+    },
+    {
+      "id": "s04",
+      "kind": "match",
+      "project": "ai-tv",
+      "prompt": "yeni bölümün altyazılarını yerleştir ve ses seviyesini kontrol et",
+      "expected_standard": "video-kompozisyon"
+    },
+    {
+      "id": "s05",
+      "kind": "match",
+      "project": "ai-tv",
+      "prompt": "beşinci bölümün sahne kesimlerini hızlandır",
+      "expected_standard": "video-kompozisyon"
+    },
+    {
+      "id": "s06",
+      "kind": "match",
+      "project": "ai-tv",
+      "prompt": "fragman videosunu kurgula, altyazılar güvenli alanda kalsın",
+      "expected_standard": "video-kompozisyon"
+    },
+    {
+      "id": "s07",
+      "kind": "match",
+      "project": "roblox-ui",
+      "prompt": "blockbench ile yeni bir zıpkın modeli yap",
+      "expected_standard": "3d-model"
+    },
+    {
+      "id": "s08",
+      "kind": "match",
+      "project": "roblox-ui",
+      "prompt": "denizaltı 3d modelinin poligon sayısını düşür",
+      "expected_standard": "3d-model"
+    },
+    {
+      "id": "s09",
+      "kind": "match",
+      "project": "roblox-ui",
+      "prompt": "balık karakter modeline doku ve pivot ayarla",
+      "expected_standard": "3d-model"
+    },
+    {
+      "id": "s10",
+      "kind": "match",
+      "project": "ai-tv",
+      "prompt": "giriş sahnesinin kompozisyonunu yeniden düzenle",
+      "expected_standard": "video-kompozisyon"
+    },
+    {
+      "id": "n01",
+      "kind": "same_project",
+      "project": "roblox-ui",
+      "prompt": "DataStore ile oyuncu verisini kaydeden sunucu kodunu yaz",
+      "expected_standard": ""
+    },
+    {
+      "id": "n02",
+      "kind": "same_project",
+      "project": "roblox-ui",
+      "prompt": "zıpkın hasar hesabındaki matematik hatasını düzelt",
+      "expected_standard": ""
+    },
+    {
+      "id": "n03",
+      "kind": "same_project",
+      "project": "ai-tv",
+      "prompt": "render kuyruğundaki bellek sızıntısını bul",
+      "expected_standard": ""
+    },
+    {
+      "id": "n04",
+      "kind": "same_project",
+      "project": "ai-tv",
+      "prompt": "yayın takvimi için bir zamanlanmış görev betiği yaz",
+      "expected_standard": ""
+    },
+    {
+      "id": "n05",
+      "kind": "misleading",
+      "project": "roblox-ui",
+      "prompt": "ui testlerini çalıştıran CI dosyasını düzelt",
+      "expected_standard": ""
+    },
+    {
+      "id": "n06",
+      "kind": "misleading",
+      "project": "ai-tv",
+      "prompt": "video yükleme API'sinin hata mesajlarını Türkçeleştir",
+      "expected_standard": ""
+    },
+    {
+      "id": "n07",
+      "kind": "misleading",
+      "project": "roblox-ui",
+      "prompt": "model sınıfının veritabanı şemasını güncelle",
+      "expected_standard": ""
+    },
+    {
+      "id": "n08",
+      "kind": "misleading",
+      "project": "ai-tv",
+      "prompt": "ses dosyası adlandırma kuralını README'ye yaz",
+      "expected_standard": ""
+    },
+    {
+      "id": "n09",
+      "kind": "misleading",
+      "project": null,
+      "prompt": "kontrast kelimesinin İngilizce karşılığı ne",
+      "expected_standard": ""
+    },
+    {
+      "id": "n10",
+      "kind": "misleading",
+      "project": "musteri-x",
+      "prompt": "müşteri faturasındaki altyazı alanını kaldır",
+      "expected_standard": ""
+    }
+  ]
+}

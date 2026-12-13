@@ -313,10 +313,13 @@ def _evaluate_door(
                 if h3:
                     hit3_sum += 1
                 mrr_sum += rr
+                all_top3 = False
                 if expected_fold:
                     returned_fold = {_norm_rel_fold(rp) for rp in returned_paths}
                     case_recall = sum(1 for e in expected_fold if e in returned_fold) / len(expected_fold)
                     pack_recall_sum += case_recall
+                    top3_fold = {_norm_rel_fold(rp) for rp in returned_paths[:3]}
+                    all_top3 = all(e in top3_fold for e in expected_fold)
                 per_case.append(
                     {
                         "id": case.get("id", f"case-{idx+1}"),
@@ -327,6 +330,7 @@ def _evaluate_door(
                         "returned": returned_paths[:6],
                         "best_rank": best_rank,
                         "expected_in_output": case_recall,
+                        "all_expected_in_top3": all_top3,
                         "scope_leaks": case_leaks,
                         "tokens": toks,
                         "latency_ms": round(elapsed_ms, 2),
@@ -434,6 +438,16 @@ def _door_subset_metrics(door: str, cases: list[dict[str, Any]]) -> dict[str, An
         )
         if n
         else 0.0,
+        "all_expected_at_3": round(sum(1 for c in cases if c.get("all_expected_in_top3")) / n, 4) if n else 0.0,
+        "scope_leaks": sum(int(c.get("scope_leaks", 0)) for c in cases),
+    }
+
+
+def _silent_subset_metrics(cases: list[dict[str, Any]]) -> dict[str, Any]:
+    n = len(cases)
+    return {
+        "silent_cases": n,
+        "silence_precision": round(sum(1 for c in cases if c.get("clean_silent")) / n, 4) if n else 1.0,
         "scope_leaks": sum(int(c.get("scope_leaks", 0)) for c in cases),
     }
 
@@ -462,6 +476,13 @@ def _summarize_by_category(eval_res: dict[str, Any], *, split: str | None = None
             ]
             total_cat = max(total_cat, len(cat_cases))
             entry[door] = _door_subset_metrics(door, cat_cases)
+            silent_cat = [
+                c
+                for c in (eval_res.get(door) or {}).get("cases") or []
+                if c.get("category") == cat and c.get("silent") and (split is None or c.get("split") == split)
+            ]
+            if silent_cat and door != "pack":
+                entry[door].update(_silent_subset_metrics(silent_cat))
         entry["cases_total"] = total_cat
         summary[cat] = entry
     return summary
@@ -560,8 +581,8 @@ def run_retrieval_eval(
     embed_config: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Run G18 retrieval exam on ``fixture``, ``hard``, ``vault``, or ``both`` sets."""
-    if case_set not in {"fixture", "hard", "vault", "both"}:
-        raise ValueError("eval-retrieval --set must be 'fixture', 'hard', 'vault', or 'both'")
+    if case_set not in {"fixture", "hard", "vault", "both", "standard"}:
+        raise ValueError("eval-retrieval --set must be 'fixture', 'hard', 'vault', 'both', or 'standard'")
     if compare is not None and compare != "last":
         raise ValueError("eval-retrieval --compare currently supports only 'last'")
 
@@ -612,6 +633,14 @@ def run_retrieval_eval(
         }
         if state_target is None:
             state_target = f_vault
+
+    if case_set == "standard":
+        from brain_eleven.runtime.standard_eval import run_standard_eval
+
+        if not f_vault.is_dir():
+            raise FileNotFoundError("Fixture vault not found")
+        sets_out["standard"] = {"vault": str(f_vault), **run_standard_eval(fixture_dir=f_vault)}
+        state_target = f_vault
 
     if case_set == "vault" or (case_set == "both" and vault):
         if not vault:
@@ -686,6 +715,11 @@ def format_retrieval_eval_text(result: dict[str, Any]) -> str:
     """Render concise human-readable summary of ``eval-retrieval`` output."""
     lines = [f"Retrieval Eval ({result.get('case_set')})"]
     for sname, sdata in (result.get("sets") or {}).items():
+        if sname == "standard":
+            from brain_eleven.runtime.standard_eval import format_standard_eval_text
+
+            lines.extend(format_standard_eval_text(sdata))
+            continue
         tag = " (not gated)" if sname == "hard" else ""
         lines.append(f"\n[{sname}]{tag} {sdata.get('vault')}")
         if sname == "vault":
@@ -718,11 +752,16 @@ def format_retrieval_eval_text(result: dict[str, Any]) -> str:
                 cc = cdata.get("context") or {}
                 ch = cdata.get("hook") or {}
                 cp = cdata.get("pack") or {}
+                extra = ""
+                if "silent_cases" in ch:
+                    extra += f" silent={ch.get('silent_cases')} hook_silence={ch.get('silence_precision')}"
+                if cat == "multi_note":
+                    extra += f" all@3(context={cc.get('all_expected_at_3')}, hook={ch.get('all_expected_at_3')})"
                 lines.append(
                     f"    - {cat} ({cdata.get('cases_total')}): "
                     f"context(h@1={cc.get('hit_at_1')}, h@3={cc.get('hit_at_3')}, mrr={cc.get('mrr')}) "
                     f"hook(h@1={ch.get('hit_at_1')}, h@3={ch.get('hit_at_3')}, mrr={ch.get('mrr')}) "
-                    f"pack(in_out={cp.get('expected_in_output')}, leaks={cp.get('scope_leaks')})"
+                    f"pack(in_out={cp.get('expected_in_output')}, leaks={cp.get('scope_leaks')}){extra}"
                 )
         by_split = sdata.get("by_split") or {}
         if by_split:

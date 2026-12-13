@@ -859,6 +859,580 @@
         "ai-tv",
         "roblox-ui"
       ]
+    },
+    {
+      "id": "u01",
+      "category": "update",
+      "split": "dev",
+      "project": "ai-tv",
+      "question": "kapak görselini hangi boyutta hazırlıyoruz",
+      "expected": [
+        "Projeler/ai-tv/Guncellemeler/Kapak-Gorseli-Yeni.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "roblox-ui"
+      ]
+    },
+    {
+      "id": "u02",
+      "category": "update",
+      "split": "holdout",
+      "project": "ai-tv",
+      "question": "anlatıcı sesini hangi araçla üretiyoruz",
+      "expected": [
+        "Projeler/ai-tv/Guncellemeler/Anlatici-Sesi-Yeni.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "roblox-ui"
+      ]
+    },
+    {
+      "id": "u03",
+      "category": "update",
+      "split": "dev",
+      "project": "ai-tv",
+      "question": "bir bölüm kaç dakika olmalı",
+      "expected": [
+        "Projeler/ai-tv/Guncellemeler/Bolum-Suresi-Yeni.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "roblox-ui"
+      ]
+    },
+    {
+      "id": "u04",
+      "category": "update",
+      "split": "holdout",
+      "project": "ai-tv",
+      "question": "videolar saniyede kaç kare dışa aktarılıyor",
+      "expected": [
+        "Projeler/ai-tv/Guncellemeler/Kare-Hizi-Yeni.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "roblox-ui"
+      ]
+    },
+    {
+      "id": "u05",
+      "category": "update",
+      "split": "dev",
+      "project": "ai-tv",
+      "question": "yeni bölümleri hangi gün yayınlıyoruz",
+      "expected": [
+        "Projeler/ai-tv/Guncellemeler/Yayin-Gunu-Yeni.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "roblox-ui"
+      ]
+    },
+    {
+      "id": "u06",
+      "category": "update",
+      "split": "holdout",
+      "project": "roblox-ui",
+      "question": "ana menü düğmeleri ekranın neresinde",
+      "expected": [
+        "Projeler/roblox-ui/Guncellemeler/Ana-Menu-Yeri-Yeni.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "ai-tv"
+      ]
+    },
+    {
+      "id": "u07",
+      "category": "update",
+      "split": "dev",
+      "project": "roblox-ui",
+      "question": "oyundaki para biriminin adı ne",
+      "expected": [
+        "Projeler/roblox-ui/Guncellemeler/Para-Birimi-Yeni.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "ai-tv"
+      ]
+    },
+    {
+      "id": "u08",
+      "category": "update",
+      "split": "holdout",
+      "project": "roblox-ui",
+      "question": "günlük giriş ödülü nasıl veriliyor",
+      "expected": [
+        "Projeler/roblox-ui/Guncellemeler/Gunluk-Odul-Yeni.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "ai-tv"
+      ]
+    },
+    {
+      "id": "u09",
+      "category": "update",
+      "split": "dev",
+      "project": "roblox-ui",
+      "question": "arayüzde hangi yazı tipini kullanıyoruz",
+      "expected": [
+        "Projeler/roblox-ui/Guncellemeler/Yazi-Tipi-Yeni.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "ai-tv"
+      ]
+    },
+    {
+      "id": "u10",
+      "category": "update",
+      "split": "holdout",
+      "project": "roblox-ui",
+      "question": "bir tur kaç dakika sürüyor",
+      "expected": [
+        "Projeler/roblox-ui/Guncellemeler/Tur-Suresi-Yeni.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "ai-tv"
+      ]
+    },
+    {
+      "id": "t01",
+      "category": "temporal",
+      "split": "dev",
+      "project": "ai-tv",
+      "today": "2026-12-11",
+      "question": "dün ai-tv projesinde ne yaptık",
+      "expected": [
+        "Sonuçlar/2026-12-10-ai-tv-a1b2c303.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "roblox-ui"
+      ]
+    },
+    {
+      "id": "t02",
+      "category": "temporal",
+      "split": "holdout",
+      "project": "roblox-ui",
+      "today": "2026-12-12",
+      "question": "dün bildirimlerle ilgili ne yaptık",
+      "expected": [
+        "Sonuçlar/2026-12-11-roblox-ui-b1c2d303.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "ai-tv"
+      ]
+    },
+    {
+      "id": "t03",
+      "category": "temporal",
+      "split": "dev",
+      "project": "roblox-ui",
+      "today": "2026-12-10",
+      "question": "dün roblox tarafında hangi hatayı düzelttik",
+      "expected": [
+        "Sonuçlar/2026-12-09-roblox-ui-b1c2d302.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "ai-tv"
+      ]
+    },
+    {
+      "id": "t04",
+      "category": "temporal",
+      "split": "holdout",
+      "project": "ai-tv",
+      "today": "2026-12-09",
+      "question": "dün hangi bölümü yeniden render ettik",
+      "expected": [
+        "Sonuçlar/2026-12-08-ai-tv-a1b2c302.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "roblox-ui"
+      ]
+    },
+    {
+      "id": "t05",
+      "category": "temporal",
+      "split": "dev",
+      "project": "ai-tv",
+      "today": "2026-12-04",
+      "question": "en son oturumda ses tarafında ne bitti",
+      "expected": [
+        "Sonuçlar/2026-12-03-ai-tv-a1b2c301.md",
+        "Projeler/ai-tv/Last-Session.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "roblox-ui"
+      ]
+    },
+    {
+      "id": "t06",
+      "category": "temporal",
+      "split": "holdout",
+      "project": "roblox-ui",
+      "today": "2026-12-06",
+      "question": "dün mağaza ekranında ne değişti",
+      "expected": [
+        "Sonuçlar/2026-12-05-roblox-ui-b1c2d301.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "ai-tv"
+      ]
+    },
+    {
+      "id": "t07",
+      "category": "temporal",
+      "split": "dev",
+      "project": "roblox-ui",
+      "today": "2026-12-12",
+      "question": "geçen hafta arayüzde neler yaptık",
+      "expected": [
+        "Sonuçlar/2026-12-05-roblox-ui-b1c2d301.md",
+        "Sonuçlar/2026-12-09-roblox-ui-b1c2d302.md",
+        "Sonuçlar/2026-12-11-roblox-ui-b1c2d303.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "ai-tv"
+      ]
+    },
+    {
+      "id": "t08",
+      "category": "temporal",
+      "split": "holdout",
+      "project": "ai-tv",
+      "today": "2026-12-11",
+      "question": "dün müzik listesinde ne yaptık",
+      "expected": [
+        "Sonuçlar/2026-12-10-ai-tv-a1b2c303.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "roblox-ui"
+      ]
+    },
+    {
+      "id": "t09",
+      "category": "temporal",
+      "split": "dev",
+      "project": "ai-tv",
+      "today": "2026-12-12",
+      "question": "bu hafta render ile ilgili ne yaptık",
+      "expected": [
+        "Sonuçlar/2026-12-08-ai-tv-a1b2c302.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "roblox-ui"
+      ]
+    },
+    {
+      "id": "t10",
+      "category": "temporal",
+      "split": "holdout",
+      "project": "roblox-ui",
+      "today": "2026-12-04",
+      "question": "son oturumda envanter tarafında ne yapıldı",
+      "expected": [
+        "Projeler/roblox-ui/Last-Session.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "ai-tv"
+      ]
+    },
+    {
+      "id": "a01",
+      "category": "abstain",
+      "split": "dev",
+      "project": "ai-tv",
+      "question": "kubernetes pod otomatik ölçekleme eşiği kaç",
+      "silent": true,
+      "expected": [],
+      "forbidden_projects": [
+        "musteri-x",
+        "roblox-ui"
+      ]
+    },
+    {
+      "id": "a02",
+      "category": "abstain",
+      "split": "holdout",
+      "project": "ai-tv",
+      "question": "redis kümesi kaç düğümden oluşuyor",
+      "silent": true,
+      "expected": [],
+      "forbidden_projects": [
+        "musteri-x",
+        "roblox-ui"
+      ]
+    },
+    {
+      "id": "a03",
+      "category": "abstain",
+      "split": "dev",
+      "project": "roblox-ui",
+      "question": "stripe abonelik iptal webhook akışı nasıl",
+      "silent": true,
+      "expected": [],
+      "forbidden_projects": [
+        "musteri-x",
+        "ai-tv"
+      ]
+    },
+    {
+      "id": "a04",
+      "category": "abstain",
+      "split": "holdout",
+      "project": "roblox-ui",
+      "question": "apple ile giriş entegrasyonu hangi dosyada",
+      "silent": true,
+      "expected": [],
+      "forbidden_projects": [
+        "musteri-x",
+        "ai-tv"
+      ]
+    },
+    {
+      "id": "a05",
+      "category": "abstain",
+      "split": "dev",
+      "project": "roblox-ui",
+      "question": "unity shader graph ile su efekti nasıl yapılır",
+      "silent": true,
+      "expected": [],
+      "forbidden_projects": [
+        "musteri-x",
+        "ai-tv"
+      ]
+    },
+    {
+      "id": "a06",
+      "category": "abstain",
+      "split": "holdout",
+      "project": "ai-tv",
+      "question": "blender geometri düğümleriyle ağaç üretimi nasıl",
+      "silent": true,
+      "expected": [],
+      "forbidden_projects": [
+        "musteri-x",
+        "roblox-ui"
+      ]
+    },
+    {
+      "id": "a07",
+      "category": "abstain",
+      "split": "dev",
+      "project": "ai-tv",
+      "question": "podcast bölümlerini spotify hesabına nasıl yüklüyoruz",
+      "silent": true,
+      "expected": [],
+      "forbidden_projects": [
+        "musteri-x",
+        "roblox-ui"
+      ]
+    },
+    {
+      "id": "a08",
+      "category": "abstain",
+      "split": "holdout",
+      "project": "roblox-ui",
+      "question": "discord botu hangi komutları destekliyor",
+      "silent": true,
+      "expected": [],
+      "forbidden_projects": [
+        "musteri-x",
+        "ai-tv"
+      ]
+    },
+    {
+      "id": "a09",
+      "category": "abstain",
+      "split": "dev",
+      "project": "ai-tv",
+      "question": "postgres veritabanı yedekleri hangi saatte alınıyor",
+      "silent": true,
+      "expected": [],
+      "forbidden_projects": [
+        "musteri-x",
+        "roblox-ui"
+      ]
+    },
+    {
+      "id": "a10",
+      "category": "abstain",
+      "split": "holdout",
+      "project": "ai-tv",
+      "question": "elasticsearch indeks şablonu nasıl tanımlı",
+      "silent": true,
+      "expected": [],
+      "forbidden_projects": [
+        "musteri-x",
+        "roblox-ui"
+      ]
+    },
+    {
+      "id": "m01",
+      "category": "multi_note",
+      "split": "dev",
+      "project": "ai-tv",
+      "question": "sahne geçişlerinde kararma süresi ve ses mikserinde LUFS hedefi ne",
+      "expected": [
+        "Projeler/ai-tv/Sahne-Gecisleri.md",
+        "Projeler/ai-tv/Ses-Mikser-EBU.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "roblox-ui"
+      ]
+    },
+    {
+      "id": "m02",
+      "category": "multi_note",
+      "split": "holdout",
+      "project": "ai-tv",
+      "question": "altyazı okunurluğu ve gece sahnelerinde renk ayarı nasıl yapılıyor",
+      "expected": [
+        "Projeler/ai-tv/Altyazi-Fontu.md",
+        "Projeler/ai-tv/Renk-Lut-Profili.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "roblox-ui"
+      ]
+    },
+    {
+      "id": "m03",
+      "category": "multi_note",
+      "split": "dev",
+      "project": "roblox-ui",
+      "question": "mağaza butonuna çift basma koruması ve dokunma hedefi boyutu kuralları",
+      "expected": [
+        "Projeler/roblox-ui/Magaza-Butonu.md",
+        "Projeler/roblox-ui/Mobil-Dokunma.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "ai-tv"
+      ]
+    },
+    {
+      "id": "m04",
+      "category": "multi_note",
+      "split": "holdout",
+      "project": "roblox-ui",
+      "question": "hata bildirimi nerede gösteriliyor ve panel renk paleti ne",
+      "expected": [
+        "Projeler/roblox-ui/Hata-Bildirim-Toast.md",
+        "Projeler/roblox-ui/Tema-Paleti.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "ai-tv"
+      ]
+    },
+    {
+      "id": "m05",
+      "category": "multi_note",
+      "split": "dev",
+      "project": "ai-tv",
+      "question": "GPU render kuyruğu hatası ve kare önbelleği stratejisi",
+      "expected": [
+        "Projeler/ai-tv/Render-Kuyrugu.md",
+        "Projeler/ai-tv/Video-Onbellek.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "roblox-ui"
+      ]
+    },
+    {
+      "id": "m06",
+      "category": "multi_note",
+      "split": "holdout",
+      "project": "ai-tv",
+      "question": "konuşmacı kamera takibi ve dış servis gecikme limiti",
+      "expected": [
+        "Projeler/ai-tv/Otomatik-Kamera.md",
+        "Projeler/ai-tv/Zaman-Asimi-Gecikme.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "roblox-ui"
+      ]
+    },
+    {
+      "id": "m07",
+      "category": "multi_note",
+      "split": "dev",
+      "project": "roblox-ui",
+      "question": "envanter ızgara düzeni ve tween animasyon performansı",
+      "expected": [
+        "Projeler/roblox-ui/Envanter-Grid.md",
+        "Projeler/roblox-ui/Tween-Performans.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "ai-tv"
+      ]
+    },
+    {
+      "id": "m08",
+      "category": "multi_note",
+      "split": "holdout",
+      "project": "roblox-ui",
+      "question": "zıpkın menzil hesabı ve mağaza satın alma kilidi",
+      "expected": [
+        "Projeler/roblox-ui/Zipkin-Mekanigi.md",
+        "Projeler/roblox-ui/Magaza-Butonu.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "ai-tv"
+      ]
+    },
+    {
+      "id": "m09",
+      "category": "multi_note",
+      "split": "dev",
+      "project": "ai-tv",
+      "question": "giriş jeneriğinde hangi müzik çalınır ve ses kaç LUFS seviyesine dengelenir",
+      "expected": [
+        "Projeler/ai-tv/Telif-Muzik-Listesi.md",
+        "Projeler/ai-tv/Ses-Mikser-EBU.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "roblox-ui"
+      ]
+    },
+    {
+      "id": "m10",
+      "category": "multi_note",
+      "split": "holdout",
+      "project": null,
+      "question": "SQLite kilitlenme ayarı ve atomik dosya değişimi nasıl yapılır",
+      "expected": [
+        "Bilgi/Kavramlar/SQLite-WAL-Kilitleme.md",
+        "Bilgi/Kavramlar/Guvenli-Atomik-Yazim.md"
+      ],
+      "forbidden_projects": [
+        "musteri-x",
+        "ai-tv",
+        "roblox-ui"
+      ]
     }
   ]
 }
