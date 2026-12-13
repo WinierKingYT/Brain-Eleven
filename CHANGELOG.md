@@ -1,0 +1,65 @@
+# Sürüm notları
+
+Brain-Eleven [semantik sürümleme](https://semver.org/lang/tr/) kullanır: `MAJOR.MINOR.PATCH`.
+
+- **MINOR** (2.x.0): birleşmiş, kullanıcıya görünen yeni özellikler. Hook çıktı sözleşmesi (TA G3
+  sözleşme testi ve kartın dört başlığı) değişmeden kalır.
+- **PATCH** (2.x.y): yalnız hata düzeltmesi.
+- **MAJOR**: kasa düzeni ya da hook sözleşmesi geriye uyumsuz değişirse.
+
+**Sıklık:** `v2` dalında en az üç kullanıcıya görünen iş birikince ya da en geç haftada bir (hangisi
+önce gelirse) yeni MINOR sürüm; düzeltmeler hemen PATCH. Neden: iş günde birkaç PR hızında birleşiyor,
+her PR'a sürüm etiketi gürültü olur; haftalık sınır da gerçek kasada denenen sürümün çok geride
+kalmasını önler. Sürüm yalnız `v2` dalındaki son commit'in testleri (ubuntu + windows) yeşilken
+kesilir: `pyproject.toml` sürümü artırılır, bu dosyaya bölüm eklenir, `vX.Y.Z` etiketi atılır;
+`release.yml` testleri yeniden çalıştırıp GitHub Releases'a arşiv ve SHA256 özetiyle yayınlar.
+Paket kayıtlarına (PyPI vb.) yayın yapılmaz.
+
+## [Yayınlanmadı]
+
+## [2.1.0] - 2026-12-14
+
+v2.0.0'dan bu yana `v2` dalında birleşen işler (PR #144–#179).
+
+### Arama ve hafıza sınavı
+- Hafıza sınavı `eval-retrieval`: normal set, 90 vakalık zor set (`dev`/`holdout`), standart kapısı
+  (`--set standard`, boş ve dolu kasa) ve `baseline.json` kapısı.
+- Sorgu anında Türkçe↔İngilizce eşanlamlı genişletme, `context --explain`.
+- Aramada nadirlik ağırlığı (IDF) ve not açıklaması alanı; isteğe bağlı yerel Ollama vektör araması
+  (`embed enable --auto`, RRF birleştirme), kapalıyken davranış aynı.
+- Not ilişkileri: `yerine` (eski not aramadan çıkar, `← eskisi` işaretçisi) ve `dayanir`; eşit puanda
+  yeni karar öne geçer.
+- Aynı klasörde aynı başlıklı eski karar notu, frontmatter tarihi daha yeni bir sürüm varsa aramadan
+  çıkar (`IMPLICIT_REPLACE`).
+- Tarihli arama: "dün", "geçen hafta", "son oturum", `YYYY-MM-DD` → projenin `Sonuçlar/` notları.
+
+### Hook'lar ve standartlar
+- Hook'ta standart kartının işaret satırı yerine özü (Kontrol Listesi maddeleriyle); projede eşit
+  eşleşen standartlarda prompt kart gövdesiyle seçiyor.
+- Codex için Brain hook'ları (`install --client codex`).
+- Dosya türüne bağlı kurallar (`paths`) ve `AGENTS.md` bloğu.
+- Standart etkinlik sayacı ve standart kartı öğrenmesi (altı bölümlü kart, `Aday Farklar`).
+- Hook kayıt defteri (`hook_events.jsonl`, prompt metni yazılmaz) ve `rapor --days 7` haftalık özet.
+- SessionStart ve SubagentStart model karnesini indeksten buluyor (3.000 notta alt ajan başı ~430 → ~9 ms).
+
+### Kasa bakımı
+- Bağlam paketi `context-pack`, saf stdlib MCP sunucusu, kanonik etiket sözlüğü, açık sorular,
+  derleme notları.
+- Oturum madenciliği (`mine prepare/apply/report`), müşteri projesi ön kontrolü.
+- Haftalık toparlama `dream prepare/apply` (not silmez, en fazla 10 eskitme).
+- `learn --domain --review-at`, `stale`.
+
+### Düzeltmeler ve altyapı
+- Windows'ta ara sıra düşen standart eval testi (kopyalanan dosyaların değişme saati sabitlendi).
+- Hook tam kasa taraması 60 sn ile sınırlandı; SessionStart'ta model ısıtma.
+- CI: iş zaman aşımı (30 dk) ve aynı PR'ın eski koşusunun iptali.
+- Depo temizliği: v1'den kalan yapılandırma dosyaları, ölü kod ve kullanılmayan import'lar çıktı; README güncel.
+
+## [2.0.0] - 2026-12-04
+
+Obsidian kasası + SQLite indeks tabanlı v2: proje bazlı devir kartı, hook'lar, güvenli yazım,
+skill'ler, kapsam izolasyonu, iz kimliği, bağlantı haritası, proje haritası (G1–G17).
+
+## Önceki sürümler
+
+v1.0.0–v1.4.0 için GitHub Releases sayfasındaki notlara bakın.
