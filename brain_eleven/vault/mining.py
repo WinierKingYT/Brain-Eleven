@@ -34,7 +34,7 @@ MIN_USER_TURNS = 6
 DEFAULT_EXTRACT_TOKEN_CAP = 6000
 STALE_MINED_DAYS = 60
 MAX_MINED_ITEMS = 5
-VALID_MINED_KINDS = frozenset({"decision", "lesson", "mistake", "question"})
+VALID_MINED_KINDS = frozenset({"decision", "lesson", "mistake", "question", "technique"})
 VALID_CONFIDENCES = frozenset({"low", "medium", "high"})
 
 _EDIT_TOOL_NAMES = frozenset(
@@ -526,6 +526,9 @@ def _validate_apply_items(raw_payload: Any, job_project: str) -> list[dict[str, 
         if job_project and item_proj and item_proj.casefold() != job_project.casefold():
             raise ValueError(f"Öğe #{idx} proje kapsamı ({item_proj}) iş projesiyle ({job_project}) uyuşmuyor")
 
+        standard = _clean_line(str(item.get("standard") or ""))
+        if standard and kind != "technique":
+            raise ValueError(f"Öğe #{idx}: `standard` alanı yalnız `technique` için")
         validated.append(
             {
                 "kind": kind,
@@ -534,6 +537,7 @@ def _validate_apply_items(raw_payload: Any, job_project: str) -> list[dict[str, 
                 "project": item_proj or job_project,
                 "evidence": evidence,
                 "confidence": confidence,
+                "standard": standard,
             }
         )
     return validated
@@ -594,6 +598,7 @@ def mine_apply(
     created: list[str] = []
     updated: list[str] = []
     questions: list[dict[str, Any]] = []
+    candidates: list[dict[str, str]] = []
     dropped: list[dict[str, str]] = []
 
     for it in items:
@@ -623,6 +628,23 @@ def mine_apply(
                 now=stamp,
             )
             questions.append(q_res)
+            continue
+
+        if it["kind"] == "technique" and it["standard"]:
+            # B10: a technique tied to a standard becomes a candidate in Denemeler.md, never a card line.
+            from .standards import standard_add_candidate
+
+            try:
+                c_res = standard_add_candidate(
+                    vault_root,
+                    it["standard"],
+                    f"{it['title']}: {' '.join(it['body'].split())}"[:300],
+                    source=f"maden {session_hash}",
+                )
+            except (FileNotFoundError, ValueError) as exc:
+                dropped.append({"title": it["title"], "reason": f"standard_missing: {exc}"[:200]})
+                continue
+            candidates.append({"standard": c_res["slug"], "title": it["title"], "path": c_res["trials_path"]})
             continue
 
         similar = find_similar_notes(vault_root, it["title"], it["body"], project=item_proj, limit=1)
@@ -656,6 +678,8 @@ def mine_apply(
     summary_parts = [f"{len(created)} not", f"{len(updated)} güncelleme"]
     if questions:
         summary_parts.append(f"{len(questions)} soru")
+    if candidates:
+        summary_parts.append(f"{len(candidates)} aday fark")
     summary_text = f"maden: {', '.join(summary_parts)}"
 
     with file_lock(q_path):
@@ -668,8 +692,12 @@ def mine_apply(
         _write_queue_unlocked(q_path, jobs_now)
 
     daily_rel = "skipped"
-    if created or updated or questions:
-        first_rel = created[0] if created else (updated[0] if updated else questions[0].get("path", ""))
+    if created or updated or questions or candidates:
+        first_rel = (
+            created[0]
+            if created
+            else (updated[0] if updated else (questions[0].get("path", "") if questions else candidates[0]["path"]))
+        )
         try:
             daily_rel = log_daily_activity(
                 vault_root,
@@ -688,6 +716,7 @@ def mine_apply(
         "created": created,
         "updated": updated,
         "questions": questions,
+        "candidates": candidates,
         "dropped": dropped,
         "summary": summary_text,
         "daily_note": daily_rel,

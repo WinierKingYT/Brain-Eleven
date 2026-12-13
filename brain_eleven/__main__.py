@@ -38,6 +38,7 @@ def _build_contract_payload() -> dict[str, object]:
                 "name": "links",
                 "args": ["<note>"],
                 "flags": ["--json"],
+                "relations": ["replaces", "based_on"],
             },
             {
                 "name": "search",
@@ -75,10 +76,20 @@ def _build_contract_payload() -> dict[str, object]:
             {
                 "name": "standard-record",
                 "args": ["<slug>"],
-                "flags": ["--outcome", "--feedback", "--mode", "--tokens", "--turns", "--diff-note"],
+                "flags": [
+                    "--outcome",
+                    "--feedback",
+                    "--mode",
+                    "--tokens",
+                    "--turns",
+                    "--diff-note",
+                    "--source",
+                    "--supersedes",
+                    "--promote",
+                ],
             },
             {"name": "note-read", "args": ["<path>"]},
-            {"name": "note-create", "args": ["<path>"], "flags": ["--content", "--frontmatter", "--new", "--description"]},
+            {"name": "note-create", "args": ["<path>"], "flags": ["--content", "--frontmatter", "--new", "--description", "--yerine", "--dayanir"]},
             {
                 "name": "note-edit",
                 "args": ["<path>"],
@@ -86,7 +97,7 @@ def _build_contract_payload() -> dict[str, object]:
             },
             {"name": "task-create", "args": ["<title>"], "flags": ["--project", "--priority", "--status", "--body"]},
             {"name": "task-update", "args": ["<task_ref>"], "flags": ["--expected-revision", "--status", "--priority", "--title", "--body", "--append"]},
-            {"name": "learn", "args": ["<title>", "<content>"], "flags": ["--project", "--tag", "--source", "--trace-id", "--new", "--domain", "--review-at", "--description"]},
+            {"name": "learn", "args": ["<title>", "<content>"], "flags": ["--project", "--tag", "--source", "--trace-id", "--new", "--domain", "--review-at", "--description", "--yerine", "--dayanir"]},
             {"name": "stale", "flags": ["--domain", "--today", "--project", "--json"], "fields": ["rel_path", "title", "review_at", "source", "date"]},
             {"name": "ask", "args": ["<question>"], "flags": ["--project", "--context", "--client", "--trace-id"]},
             {"name": "questions", "flags": ["--project", "--all-projects", "--open", "--answered", "--json"]},
@@ -103,6 +114,7 @@ def _build_contract_payload() -> dict[str, object]:
             },
             {"name": "sync", "flags": ["--force"]},
             {"name": "doctor", "flags": ["--home", "--fix", "--fix-tags"]},
+            {"name": "dream", "args": ["<prepare|apply>", "[<plan.json>]"], "flags": ["--project", "--days", "--budget"]},
             {
                 "name": "embed",
                 "args": ["<enable|disable|status|sync>"],
@@ -211,6 +223,8 @@ def main(argv: list[str] | None = None) -> int:
     nc_cmd.add_argument("--frontmatter", default=None, help="JSON object string")
     nc_cmd.add_argument("--new", action="store_true", help="create even if similar notes exist and record similar_to")
     nc_cmd.add_argument("--description", default="", help="one-line note description (max 160 chars)")
+    nc_cmd.add_argument("--yerine", action="append", default=[], help="this note replaces that note (hidden from search)")
+    nc_cmd.add_argument("--dayanir", action="append", default=[], help="this note is based on that note")
 
     ne_cmd = sub.add_parser("note-edit", help="edit a vault note with expected sha256 verification")
     ne_cmd.add_argument("path")
@@ -260,6 +274,8 @@ def main(argv: list[str] | None = None) -> int:
     learn_cmd.add_argument("--review-at", default="", help="YYYY-MM-DD review date (needs --domain)")
     learn_cmd.add_argument("--new", action="store_true", help="create even if similar notes exist and record similar_to")
     learn_cmd.add_argument("--description", default="", help="one-line note description (max 160 chars)")
+    learn_cmd.add_argument("--yerine", action="append", default=[], help="this note replaces that note (hidden from search)")
+    learn_cmd.add_argument("--dayanir", action="append", default=[], help="this note is based on that note")
 
     ask_cmd = sub.add_parser("ask", help="record a non-blocking open question in Açık-Sorular.md")
     ask_cmd.add_argument("question")
@@ -437,12 +453,15 @@ def main(argv: list[str] | None = None) -> int:
 
     sr_cmd = sub.add_parser("standard-record", help="record a standard evaluation into Denemeler.md (and Kart.md)")
     sr_cmd.add_argument("slug")
-    sr_cmd.add_argument("--outcome", required=True)
+    sr_cmd.add_argument("--outcome", default="", help="trial result (required unless --promote)")
     sr_cmd.add_argument("--feedback", default="")
     sr_cmd.add_argument("--mode", choices=["with_card", "without_card"], default="with_card")
     sr_cmd.add_argument("--tokens", type=int, default=None)
     sr_cmd.add_argument("--turns", type=int, default=None)
     sr_cmd.add_argument("--diff-note", default="")
+    sr_cmd.add_argument("--source", default="", help="where the difference came from (card line: date · source · fark)")
+    sr_cmd.add_argument("--supersedes", type=int, default=None, help="move Öğrenilen Farklar item N to Denemeler.md")
+    sr_cmd.add_argument("--promote", type=int, default=None, help="move Aday Farklar item N from Denemeler.md to the card")
 
     mine_cmd = sub.add_parser("mine", help="prepare, apply, and report session mining jobs")
     mine_sub = mine_cmd.add_subparsers(dest="mine_action", required=True)
@@ -461,6 +480,16 @@ def main(argv: list[str] | None = None) -> int:
     mr_cmd = mine_sub.add_parser("report", help="list recent mined notes and pending queue count")
     mr_cmd.add_argument("--last", type=int, default=10)
     mr_cmd.add_argument("--json", action="store_true")
+
+    dream_cmd = sub.add_parser("dream", help="weekly tidy-up: prepare a review packet or apply an agent's plan")
+    dream_sub = dream_cmd.add_subparsers(dest="dream_action", required=True)
+    dp_cmd = dream_sub.add_parser("prepare", help="build the review packet (no model call)")
+    dp_cmd.add_argument("--project", default="")
+    dp_cmd.add_argument("--days", type=int, default=7)
+    dp_cmd.add_argument("--budget", type=int, default=6000)
+    da_cmd = dream_sub.add_parser("apply", help="validate and apply a tidy-up plan JSON")
+    da_cmd.add_argument("plan_file")
+    da_cmd.add_argument("--project", default="")
 
     embed_cmd = sub.add_parser("embed", help="manage optional local Ollama vector embeddings")
     embed_sub = embed_cmd.add_subparsers(dest="embed_action", required=True)
@@ -553,10 +582,12 @@ def main(argv: list[str] | None = None) -> int:
                     out_lines.append("Outgoing:")
                     for item in result["outgoing"]:
                         tgt = item["target_rel"] or "-"
-                        out_lines.append(f"  - [{item['kind']}] {item['target_raw']} -> {tgt} ({item['status']})")
+                        rel = f" {{{item['relation']}}}" if item.get("relation") else ""
+                        out_lines.append(f"  - [{item['kind']}]{rel} {item['target_raw']} -> {tgt} ({item['status']})")
                     out_lines.append("Backlinks:")
                     for item in result["backlinks"]:
-                        out_lines.append(f"  - {item['src_rel']} ({item['kind']})")
+                        rel = f", {item['relation']}" if item.get("relation") else ""
+                        out_lines.append(f"  - {item['src_rel']} ({item['kind']}{rel})")
                     print("\n".join(out_lines))
                     return 0
             elif args.command == "search":
@@ -593,12 +624,18 @@ def main(argv: list[str] | None = None) -> int:
                 if fm is not None and not isinstance(fm, dict):
                     raise ValueError("--frontmatter must be a JSON object")
                 content = args.content
-                if args.description:
-                    if fm is None:
-                        from .vault.frontmatter import parse_note
+                if args.description or args.yerine or args.dayanir:
+                    from .vault.frontmatter import parse_note, relation_links
 
+                    if fm is None:
                         fm, content = parse_note(content)
-                    fm = {**fm, "description": args.description}
+                    fm = dict(fm)
+                    if args.description:
+                        fm["description"] = args.description
+                    if relation_links(args.yerine):
+                        fm["yerine"] = relation_links(args.yerine)
+                    if relation_links(args.dayanir):
+                        fm["dayanir"] = relation_links(args.dayanir)
                 result = note_create(vault, args.path, content, frontmatter=fm, allow_similar=args.new)
             elif args.command == "note-edit":
                 from .vault import note_edit
@@ -667,6 +704,8 @@ def main(argv: list[str] | None = None) -> int:
                     domain=args.domain,
                     review_at=args.review_at,
                     description=args.description,
+                    yerine=args.yerine or None,
+                    dayanir=args.dayanir or None,
                 )
             elif args.command == "stale":
                 from .vault import stale_notes
@@ -930,9 +969,15 @@ def main(argv: list[str] | None = None) -> int:
                     result = standard_rules(
                         vault, args.project_dir, project=args.project, dry_run=args.dry_run, exclude=args.exclude
                     )
+            elif args.command == "standard-record" and args.promote is not None:
+                from .vault.standards import standard_promote
+
+                result = standard_promote(vault, args.slug, args.promote)
             elif args.command == "standard-record":
                 from .vault import standard_record
 
+                if not args.outcome.strip():
+                    raise ValueError("--outcome is required (or use --promote)")
                 result = standard_record(
                     vault,
                     args.slug,
@@ -942,6 +987,8 @@ def main(argv: list[str] | None = None) -> int:
                     tokens=args.tokens,
                     turns=args.turns,
                     diff_note=args.diff_note,
+                    source=args.source,
+                    supersedes=args.supersedes,
                 )
                 _record_standard_usage(
                     vault, "recorded", None, slug=result.get("slug") or args.slug, mode=args.mode, outcome=args.outcome
@@ -975,6 +1022,13 @@ def main(argv: list[str] | None = None) -> int:
                             lines.append(f"  - {n['rel_path']} ({n['author']}, geri bağlantı: {n['backlinks_count']})")
                         print("\n".join(lines))
                         return 0
+            elif args.command == "dream":
+                from .vault.dream import dream_apply, dream_prepare
+
+                if args.dream_action == "prepare":
+                    result = dream_prepare(vault, project=args.project, days=args.days, token_cap=args.budget)
+                else:
+                    result = dream_apply(vault, args.plan_file, project=args.project)
             elif args.command == "embed":
                 from .vault import disable_embeddings, enable_embeddings, get_embed_status, sync_embeddings
 

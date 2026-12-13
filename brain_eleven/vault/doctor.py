@@ -405,6 +405,17 @@ def doctor(
 
     without_description = _count_without_description(db_path) if index_ok else 0
 
+    from .index import replace_relation_problems
+
+    try:
+        replace_problems = replace_relation_problems(vault_root) if index_ok else {"self": [], "cycles": []}
+    except Exception:
+        replace_problems = {"self": [], "cycles": []}
+    for rel in replace_problems["self"]:
+        advice.append(f"Not kendi yerine geçiyor (`yerine` kendini gösteriyor): {rel}. Alanı düzelt.")
+    for cycle in replace_problems["cycles"]:
+        advice.append("`yerine` döngüsü: " + " → ".join(cycle + cycle[:1]) + ". Hangisinin güncel olduğunu seç.")
+
     ready = vault_ok and index_ok and configured and skills_ok and hook_ok
     result: dict[str, Any] = {
         "status": "READY" if ready else "ATTENTION",
@@ -444,6 +455,8 @@ def doctor(
             "stale_mined_notes": stale_mined_notes[:20],
             "stale_mined_notes_count": len(stale_mined_notes),
             "long_standard_essences": long_essences,
+            "replace_self": replace_problems["self"],
+            "replace_cycles": replace_problems["cycles"],
         },
         "advice": advice,
         "standard_usage": _standard_usage_safe(vault_root),

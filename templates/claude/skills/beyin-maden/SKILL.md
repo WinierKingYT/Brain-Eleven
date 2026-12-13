@@ -20,7 +20,7 @@ Amaç: Tamamlanan oturum transkriptlerinden gürültü ve sır üretmeden yalnı
    ```json
    [
      {
-       "kind": "decision | lesson | mistake | question",
+       "kind": "decision | lesson | mistake | question | technique",
        "title": "Kısa ve net başlık",
        "body": "En fazla 600 karakter kalıcı özet veya soru",
        "project": "<proje-adı veya boş>",
@@ -31,6 +31,7 @@ Amaç: Tamamlanan oturum transkriptlerinden gürültü ve sır üretmeden yalnı
    ```
    - `evidence` alanı `mine prepare` çıktısından birebir alıntı olmalıdır; tahmine dayalı kanıt yazma.
    - Emin olmadığın çıkarımlara `low` ver (otomatik elenir).
+   - İşe yarayan bir teknik `technique`; bir standarda aitse `"standard": "<slug>"` ekle: karta değil, o standardın `Denemeler.md` "Aday Farklar" bölümüne düşer (`standard-record <slug> --promote <no>` ile karta taşınır).
 3. **Doğrula ve kasaya işle:**
    `mine apply --job <job_id> --file <sonuc.json> --client <istemci>`
    `--client` değeri `mine prepare` aşamasında verilen istemciyle aynı olmalıdır. Benzer not varsa otomatik `Ek Kanıt` ekler; `question` öğelerini `Açık-Sorular.md`ye yazar; günlükte tek özet satır açar.

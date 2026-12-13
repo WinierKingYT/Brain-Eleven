@@ -43,7 +43,15 @@ CODEX_EVENTS: tuple[str, ...] = (
 )
 CLIENT_EVENTS: dict[str, tuple[str, ...]] = {"claude": EVENTS, "codex": CODEX_EVENTS}
 HOOK_TIMEOUT_S = 3  # Codex caps SessionEnd at 3 s; same value everywhere keeps entries uniform.
-SKILLS: tuple[str, ...] = ("beyin", "beyin-derle", "beyin-doktor", "beyin-guncelle", "beyin-maden", "beyin-yakala")
+SKILLS: tuple[str, ...] = (
+    "beyin",
+    "beyin-derle",
+    "beyin-doktor",
+    "beyin-guncelle",
+    "beyin-maden",
+    "beyin-toparla",
+    "beyin-yakala",
+)
 SKILL_TEMPLATES = Path(__file__).resolve().parents[2] / "templates" / "claude" / "skills"
 
 

@@ -70,7 +70,7 @@ her zaman aşağıdaki kilitli ve hash kontrollü CLI komutlarını kullan:
    - Hook özü vermediyse `standard-load --project <p>` (tam kart: `note-read Bilgi/Standartlar/<slug>/Kart.md`).
    - Kartta `paths` varsa projede `standard-rules --project-dir <proje> --exclude` dosya türüne bağlı kural üretir; Codex için `--format agents` AGENTS.md bloğunu basar.
    - Yeni standart açmak: `standard-init "<Ad>" --domain "<Alan>" --reference "<Yol/URL>"`
-   - Deneme sonucu ve fark kaydetmek: `standard-record <slug> --outcome "<sonuç>" --mode with_card --tokens <sayı> --turns <tur> --diff-note "<fark>"`
+   - Deneme sonucu ve fark kaydetmek: `standard-record <slug> --outcome "<sonuç>" --mode with_card --tokens <sayı> --turns <tur> --diff-note "<fark>"` (`--source "<kaynak>"`; eski bir farkın yerine geçiyorsa `--supersedes <no>`, eskisi `Denemeler.md`'ye taşınır). Aday farkı karta almak: `standard-record <slug> --promote <no>`. `standard-list --json` kartın `tools` listesini (araç yolu + tek satır açıklama) verir.
 
 ## Düzeltme ve Gizlilik
 
