@@ -6,6 +6,7 @@ from array import array
 from contextlib import closing
 from datetime import datetime, timezone
 import json
+import time
 import math
 import operator
 import os
@@ -144,7 +145,7 @@ def load_embed_config(vault: str | Path) -> dict[str, Any]:
         dims = dims_raw
     else:
         dims = DEFAULT_EMBED_DIMS
-    return {"enabled": enabled, "url": clean_url, "model": model, "dims": dims}
+    return {"enabled": enabled, "url": clean_url, "model": model, "dims": dims, "auto": bool(raw.get("auto", False))}
 
 
 def save_embed_config(
@@ -154,6 +155,7 @@ def save_embed_config(
     url: str | None = None,
     model: str | None = None,
     dims: Any = _SENTINEL,
+    auto: bool | None = None,
 ) -> dict[str, Any]:
     """Validate and atomically persist ``embedding.json`` in state_dir."""
     cur = load_embed_config(vault)
@@ -175,8 +177,10 @@ def save_embed_config(
         "url": clean_url,
         "model": clean_model,
         "dims": clean_dims,
+        "auto": bool(cur.get("auto", False)) if auto is None else bool(auto),
     }
     _atomic_write_json(embed_config_path(vault), payload)
+    _clear_auto_probe(vault)
     return payload
 
 
@@ -186,14 +190,19 @@ def enable_embeddings(
     model: str | None = None,
     dims: Any = _SENTINEL,
     url: str | None = None,
+    auto: bool = False,
 ) -> dict[str, Any]:
-    """Enable local embeddings in out-of-vault config and return new status."""
+    """Enable local embeddings in out-of-vault config and return new status.
+
+    ``auto=True`` (B6): vectors are used only while local Ollama answers and the model is installed;
+    otherwise search silently stays keyword-only. The check is cached for ``AUTO_PROBE_TTL_S``.
+    """
     resolved_model = model.strip() if isinstance(model, str) and model.strip() else None
     resolved_dims = dims
     if resolved_dims is _SENTINEL and resolved_model is not None:
         # bge-m3 and non-Qwen models default to their native dimensions unless caller sets --dims
         resolved_dims = DEFAULT_EMBED_DIMS if "qwen3-embedding" in resolved_model.lower() else None
-    cfg = save_embed_config(vault, enabled=True, url=url, model=resolved_model, dims=resolved_dims)
+    cfg = save_embed_config(vault, enabled=True, url=url, model=resolved_model, dims=resolved_dims, auto=auto)
     return {"status": "ENABLED", **cfg, "config_path": str(embed_config_path(vault))}
 
 
@@ -205,7 +214,7 @@ def disable_embeddings(vault: str | Path) -> dict[str, Any]:
         validate_embed_url(url)
     except ValueError:
         url = DEFAULT_EMBED_URL
-    cfg = save_embed_config(vault, enabled=False, url=url, model=cur.get("model"), dims=cur.get("dims"))
+    cfg = save_embed_config(vault, enabled=False, url=url, model=cur.get("model"), dims=cur.get("dims"), auto=False)
     return {"status": "DISABLED", **cfg, "config_path": str(embed_config_path(vault))}
 
 
@@ -440,6 +449,8 @@ def try_embed_note_after_write(vault: str | Path, rel_path: str, sha256: str, ra
     cfg = load_embed_config(vault_root)
     if not cfg.get("enabled"):
         return "disabled"
+    if cfg.get("auto") and not auto_vector_state(vault_root, cfg)["active"]:
+        return "auto_off"
 
     fm, body = parse_note(raw_text)
     note_type = str(fm.get("type") or "").strip().lower()
@@ -664,6 +675,67 @@ def _check_ollama_reachable(url: str, timeout: float = 0.8) -> tuple[bool, list[
         return False, []
 
 
+AUTO_PROBE_FILENAME = "embed-auto-probe.json"
+AUTO_PROBE_TTL_S = 600.0
+AUTO_PROBE_TIMEOUT_S = 0.3
+
+
+def _auto_probe_path(vault: str | Path) -> Path:
+    return state_dir_for_vault(vault) / AUTO_PROBE_FILENAME
+
+
+def _clear_auto_probe(vault: str | Path) -> None:
+    try:
+        _auto_probe_path(vault).unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def _model_present(model: str, models: list[str]) -> bool:
+    return model in models or f"{model}:latest" in models
+
+
+def auto_vector_state(vault: str | Path, cfg: dict[str, Any] | None = None, *, refresh: bool = False) -> dict[str, Any]:
+    """Whether vectors are usable right now. Manual mode: as configured. Auto mode: Ollama + model, cached."""
+    conf = cfg if cfg is not None else load_embed_config(vault)
+    if not conf.get("enabled"):
+        return {"mode": "off", "active": False, "reason": conf.get("config_error") or "disabled"}
+    if not conf.get("auto"):
+        return {"mode": "manual", "active": True, "reason": "enabled"}
+    path = _auto_probe_path(vault)
+    now = time.time()
+    if not refresh:
+        try:
+            cached = json.loads(path.read_text(encoding="utf-8"))
+            if (
+                isinstance(cached, dict)
+                and cached.get("url") == conf.get("url")
+                and cached.get("model") == conf.get("model")
+                and 0 <= now - float(cached.get("checked_at", 0)) < AUTO_PROBE_TTL_S
+            ):
+                return {"mode": "auto", "active": bool(cached.get("active")), "reason": str(cached.get("reason") or "")}
+        except (OSError, ValueError, TypeError):
+            pass
+    if _EMBED_FN_OVERRIDE is not None:
+        active, reason = True, "test_override"
+    else:
+        reachable, models = _check_ollama_reachable(str(conf.get("url") or DEFAULT_EMBED_URL), timeout=AUTO_PROBE_TIMEOUT_S)
+        if not reachable:
+            active, reason = False, "ollama_unreachable"
+        elif not _model_present(str(conf.get("model") or ""), models):
+            active, reason = False, "model_missing"
+        else:
+            active, reason = True, "ollama_ready"
+    try:
+        _atomic_write_json(
+            path,
+            {"checked_at": now, "active": active, "reason": reason, "url": conf.get("url"), "model": conf.get("model")},
+        )
+    except OSError:
+        pass
+    return {"mode": "auto", "active": active, "reason": reason}
+
+
 def get_embed_stats(vault: str | Path, *, db_path: Path | None = None) -> dict[str, Any]:
     """Return fast local config + SQLite vector/pending counts (no network call)."""
     vault_root = validate_vault_root(vault)
@@ -688,6 +760,7 @@ def get_embed_stats(vault: str | Path, *, db_path: Path | None = None) -> dict[s
             pass
     return {
         "enabled": bool(cfg.get("enabled")),
+        "mode": "off" if not cfg.get("enabled") else ("auto" if cfg.get("auto") else "manual"),
         "url": cfg.get("url"),
         "model": cfg.get("model"),
         "dims": cfg.get("dims"),
@@ -703,14 +776,18 @@ def get_embed_status(vault: str | Path) -> dict[str, Any]:
     stats = get_embed_stats(vault)
     reachable, models = _check_ollama_reachable(str(stats["url"] or DEFAULT_EMBED_URL))
     model = str(stats["model"] or "")
-    model_present = model in models or f"{model}:latest" in models if reachable else False
-    return {
+    model_present = _model_present(model, models) if reachable else False
+    out: dict[str, Any] = {
         "status": "ENABLED" if stats["enabled"] else "DISABLED",
         **stats,
         "ollama_reachable": reachable,
         "model_installed": model_present,
         "installed_models": models if reachable else [],
     }
+    if stats.get("mode") == "auto":
+        state = auto_vector_state(vault, refresh=True)
+        out["auto"] = {"active": state["active"], "reason": state["reason"]}
+    return out
 
 
 def vector_search_allowed(

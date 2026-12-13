@@ -105,7 +105,7 @@ def _build_contract_payload() -> dict[str, object]:
             {
                 "name": "embed",
                 "args": ["<enable|disable|status|sync>"],
-                "flags": ["--model", "--dims", "--url", "--batch-size"],
+                "flags": ["--model", "--dims", "--url", "--auto", "--batch-size"],
             },
             {
                 "name": "eval-retrieval",
@@ -458,6 +458,9 @@ def main(argv: list[str] | None = None) -> int:
     ee_cmd.add_argument("--model", default=None)
     ee_cmd.add_argument("--dims", type=int, default=None)
     ee_cmd.add_argument("--url", default=None)
+    ee_cmd.add_argument(
+        "--auto", action="store_true", help="use vectors only while local Ollama answers and the model is installed"
+    )
     embed_sub.add_parser("disable", help="disable local vector embeddings")
     embed_sub.add_parser("status", help="show embedding config, Ollama reachability, and vector counts")
     es_cmd = embed_sub.add_parser("sync", help="embed new, changed, or pending notes")
@@ -961,6 +964,8 @@ def main(argv: list[str] | None = None) -> int:
                         en_kwargs["dims"] = args.dims
                     if args.url is not None:
                         en_kwargs["url"] = args.url
+                    if args.auto:
+                        en_kwargs["auto"] = True
                     result = enable_embeddings(vault, **en_kwargs)
                 elif args.embed_action == "disable":
                     result = disable_embeddings(vault)

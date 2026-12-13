@@ -35,6 +35,8 @@ from .tasks import list_tasks
 
 MAX_SESSION_START_CHARS = 9500
 MAX_PROMPT_CHARS = 3500
+# Minimum keyword score for a UserPromptSubmit hit (scale depends on index.TERM_SCORING).
+HOOK_MIN_SCORE = 1.2
 MAX_SUBAGENT_CHARS = 2500
 # B12: Codex replaces a hook message above ~2,500 tokens with a file preview; stay below with a margin
 # (tahmin). Measured with the conservative UTF-8 estimator: ceil(bytes / 3) + 1 tokens.
@@ -837,7 +839,7 @@ def handle_user_prompt(vault: str | Path, payload: dict[str, Any], *, client: st
         project=project,
         limit=8,
         filter_stop_words=True,
-        min_score=1.5,
+        min_score=HOOK_MIN_SCORE,
         require_strong_match=True,
         auto_sync=False,
         vector_timeout=EMBED_HOOK_TIMEOUT_S,

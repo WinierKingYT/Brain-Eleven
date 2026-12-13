@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from difflib import SequenceMatcher
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import posixpath
@@ -680,11 +681,26 @@ def sync_vault_if_needed(
     return res
 
 
+# B6: term weighting. "plain" = title x3 + body x1 (pre-B6); "idf" multiplies each query term by
+# idf(df) / idf(1) (rare terms keep full weight, common ones shrink); "bm25" also saturates term frequency
+# and normalizes by note length. Chosen on the hard set's dev split only (Kural 6).
+TERM_SCORING = "idf"
+BM25_K1 = 1.2
+BM25_B = 0.75
+
+
+def _idf(n_docs: int, df: int) -> float:
+    return math.log(1.0 + (n_docs - df + 0.5) / (df + 0.5))
+
+
 def _score_candidates_from_terms(
     conn: sqlite3.Connection,
     q_terms: list[tuple[str, float, bool]] | list[str],
+    *,
+    scoring: str | None = None,
 ) -> dict[str, tuple[float, int, bool, bool]]:
     """Compute weighted term score, original-match count, strong-match flag, and original-matched flag."""
+    mode = scoring or TERM_SCORING
     norm_terms: list[tuple[str, float, bool]] = [
         (item if isinstance(item, tuple) else (str(item), 1.0, True))
         for item in q_terms
@@ -692,9 +708,11 @@ def _score_candidates_from_terms(
     n_t = len(norm_terms)
     best_title: dict[str, list[float]] = {}
     best_body: dict[str, list[float]] = {}
+    body_freq: dict[str, list[int]] = {}
+    want_freq = mode == "bm25"
 
     for idx, (q_tok, _, _) in enumerate(norm_terms):
-        term_rows: list[tuple[str, str, str]] = []
+        term_rows: list[tuple[str, str, str, int]] = []
         if len(q_tok) >= 3:
             if len(q_tok) >= 6:
                 stem = q_tok[:5]
@@ -704,7 +722,7 @@ def _score_candidates_from_terms(
                 stem = q_tok[:4]
             term_rows.extend(
                 conn.execute(
-                    "SELECT rel_path, field, term FROM note_terms WHERE term >= ? AND term < ?",
+                    "SELECT rel_path, field, term, freq FROM note_terms WHERE term >= ? AND term < ?",
                     (stem, stem + "\uffff"),
                 ).fetchall()
             )
@@ -715,20 +733,20 @@ def _score_candidates_from_terms(
                 placeholders = ",".join("?" for _ in batch)
                 term_rows.extend(
                     conn.execute(
-                        f"SELECT rel_path, field, term FROM note_terms WHERE term IN ({placeholders})",
+                        f"SELECT rel_path, field, term, freq FROM note_terms WHERE term IN ({placeholders})",
                         batch,
                     ).fetchall()
                 )
         else:
             term_rows.extend(
                 conn.execute(
-                    "SELECT rel_path, field, term FROM note_terms WHERE term = ?",
+                    "SELECT rel_path, field, term, freq FROM note_terms WHERE term = ?",
                     (q_tok,),
                 ).fetchall()
             )
 
         weight_cache: dict[str, float] = {}
-        for rel_path, field, doc_term in term_rows:
+        for rel_path, field, doc_term, freq in term_rows:
             w = weight_cache.get(doc_term)
             if w is None:
                 w = token_matches(q_tok, doc_term)
@@ -742,11 +760,42 @@ def _score_candidates_from_terms(
                 target_map[rel_path] = arr
             if w > arr[idx]:
                 arr[idx] = w
+            if want_freq and field != "title":
+                farr = body_freq.get(rel_path)
+                if farr is None:
+                    farr = [0] * n_t
+                    body_freq[rel_path] = farr
+                farr[idx] += int(freq or 0)
+
+    candidates = set(best_title) | set(best_body)
+    term_idf = [1.0] * n_t
+    len_norm: dict[str, float] = {}
+    if mode in ("idf", "bm25") and candidates:
+        n_docs = int(conn.execute("SELECT COUNT(*) FROM notes").fetchone()[0] or 0)
+        if n_docs > 0:
+            idf_max = _idf(n_docs, 1)
+            dfs = [0] * n_t
+            for rp in candidates:
+                t_arr = best_title.get(rp)
+                b_arr = best_body.get(rp)
+                for idx in range(n_t):
+                    if (t_arr is not None and t_arr[idx] > 0.0) or (b_arr is not None and b_arr[idx] > 0.0):
+                        dfs[idx] += 1
+            for idx, df in enumerate(dfs):
+                if df > 0 and idf_max > 0:
+                    term_idf[idx] = max(0.0, _idf(n_docs, df)) / idf_max
+        if mode == "bm25" and body_freq:
+            lengths = _body_lengths(conn, list(body_freq))
+            avg = _avg_body_length(conn)
+            for rp, dl in lengths.items():
+                len_norm[rp] = 1.0 - BM25_B + BM25_B * (dl / avg if avg > 0 else 1.0)
 
     summary: dict[str, tuple[float, int, bool, bool]] = {}
-    for rel_path in set(best_title) | set(best_body):
+    for rel_path in candidates:
         t_arr = best_title.get(rel_path)
         b_arr = best_body.get(rel_path)
+        f_arr = body_freq.get(rel_path)
+        norm = len_norm.get(rel_path, 1.0)
         score = 0.0
         matched_orig = 0
         strong = False
@@ -758,10 +807,35 @@ def _score_candidates_from_terms(
                     strong = True
                 if is_orig:
                     matched_orig += 1
-                score += (tv * 3.0 + bv * 1.0) * weight
+                if mode == "bm25" and bv > 0.0 and f_arr is not None and f_arr[idx] > 0:
+                    tf = f_arr[idx]
+                    # Saturated tf, scaled so tf=1 in an average-length note keeps weight 1.0.
+                    sat = tf * (BM25_K1 + 1.0) / (tf + BM25_K1 * norm)
+                    bv = bv * sat
+                score += (tv * 3.0 + bv * 1.0) * weight * term_idf[idx]
         if score > 0.0:
             summary[rel_path] = (score, matched_orig, strong, matched_orig > 0)
     return summary
+
+
+def _body_lengths(conn: sqlite3.Connection, rel_paths: list[str]) -> dict[str, int]:
+    out: dict[str, int] = {}
+    for start in range(0, len(rel_paths), _SQL_CHUNK):
+        batch = rel_paths[start : start + _SQL_CHUNK]
+        placeholders = ",".join("?" for _ in batch)
+        for rp, total in conn.execute(
+            f"SELECT rel_path, SUM(freq) FROM note_terms WHERE field != 'title' AND rel_path IN ({placeholders}) GROUP BY rel_path",
+            batch,
+        ):
+            out[rp] = int(total or 0)
+    return out
+
+
+def _avg_body_length(conn: sqlite3.Connection) -> float:
+    row = conn.execute(
+        "SELECT CAST(SUM(freq) AS REAL) / MAX(1, COUNT(DISTINCT rel_path)) FROM note_terms WHERE field != 'title'"
+    ).fetchone()
+    return float(row[0] or 0.0)
 
 
 def _make_snippet(body: str, q_tokens: list[str], max_chars: int = 240) -> str:
@@ -882,6 +956,14 @@ def search_notes(
 
     embed_cfg = load_embed_config(vault_root)
     vec_enabled = bool(embed_cfg.get("enabled")) and clean_trace_id is None and bool((query or "").strip())
+    auto_off_reason = ""
+    if vec_enabled and embed_cfg.get("auto"):
+        from .embeddings import auto_vector_state
+
+        auto_state = auto_vector_state(vault_root, embed_cfg)
+        if not auto_state["active"]:
+            vec_enabled = False
+            auto_off_reason = f"auto_off:{auto_state['reason']}"
 
     raw_tokens = meaningful_tokens(query) if filter_stop_words else tokenize(query)
     q_tokens = list(dict.fromkeys(raw_tokens))
@@ -917,7 +999,9 @@ def search_notes(
     vec_ranked: list[tuple[str, float]] = []
     vec_meta: dict[str, Any] = {
         "vector": "off",
-        "vector_reason": embed_cfg.get("config_error") or ("trace_id" if clean_trace_id is not None else "disabled"),
+        "vector_reason": embed_cfg.get("config_error")
+        or auto_off_reason
+        or ("trace_id" if clean_trace_id is not None else "disabled"),
     }
     allowed_meta: dict[str, tuple[sqlite3.Row, str]] = {}
     body_map: dict[str, tuple[str, str, str]] = {}
