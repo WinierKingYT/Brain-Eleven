@@ -80,7 +80,7 @@ from .project_map import generate_all_project_maps, generate_project_map
 from .questions import ask_question, list_questions, parse_questions_markdown
 from .records import log_daily_activity, stale_notes, vault_recap, vault_yakala, write_learning, write_receipt
 from .search_text import STOP_WORDS, meaningful_tokens, normalize_turkish, token_matches, tokenize
-from .standards import standard_init, standard_list, standard_record
+from .standards import standard_essence, standard_init, standard_list, standard_load, standard_record
 from .synonyms import SYNONYM_EXPANSION_WEIGHT, expand_query_tokens, load_synonyms
 from .tags import canonicalize_tags, fix_vault_tags, list_tags, load_tag_dictionary
 from .tasks import TaskRevisionConflictError, list_tasks, task_create, task_update
@@ -186,8 +186,10 @@ __all__ = [
     "set_default_vault",
     "set_embed_fn_override",
     "should_run_hook_sync",
+    "standard_essence",
     "standard_init",
     "standard_list",
+    "standard_load",
     "standard_record",
     "state_dir_for_vault",
     "sync_embeddings",

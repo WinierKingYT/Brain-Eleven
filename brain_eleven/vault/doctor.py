@@ -126,6 +126,28 @@ def _scan_note_quality(vault_root: Path, db_path: Path) -> dict[str, Any]:
     }
 
 
+def _long_standard_essences(vault_root: Path) -> list[dict[str, Any]]:
+    """B3: standard cards whose essence (Kontrol Listesi + Kaçınılacaklar) exceeds the hook budget (fail-open)."""
+    try:
+        from .standards import DEFAULT_ESSENCE_CHARS, essence_from_body, standard_list
+        from .frontmatter import parse_note
+
+        out: list[dict[str, Any]] = []
+        for item in standard_list(vault_root).get("standards") or []:
+            card_rel = str(item.get("card_path") or "")
+            card = vault_root / card_rel
+            if not card_rel or not card.is_file():
+                continue
+            _, body = parse_note(card.read_text(encoding="utf-8-sig", errors="replace"))
+            slug = card_rel.split("/")[2]
+            chars = len(essence_from_body(body, slug, max_chars=10**9))
+            if chars > DEFAULT_ESSENCE_CHARS:
+                out.append({"card_path": card_rel, "chars": chars, "limit": DEFAULT_ESSENCE_CHARS})
+        return out
+    except Exception:
+        return []
+
+
 def _standard_usage_safe(vault_root: Path) -> dict[str, Any]:
     """B2: last 7 days of standard usage (fail-open)."""
     try:
@@ -310,6 +332,13 @@ def doctor(
             f"{embed_stats['pending_count']} note(s) pending embedding; run `python -m brain_eleven --vault \"{vault_root}\" embed sync`."
         )
 
+    long_essences = _long_standard_essences(vault_root)
+    for item in long_essences:
+        advice.append(
+            f"Kart özü uzun, kısalt: {item['card_path']} (Kontrol Listesi + Kaçınılacaklar {item['chars']} karakter, "
+            f"sınır {item['limit']})."
+        )
+
     ready = vault_ok and index_ok and configured and skills_ok and hook_ok
     result: dict[str, Any] = {
         "status": "READY" if ready else "ATTENTION",
@@ -347,6 +376,7 @@ def doctor(
             "compilation_candidates_count": len(compilation_candidates),
             "stale_mined_notes": stale_mined_notes[:20],
             "stale_mined_notes_count": len(stale_mined_notes),
+            "long_standard_essences": long_essences,
         },
         "advice": advice,
         "standard_usage": _standard_usage_safe(vault_root),

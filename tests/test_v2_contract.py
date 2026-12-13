@@ -76,6 +76,7 @@ def test_g6_contract_context_filters_receipt_event_id_and_standard_list(tmp_path
     assert contract["version"] == __version__
     cmd_names = {c["name"] for c in contract["commands"]}
     assert {"context", "receipt", "standard-init", "standard-list", "standard-record", "contract"} <= cmd_names
+    assert "standard-load" in cmd_names  # B3
 
     # context --type and --tag repeatable filters + G2 scope + stable keys
     note_create(

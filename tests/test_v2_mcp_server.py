@@ -116,6 +116,7 @@ def test_g19_mcp_subprocess_protocol_tools_scope_readonly_and_errors(tmp_path, c
             "brain_note_read",
             "brain_links",
             "brain_standard_list",
+            "brain_standard_load",
             "brain_contract",
             "brain_note_create",
             "brain_note_edit",
@@ -123,6 +124,8 @@ def test_g19_mcp_subprocess_protocol_tools_scope_readonly_and_errors(tmp_path, c
             "brain_learn",
             "brain_ask",
         } == set(tools.keys())
+        assert len(tools) == 12  # B3: brain_standard_load
+        assert tools["brain_standard_load"]["annotations"]["readOnlyHint"] is True
         assert tools["brain_context"]["annotations"]["readOnlyHint"] is True
         assert tools["brain_context_pack"]["annotations"]["readOnlyHint"] is True
         assert tools["brain_note_edit"]["annotations"]["destructiveHint"] is False
@@ -252,6 +255,7 @@ def test_g19_mcp_subprocess_protocol_tools_scope_readonly_and_errors(tmp_path, c
         assert "brain_learn" not in ro_tools
         assert "brain_ask" not in ro_tools
         assert "brain_context" in ro_tools
+        assert "brain_standard_load" in ro_tools  # B3: open in read-only mode too
         denied = _rpc(ro, {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "brain_receipt", "arguments": {"summary": "hayır"}}})
         assert denied["error"]["code"] == -32601
         assert ro.stdin
@@ -326,3 +330,20 @@ def test_b2_mcp_note_read_counts_standard_card(tmp_path, monkeypatch):
     monkeypatch.setenv("BRAIN_ELEVEN_MODE", "orchestra")
     server._call_tool("brain_note_read", {"path": "Bilgi/Standartlar/react-kart/Kart.md"})
     assert read_usage(vault)[-1]["source"] == "orchestra"
+
+
+def test_b3_mcp_standard_load_by_slug_and_project_scope(tmp_path):
+    from brain_eleven.runtime.mcp_server import BrainMcpServer
+
+    vault = tmp_path / "kasa"
+    init_vault(vault)
+    standard_init(vault, "React Kart", domain="frontend", project="ProjeWeb", tags=["frontend"])
+    standard_init(vault, "Gizli Kart", domain="musteri", project="Baska", tags=["musteri"])
+    server = BrainMcpServer(vault, project="ProjeWeb", client="claude", read_only=True)
+    one = server._call_tool("brain_standard_load", {"slug": "react-kart"})
+    assert one["count"] == 1 and "### Kontrol Listesi" in one["text"]
+    assert one["text"].endswith("Tam kart: Bilgi/Standartlar/react-kart/Kart.md")
+    proj = server._call_tool("brain_standard_load", {})
+    assert [c["slug"] for c in proj["standards"]] == ["react-kart"]
+    with pytest.raises(PermissionError):
+        server._call_tool("brain_standard_load", {"slug": "gizli-kart"})

@@ -603,10 +603,11 @@ def test_g7_standards_hint_in_session_and_subagent_start(tmp_path):
     ):
         assert "Bilgi/Standartlar/react-kart/Kart.md" in ctx
         assert "luau-sahne" not in ctx
-        assert "Kontrol Listesi" not in ctx  # only short hint line, never the full card
-        std_lines = [ln for ln in ctx.splitlines() if "Standart" in ln and "note-read" in ln]
-        assert len(std_lines) == 1
-        assert len(std_lines[0]) <= 300
+        # B3: the essence (Kontrol Listesi + Kaçınılacaklar) replaces the pointer line, never the full card
+        assert "## Standart Özü (react-kart)" in ctx
+        assert "### Kontrol Listesi" in ctx
+        assert "## Teknikler" not in ctx and "## Referans" not in ctx
+        assert "Tam kart: Bilgi/Standartlar/react-kart/Kart.md" in ctx
 
     ss_bos = dispatch_hook(vault, "claude", "SessionStart", {"session_id": "s-g7-2", "cwd": str(proj_bos)})
     sub_bos = dispatch_hook(vault, "claude", "SubagentStart", {"session_id": "s-g7-2", "cwd": str(proj_bos)})
@@ -789,7 +790,111 @@ def test_b2_user_prompt_injection_of_standard_card_is_counted(tmp_path):
         "UserPromptSubmit",
         {"session_id": "s-b2-up", "cwd": str(proj), "prompt": "React Kart standart teknikleri kontrol listesi"},
     )
-    assert "[[Bilgi/Standartlar/react-kart/Kart]]" in out["hookSpecificOutput"]["additionalContext"]
+    assert "## Standart Özü (react-kart)" in out["hookSpecificOutput"]["additionalContext"]  # B3 essence
     rows = [r for r in _usage_rows(vault) if r["event"] == "injected"]
     assert len(rows) == 1  # Denemeler.md link is not a card, counted once
     assert rows[0]["hook_event"] == "UserPromptSubmit" and rows[0]["slug"] == "react-kart"
+
+
+def _write_card(vault: Path, slug: str, *, checklist: list[str], avoid: list[str], extra: str = "") -> None:
+    card = vault / f"Bilgi/Standartlar/{slug}/Kart.md"
+    text = card.read_text(encoding="utf-8")
+    head, _, _ = text.partition("## Referans")
+    body = (
+        "## Referans\n\n- REFERANS-METNI\n\n## Teknikler\n\n- TEKNIK-METNI\n\n## Kaçınılacaklar\n\n"
+        + "\n".join(f"- {a}" for a in avoid)
+        + "\n\n## Kontrol Listesi\n\n"
+        + "\n".join(f"- [ ] {c}" for c in checklist)
+        + "\n\n## Öğrenilen Farklar\n\n- FARK-METNI\n"
+        + extra
+    )
+    card.write_text(head + body, encoding="utf-8")
+
+
+def test_b3_standard_essence_sections_order_clip_secret_and_placeholder(tmp_path):
+    from brain_eleven.vault import standard_essence, standard_init
+
+    vault = tmp_path / "kasa"
+    init_vault(vault)
+    standard_init(vault, "React Kart", domain="frontend", project="ProjeWeb", tags=["frontend"])
+    empty = standard_essence(vault, "react-kart")
+    # untouched template: the placeholder Kaçınılacaklar item is skipped, the default checklist item stays
+    assert "(Kaçınılacak hata" not in empty["text"] and "### Kontrol Listesi" in empty["text"]
+    _write_card(
+        vault,
+        "react-kart",
+        checklist=[f"Madde {i} " + "k" * 60 for i in range(10)] + ["api_key = sk-ant-api03-" + "a" * 40],
+        avoid=["Sabit genişlikli düğmeler.", "Gri üstüne gri yazı."],
+    )
+    res = standard_essence(vault, "react-kart", max_chars=2000)
+    text = res["text"]
+    assert text.index("### Kontrol Listesi") < text.index("### Kaçınılacaklar")
+    for banned in ("REFERANS-METNI", "TEKNIK-METNI", "FARK-METNI", "sk-ant-api03"):
+        assert banned not in text
+    assert text.endswith("Tam kart: Bilgi/Standartlar/react-kart/Kart.md")
+    small = standard_essence(vault, "react-kart", max_chars=400)
+    assert len(small["text"]) <= 400 and small["truncated"] is True
+    assert all(ln.startswith(("###", "- [ ] Madde", "Tam kart:")) for ln in small["text"].splitlines())
+
+
+def test_b3_session_start_full_vault_keeps_essence_within_budget(tmp_path):
+    vault, proj = _b2_setup(tmp_path)
+    _write_card(vault, "react-kart", checklist=["Her düğme 48 piksel."], avoid=["Gri üstüne gri yazı."])
+    filler = "\n".join(f"- Uzun madde {i}: " + "dolgu " * 30 for i in range(80))
+    for rel in ("Companion/Core.md", "Companion/Kurallar.md", "Companion/Threads.md", "Projeler/ProjeWeb/Kurallar.md"):
+        path = vault / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f"---\ntype: rules\n---\n\n# Başlık\n\n{filler}\n", encoding="utf-8")
+    out = dispatch_hook(vault, "claude", "SessionStart", {"session_id": "s-b3-full", "cwd": str(proj)})
+    ctx = out["hookSpecificOutput"]["additionalContext"]
+    assert len(ctx) <= MAX_SESSION_START_CHARS
+    assert "## Standart Özü (react-kart)" in ctx and "Her düğme 48 piksel." in ctx
+    assert ctx.index("## Standart Özü") < ctx.index("Core (Sahip Profili)")
+
+    sub = dispatch_hook(vault, "claude", "SubagentStart", {"session_id": "s-b3-full", "cwd": str(proj)})
+    sub_ctx = sub["hookSpecificOutput"]["additionalContext"]
+    assert len(sub_ctx) <= MAX_SUBAGENT_CHARS and "Her düğme 48 piksel." in sub_ctx
+
+
+def test_b3_ambiguous_match_gives_names_only_and_prompt_dedup_with_compact(tmp_path):
+    from brain_eleven.vault import standard_init
+
+    vault, proj = _b2_setup(tmp_path)
+    standard_init(vault, "Vue Kart", domain="frontend", project="ProjeWeb", tags=["frontend"])
+    ss = dispatch_hook(vault, "claude", "SessionStart", {"session_id": "s-amb", "cwd": str(proj)})
+    ctx = ss["hookSpecificOutput"]["additionalContext"]
+    assert "Standart Özü" not in ctx
+    assert "standard-load --project ProjeWeb" in ctx and "react-kart" in ctx and "vue-kart" in ctx
+
+    # A prompt that names one standard strongly gets its essence once per session.
+    payload = {"session_id": "s-amb", "cwd": str(proj), "prompt": "react kart düğmelerini frontend için düzenle"}
+    first = dispatch_hook(vault, "claude", "UserPromptSubmit", payload)
+    assert "## Standart Özü (react-kart)" in first["hookSpecificOutput"]["additionalContext"]
+    again = dispatch_hook(vault, "claude", "UserPromptSubmit", payload)
+    assert "Standart Özü" not in ((again.get("hookSpecificOutput") or {}).get("additionalContext") or "")
+    # After compaction the session's injected set is reset: the essence may come back.
+    dispatch_hook(vault, "claude", "SessionStart", {"session_id": "s-amb", "cwd": str(proj), "source": "compact"})
+    third = dispatch_hook(vault, "claude", "UserPromptSubmit", payload)
+    assert "## Standart Özü (react-kart)" in third["hookSpecificOutput"]["additionalContext"]
+
+
+def test_b3_cli_standard_load_and_doctor_long_essence_warning(tmp_path, capsys):
+    from brain_eleven.vault.doctor import doctor
+
+    vault, _ = _b2_setup(tmp_path)
+    capsys.readouterr()
+    assert main(["--vault", str(vault), "standard-load", "react-kart"]) == 0
+    out = capsys.readouterr().out
+    assert out.startswith("### Kontrol Listesi") and "Tam kart:" in out
+    assert main(["--vault", str(vault), "standard-load", "--project", "ProjeWeb", "--json"]) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data["count"] == 1 and data["standards"][0]["slug"] == "react-kart"
+    assert data["standards"][0]["text"].startswith("## Standart: React Kart")
+    assert main(["--vault", str(vault), "standard-load"]) == 2
+    capsys.readouterr()
+
+    assert doctor(vault)["quality"]["long_standard_essences"] == []
+    _write_card(vault, "react-kart", checklist=[f"Uzun madde {i} " + "u" * 80 for i in range(30)], avoid=["x"])
+    rep = doctor(vault)
+    assert rep["quality"]["long_standard_essences"][0]["card_path"] == "Bilgi/Standartlar/react-kart/Kart.md"
+    assert any("Kart özü uzun, kısalt" in a for a in rep["advice"])

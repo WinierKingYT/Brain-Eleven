@@ -67,7 +67,7 @@ her zaman aşağıdaki kilitli ve hash kontrollü CLI komutlarını kullan:
    - Skill düzeltmesi için `topic: Skill - <skill adı>` notu yaz (o skill
      açılınca bağlama eklenir).
 8. **Kalite Standartları (`Bilgi/Standartlar/<ad>/`):**
-   - İlgili işe başlamadan önce `standard-list` çalıştır; alan veya etiketle eşleşen standart varsa `note-read Bilgi/Standartlar/<slug>/Kart.md` ile kartı yükle ve teknikleri ile kontrol listesini uygula.
+   - Hook özü vermediyse `standard-load --project <p>` (tam kart: `note-read Bilgi/Standartlar/<slug>/Kart.md`).
    - Yeni standart açmak: `standard-init "<Ad>" --domain "<Alan>" --reference "<Yol/URL>"`
    - Deneme sonucu ve fark kaydetmek: `standard-record <slug> --outcome "<sonuç>" --mode with_card --tokens <sayı> --turns <tur> --diff-note "<fark>"`
 

@@ -324,3 +324,209 @@ def standard_record(
     if daily_status == "skipped":
         out["daily_note"] = "skipped"
     return out
+
+
+# ---------------------------------------------------------------------------
+# B3: card essence (Kontrol Listesi + Kaçınılacaklar) and project matching
+# ---------------------------------------------------------------------------
+
+ESSENCE_SECTIONS: tuple[str, ...] = ("Kontrol Listesi", "Kaçınılacaklar")
+DEFAULT_ESSENCE_CHARS = 2000
+_PLACEHOLDER_RE = re.compile(r"^\s*(?:[-*]\s*(?:\[[ xX]\]\s*)?)?\([^()]*\)\s*$")
+
+
+def _card_rel(slug: str) -> str:
+    return f"Bilgi/Standartlar/{slug}/Kart.md"
+
+
+def _split_card_sections(body: str) -> dict[str, list[str]]:
+    sections: dict[str, list[str]] = {}
+    name: str | None = None
+    for line in (body or "").splitlines():
+        m = re.match(r"^(#{2,3})\s+(.*?)\s*$", line)
+        if m:
+            name = normalize_turkish(m.group(2))
+            sections.setdefault(name, [])
+            continue
+        if name is not None:
+            sections[name].append(line)
+    return sections
+
+
+def _section_items(lines: list[str]) -> list[str]:
+    """Group a section's lines into items (a bullet plus its indented continuation lines)."""
+    from brain_eleven.runtime.capture_safety import contains_any_secret
+    from brain_eleven.runtime.secret_check import contains_secret
+
+    items: list[list[str]] = []
+    for raw in lines:
+        line = raw.rstrip()
+        if not line.strip():
+            continue
+        if contains_secret(line) or contains_any_secret(line):
+            continue
+        if re.match(r"^\s*[-*]\s+", line) and not line.startswith((" ", "\t")):
+            items.append([line])
+        elif items:
+            items[-1].append(line)
+        else:
+            items.append([line])
+    out: list[str] = []
+    for item in items:
+        text = "\n".join(item)
+        if _PLACEHOLDER_RE.match(text):
+            continue  # untouched template placeholder such as "- (Kaçınılacak hata ...)"
+        out.append(text)
+    return out
+
+
+def essence_from_body(body: str, slug: str, *, max_chars: int = DEFAULT_ESSENCE_CHARS, header: str | None = None) -> str:
+    """Return the card essence text: Kontrol Listesi then Kaçınılacaklar, clipped at item boundaries.
+
+    The last line is always ``Tam kart: Bilgi/Standartlar/<slug>/Kart.md``. Returns "" when both sections are empty.
+    """
+    sections = _split_card_sections(body)
+    footer = f"Tam kart: {_card_rel(slug)}"
+    parts: list[tuple[str, list[str]]] = []
+    for name in ESSENCE_SECTIONS:
+        items = _section_items(sections.get(normalize_turkish(name), []))
+        if items:
+            parts.append((name, items))
+    if not parts:
+        return ""
+    lines: list[str] = [header] if header else []
+    used = sum(len(x) + 1 for x in lines) + len(footer)
+    for name, items in parts:
+        title = f"### {name}"
+        if used + len(title) + 1 > max_chars:
+            break
+        kept: list[str] = []
+        cost = len(title) + 1
+        for item in items:
+            if used + cost + len(item) + 1 > max_chars:
+                break
+            kept.append(item)
+            cost += len(item) + 1
+        if not kept:
+            break
+        lines.append(title)
+        lines.extend(kept)
+        used += cost
+    if len(lines) <= (1 if header else 0):
+        return ""
+    lines.append(footer)
+    return "\n".join(lines)
+
+
+def standard_essence(
+    vault: str | Path,
+    slug: str,
+    *,
+    max_chars: int = DEFAULT_ESSENCE_CHARS,
+    header: str | None = None,
+) -> dict[str, Any]:
+    """Read ``Bilgi/Standartlar/<slug>/Kart.md`` and return its essence (see :func:`essence_from_body`)."""
+    vault_root = validate_vault_root(vault)
+    std_slug = _slug(_require_str(slug, "slug"))
+    card_rel = _card_rel(std_slug)
+    note = note_read(vault_root, card_rel)
+    fm = note.get("frontmatter") or {}
+    full = essence_from_body(note.get("body") or "", std_slug, max_chars=10**9, header=header)
+    text = essence_from_body(note.get("body") or "", std_slug, max_chars=max_chars, header=header)
+    return {
+        "status": "OK" if text else "EMPTY",
+        "slug": std_slug,
+        "title": str(fm.get("title") or std_slug),
+        "card_path": card_rel,
+        "sha256": note.get("sha256"),
+        "chars": len(text),
+        "full_chars": len(full),
+        "truncated": text != full,
+        "text": text,
+    }
+
+
+def _fold_set(values: Any) -> set[str]:
+    if isinstance(values, str):
+        values = [values]
+    if not isinstance(values, (list, tuple, set)):
+        return set()
+    return {normalize_turkish(str(v)) for v in values if str(v).strip()}
+
+
+def matching_standards(
+    vault: str | Path,
+    project: str | None,
+    *,
+    project_tags: Any = None,
+    tags: Any = None,
+    items: list[dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
+    """Active standards matching *project* (by name) or its tags / extra *tags* (by standard tags or domain).
+
+    Each returned item gets a ``match_score``: 2 for a project-name match plus 1 per overlapping tag.
+    Sorted best first; ties keep ``standard_list`` order.
+    """
+    if not project and not tags:
+        return []
+    if items is None:
+        try:
+            items = standard_list(vault).get("standards") or []
+        except Exception:
+            return []
+    proj_fold = normalize_turkish(project) if project else ""
+    want_tags = _fold_set(project_tags) | _fold_set(tags)
+    if proj_fold:
+        want_tags.add(proj_fold)
+    out: list[dict[str, Any]] = []
+    for item in items:
+        if str(item.get("validity") or "valid").lower() == "rejected":
+            continue
+        std_proj = normalize_turkish(str(item.get("project") or ""))
+        std_tokens = _fold_set(item.get("tags") or [])
+        if str(item.get("domain") or "").strip():
+            std_tokens.add(normalize_turkish(str(item["domain"])))
+        score = 0
+        if proj_fold and std_proj and std_proj == proj_fold:
+            score += 2
+        score += len(want_tags & std_tokens)
+        if score > 0:
+            out.append({**item, "match_score": score})
+    out.sort(key=lambda m: -m["match_score"])
+    return out
+
+
+def is_ambiguous_match(matched: list[dict[str, Any]]) -> bool:
+    """True when two or more standards share the top match score."""
+    return len(matched) >= 2 and matched[0]["match_score"] == matched[1]["match_score"]
+
+
+def standard_load(
+    vault: str | Path,
+    slug: str | None = None,
+    *,
+    project: str | None = None,
+    tags: Any = None,
+    max_chars: int = DEFAULT_ESSENCE_CHARS,
+    limit: int = 2,
+) -> dict[str, Any]:
+    """Essence of one standard (*slug*) or of up to *limit* standards matching *project* / *tags*."""
+    if max_chars < 200:
+        raise ValueError("max_chars must be at least 200")
+    if slug:
+        res = standard_essence(vault, slug, max_chars=max_chars)
+        return {"status": res["status"], "count": 1 if res["text"] else 0, "standards": [res], "text": res["text"]}
+    if not project and not tags:
+        raise ValueError("standard-load needs a slug or --project / --tag")
+    matched = matching_standards(vault, project, tags=tags)[: max(1, limit)]
+    loaded: list[dict[str, Any]] = []
+    for item in matched:
+        slug_i = str(item.get("card_path") or "").split("/")[2] if item.get("card_path") else str(item["slug"])
+        try:
+            res = standard_essence(vault, slug_i, max_chars=max_chars, header=f"## {item.get('title') or slug_i}")
+        except Exception:
+            continue
+        res["match_score"] = item["match_score"]
+        loaded.append(res)
+    text = "\n\n".join(r["text"] for r in loaded if r["text"])
+    return {"status": "OK" if text else "EMPTY", "count": sum(1 for r in loaded if r["text"]), "standards": loaded, "text": text}

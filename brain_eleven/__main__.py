@@ -61,6 +61,12 @@ def _build_contract_payload() -> dict[str, object]:
                 "fields": ["slug", "title", "domain", "project", "tags", "card_path", "trials_path"],
             },
             {
+                "name": "standard-load",
+                "args": ["[<slug>]"],
+                "flags": ["--project", "--tag", "--max-chars", "--json"],
+                "fields": ["slug", "title", "card_path", "chars", "text"],
+            },
+            {
                 "name": "standard-record",
                 "args": ["<slug>"],
                 "flags": ["--outcome", "--feedback", "--mode", "--tokens", "--turns", "--diff-note"],
@@ -373,6 +379,16 @@ def main(argv: list[str] | None = None) -> int:
 
     sl_cmd = sub.add_parser("standard-list", help="list standards under Bilgi/Standartlar/")
     sl_cmd.add_argument("--json", action="store_true")
+
+    sload_cmd = sub.add_parser(
+        "standard-load",
+        help="print a standard card essence (Kontrol Listesi + Kaçınılacaklar) by slug or for a project",
+    )
+    sload_cmd.add_argument("slug", nargs="?", default=None)
+    sload_cmd.add_argument("--project", default=None, help="load the best matching standards of this project (max 2)")
+    sload_cmd.add_argument("--tag", action="append", default=None, help="extra tag to match (repeatable)")
+    sload_cmd.add_argument("--max-chars", dest="max_chars", type=int, default=2000)
+    sload_cmd.add_argument("--json", action="store_true")
 
     st_cmd = sub.add_parser("stale", help="list Bilgi notes whose review_at is before today")
     st_cmd.add_argument("--domain", default="")
@@ -827,6 +843,20 @@ def main(argv: list[str] | None = None) -> int:
                 from .vault import standard_list
 
                 result = standard_list(vault)
+            elif args.command == "standard-load":
+                from .vault import standard_load
+
+                if not args.slug and not args.project and not args.tag:
+                    raise ValueError("standard-load needs <slug>, --project or --tag")
+                result = standard_load(
+                    vault, args.slug, project=args.project, tags=args.tag, max_chars=args.max_chars
+                )
+                for card in result.get("standards") or []:
+                    if card.get("text"):
+                        _record_standard_usage(vault, "read", None, slug=card["slug"], via="standard-load")
+                if not args.json:
+                    print((result["text"] or "(eşleşen standart özü yok)").rstrip())
+                    return 0
             elif args.command == "standard-record":
                 from .vault import standard_record
 
