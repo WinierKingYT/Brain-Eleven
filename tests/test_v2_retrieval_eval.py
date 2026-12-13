@@ -11,7 +11,6 @@ from brain_eleven.__main__ import main
 from brain_eleven.runtime.retrieval_eval import (
     _is_scope_leak,
     check_retrieval_gate,
-    evaluate_vault_cases,
     parse_owner_exam_note,
     run_retrieval_eval,
 )

@@ -5,7 +5,6 @@ from __future__ import annotations
 from contextlib import closing
 from pathlib import Path
 from typing import Any
-import unicodedata
 
 from .index import _connect, _norm_rel_fold, _safe_meta, index_db_path, sync_vault
 from .paths import is_safe_vault_file, validate_vault_root
@@ -137,19 +136,6 @@ def generate_project_map(vault: str | Path, project: str) -> dict[str, Any]:
                 title_by_rel[rel] = row["title"]
 
         if proj_paths:
-            link_rows = conn.execute(
-                """
-                SELECT l.target_rel, COUNT(*) AS cnt
-                FROM links l
-                JOIN notes n ON n.rel_path = l.src_rel
-                WHERE l.status = 'resolved'
-                  AND l.target_rel IS NOT NULL
-                  AND COALESCE(LOWER(n.visibility), 'public') != 'private'
-                  AND COALESCE(LOWER(n.validity), 'valid') != 'rejected'
-                GROUP BY l.target_rel
-                ORDER BY cnt DESC, l.target_rel ASC
-                """
-            ).fetchall()
             counts: dict[str, int] = {}
             raw_pairs = conn.execute(
                 """

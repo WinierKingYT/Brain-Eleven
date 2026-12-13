@@ -25,7 +25,7 @@ from .index import (
     sync_vault,
 )
 from .paths import validate_vault_root
-from .records import _local_now, _slug, log_daily_activity
+from .records import _slug, log_daily_activity
 from .search_text import normalize_turkish
 from .tags import canonicalize_tags, load_tag_dictionary
 from .writer import NoteConflictError, note_create, note_edit, note_read

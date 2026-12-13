@@ -1,6 +1,6 @@
 # Brain-Eleven v2
 
-Obsidian-first **Markdown second brain** for Claude Code, built strictly on the Python >=3.11 standard library with an out-of-vault SQLite inverted index, locked SHA-256 safe writes, and fail-open hooks.
+Obsidian-first **Markdown second brain** for Claude Code and Codex, built strictly on the Python >=3.11 standard library with an out-of-vault SQLite inverted index, locked SHA-256 safe writes, and fail-open hooks.
 
 > Legacy v1.5 (FastAPI service + `MemoryStore` + approval queue) is preserved under git tag `v1.5-final`.
 
@@ -43,10 +43,13 @@ When running skills from outside the Brain-Eleven repo, install editable once (`
 
 ## CLI Highlights
 
-- **Vault & search:** `init-vault`, `sync [--force]`, `context <query>`, `karne`
-- **Safe note I/O:** `note-read <path>`, `note-create <path>`, `note-edit <path> --expected-hash <sha256>`
-- **Tasks & records:** `task-create`, `task-update --expected-revision <n>`, `receipt`, `learn`, `recap`, `yakala` (`ekle|pano|liste|bitti|kur`), `companion-compact`, `standard-init`, `standard-list`, `standard-record`
-- **Installation & health:** `install`, `uninstall`, `doctor`, `recall-probe`, `measure`, `project add`
+- **Vault & search:** `init-vault`, `sync [--force]`, `search`, `context <query> [--explain]`, `context-pack`, `links`, `map`, `tags`, `karne`
+- **Safe note I/O:** `note-read <path>`, `note-create <path> [--yerine/--dayanir]`, `note-edit <path> --expected-hash <sha256>`
+- **Tasks & records:** `task-create`, `task-update --expected-revision <n>`, `receipt`, `learn [--domain --review-at]`, `stale`, `ask`/`questions`, `recap`, `yakala`, `companion-compact`
+- **Standards:** `standard-init`, `standard-list`, `standard-load`, `standard-rules`, `standard-record`
+- **Upkeep:** `mine` (session mining), `compile-candidates`/`compile-prepare`/`compile-apply`, `dream prepare/apply` (weekly tidy), `rapor [--days 7]` (weekly hook and note report)
+- **Search quality & extras:** `eval-retrieval --set fixture|hard|standard`, `embed enable --auto` (optional local Ollama vectors), `mcp` / `mcp-config` (stdlib MCP server)
+- **Installation & health:** `install [--client codex]`, `uninstall`, `doctor`, `recall-probe`, `measure`, `project add`, `contract --json`
 
 ## Skills Installed (`~/.claude/skills/`)
 
@@ -54,6 +57,13 @@ When running skills from outside the Brain-Eleven repo, install editable once (`
 - `beyin-doktor` — Run health diagnostics and resolve broken links, stale drafts, conflicts, or oversized Companion files
 - `beyin-guncelle` — Check, pull, and verify Brain-Eleven git repo updates (and roll back cleanly)
 - `beyin-yakala` — Quick capture text, links, clipboard, or files into `Gelen/YYYY-MM-DD-HHMMSS-<slug>.md`
+- `beyin-maden` — Turn finished long sessions (mining queue) into evidence-backed decisions, lessons and open questions
+- `beyin-derle` — Compile many lessons on one topic into a single reusable checklist note
+- `beyin-toparla` — Weekly tidy: merge duplicates, retire outdated decisions (never deletes notes)
+
+## Releases
+
+Semantic versioning; release notes and cadence are in [CHANGELOG.md](CHANGELOG.md). Releases are published on GitHub Releases only.
 
 ## Tests & Notices
 

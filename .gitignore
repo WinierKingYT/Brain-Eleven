@@ -52,6 +52,11 @@ logs/
 
 # Python
 __pycache__/
+*.egg-info/
+build/
+dist/
+.mypy_cache/
+.ruff_cache/
 *.pyc
 .pytest_cache/
 .coverage
