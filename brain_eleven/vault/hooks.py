@@ -1382,6 +1382,12 @@ def dispatch_hook(vault: str | Path, client: str, event: str, payload: dict[str,
     if status == "OK" and event in ("SessionStart", "SubagentStart", "UserPromptSubmit"):
         _record_injected_standards(vault, clean_client, event, payload, result)
 
+    latency_ms = round((time.perf_counter() - started) * 1000, 2)
+    if status != "IGNORED":
+        from .hook_events import record_hook_event
+
+        record_hook_event(vault, client=clean_client, event=event, status=status, latency_ms=latency_ms, result=result)
+
     try:
         state_dir = state_dir_for_vault(vault)
         last = {
@@ -1390,7 +1396,7 @@ def dispatch_hook(vault: str | Path, client: str, event: str, payload: dict[str,
             "event": event,
             "status": status,
             "error": error_name,
-            "latency_ms": round((time.perf_counter() - started) * 1000, 2),
+            "latency_ms": latency_ms,
         }
         _atomic_write_json(state_dir / "last-hook.json", last)
         # B12: last run per client, so doctor can tell whether Codex hooks ever ran (trust given in /hooks).

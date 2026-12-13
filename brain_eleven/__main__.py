@@ -115,6 +115,7 @@ def _build_contract_payload() -> dict[str, object]:
             {"name": "sync", "flags": ["--force"]},
             {"name": "doctor", "flags": ["--home", "--fix", "--fix-tags"]},
             {"name": "dream", "args": ["<prepare|apply>", "[<plan.json>]"], "flags": ["--project", "--days", "--budget"]},
+            {"name": "rapor", "flags": ["--days"]},
             {
                 "name": "embed",
                 "args": ["<enable|disable|status|sync>"],
@@ -480,6 +481,11 @@ def main(argv: list[str] | None = None) -> int:
     mr_cmd = mine_sub.add_parser("report", help="list recent mined notes and pending queue count")
     mr_cmd.add_argument("--last", type=int, default=10)
     mr_cmd.add_argument("--json", action="store_true")
+
+    rapor_cmd = sub.add_parser(
+        "rapor", help="one-page weekly report: hook silence/tokens, standard use, new notes, upkeep (read-only)"
+    )
+    rapor_cmd.add_argument("--days", type=int, default=7)
 
     dream_cmd = sub.add_parser("dream", help="weekly tidy-up: prepare a review packet or apply an agent's plan")
     dream_sub = dream_cmd.add_subparsers(dest="dream_action", required=True)
@@ -1022,6 +1028,13 @@ def main(argv: list[str] | None = None) -> int:
                             lines.append(f"  - {n['rel_path']} ({n['author']}, geri bağlantı: {n['backlinks_count']})")
                         print("\n".join(lines))
                         return 0
+            elif args.command == "rapor":
+                from .runtime.weekly_report import format_weekly_report, weekly_report
+
+                if args.days < 1:
+                    raise ValueError("--days must be >= 1")
+                data = weekly_report(vault, days=args.days)
+                result = {"status": "OK", **data, "text": format_weekly_report(data).rstrip()}
             elif args.command == "dream":
                 from .vault.dream import dream_apply, dream_prepare
 
