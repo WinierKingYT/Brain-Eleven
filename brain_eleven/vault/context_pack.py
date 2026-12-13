@@ -12,7 +12,7 @@ from typing import Any
 from brain_eleven.runtime.secret_check import contains_secret
 from brain_eleven.runtime.token_estimate import ConservativeTokenEstimator
 
-from .frontmatter import extract_links, parse_note
+from .frontmatter import extract_links, first_meaningful_sentence, note_description, parse_note
 from .index import (
     _connect,
     _ensure_schema,
@@ -51,6 +51,10 @@ _SECTION_LABELS: dict[str, str] = {
     "knowledge": "Kararlar, Derlemeler ve Öğrenimler",
     "open_questions": "Açık Sorular",
 }
+PACK_SECTIONS: tuple[str, ...] = tuple(name for name, _ in _SECTION_SHARES)
+# B7: optional "Dizin" (title — description — path) at the top of the pack, taken out of the budget.
+INDEX_MAX_TOKENS = 300
+INDEX_LABEL = "Dizin"
 _HTML_COMMENT_RE = re.compile(r"<!--[\s\S]*?-->")
 _SENTENCE_END_RE = re.compile(r"[.!?…](?:\s|$)")
 
@@ -184,8 +188,19 @@ def build_context_pack(
     note_types: list[str] | None = None,
     tags: list[str] | None = None,
     all_projects: bool = False,
+    index: bool = False,
+    skip_sections: list[str] | None = None,
 ) -> dict[str, Any]:
-    """Build a deterministic, deduplicated, token-budgeted context pack for *task*."""
+    """Build a deterministic, deduplicated, token-budgeted context pack for *task*.
+
+    B7: ``index=True`` prepends a "Dizin" section (one line per chosen note, at most ``INDEX_MAX_TOKENS``,
+    reserved from the budget). ``skip_sections`` leaves named sections out (e.g. ``["standards"]`` when the
+    caller already hands the worker the standard card). Defaults keep the pre-B7 output byte for byte.
+    """
+    skip = {str(s).strip() for s in (skip_sections or []) if str(s).strip()}
+    unknown = skip - set(PACK_SECTIONS)
+    if unknown:
+        raise ValueError(f"unknown section(s) {sorted(unknown)}; choose from {list(PACK_SECTIONS)}")
     if isinstance(budget, bool) or not isinstance(budget, int) or budget < MIN_PACK_BUDGET or budget > MAX_PACK_BUDGET:
         raise ValueError(f"budget must be an integer between {MIN_PACK_BUDGET} and {MAX_PACK_BUDGET}")
 
@@ -397,6 +412,8 @@ def build_context_pack(
     # Reserve slight headroom (~24 tokens) for pack header / section titles in Markdown rendering
     overhead_reserve = 28
     usable_budget = max(100, budget - overhead_reserve)
+    index_reserve = min(INDEX_MAX_TOKENS, usable_budget // 5) if index else 0
+    usable_budget -= index_reserve
     used_tokens = 0
     unused_rollover = 0
 
@@ -415,7 +432,7 @@ def build_context_pack(
         sec_used = 0
         sec_items: list[dict[str, Any]] = []
 
-        for score, row in candidates_by_section[sec_name]:
+        for score, row in ([] if sec_name in skip else candidates_by_section[sec_name]):
             rel_path = row["rel_path"]
             sha = row["sha256"]
             title = _safe_meta(row["title"])
@@ -491,21 +508,45 @@ def build_context_pack(
 
             sec_used += item_tokens
             used_tokens += item_tokens
-            sec_items.append(
-                {
-                    "rel_path": rel_path,
-                    "title": title,
-                    "sha256": sha,
-                    "score": round(score, 3),
-                    "tokens": item_tokens,
-                    "text": trimmed,
-                }
-            )
+            item: dict[str, Any] = {
+                "rel_path": rel_path,
+                "title": title,
+                "sha256": sha,
+                "score": round(score, 3),
+                "tokens": item_tokens,
+                "text": trimmed,
+            }
+            if index:
+                desc = note_description(_parse_fm(row)) or first_meaningful_sentence(
+                    "\n".join(_scrub_secret_lines(row["body"]))
+                )
+                item["description"] = _safe_meta(desc)
+            sec_items.append(item)
 
         unused_rollover = max(0, sec_cap - sec_used)
-        sections_out.append({"name": sec_name, "items": sec_items})
+        sec_out: dict[str, Any] = {"name": sec_name, "items": sec_items}
+        if sec_name in skip:
+            sec_out["skipped"] = True
+        sections_out.append(sec_out)
 
     md_lines: list[str] = [f"# Bağlam Paketi ({proj_clean or 'Genel'})"]
+    index_lines: list[str] = []
+    if index:
+        index_used = est.estimate(f"## {INDEX_LABEL}\n\n").count
+        for sec in sections_out:
+            for item in sec["items"]:
+                link_target = re.sub(r"\.md$", "", item["rel_path"], flags=re.IGNORECASE)
+                desc = item.get("description") or ""
+                line = f"- {item['title']} — {desc} — [[{link_target}]]" if desc else f"- {item['title']} — [[{link_target}]]"
+                line_tok = est.estimate(line + "\n").count
+                if index_used + line_tok > index_reserve:
+                    break
+                index_used += line_tok
+                index_lines.append(line)
+        if index_lines:
+            used_tokens += index_used
+            md_lines.extend(["", f"## {INDEX_LABEL}", ""])
+            md_lines.extend(index_lines)
     for sec in sections_out:
         if not sec["items"]:
             continue
@@ -535,6 +576,10 @@ def build_context_pack(
         "markdown": markdown,
         "vector": vec_meta.get("vector", "off"),
     }
+    if index:
+        out["index"] = index_lines
+    if skip:
+        out["skipped_sections"] = sorted(skip)
     if "vector_reason" in vec_meta:
         out["vector_reason"] = vec_meta["vector_reason"]
     if "vector_model" in vec_meta:

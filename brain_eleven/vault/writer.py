@@ -27,7 +27,7 @@ from brain_eleven.runtime.capture_safety import contains_any_secret
 from brain_eleven.runtime.path_safety import is_reparse_or_symlink
 from brain_eleven.runtime.secret_check import contains_secret
 
-from .frontmatter import extract_title, parse_note, render_note, validate_trace_id
+from .frontmatter import extract_title, parse_note, render_note, validate_description, validate_trace_id
 from .index import _is_similarity_eligible, _norm_rel_fold, find_similar_notes, update_note_in_index
 from .paths import is_safe_vault_file, resolve_vault_note, state_dir_for_vault, validate_vault_root
 
@@ -485,6 +485,8 @@ def note_create(
     else:
         parsed_fm, eff_body = parse_note(_normalize_text(content))
         eff_fm = dict(parsed_fm)
+    if "description" in eff_fm:
+        validate_description(eff_fm["description"])
 
     if eff_fm.get("tags") and _norm_rel_fold(clean_rel) != "bilgi/etiketler.md":
         from .tags import canonicalize_tags

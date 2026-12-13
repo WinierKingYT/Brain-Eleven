@@ -188,6 +188,28 @@ def _standard_usage_safe(vault_root: Path) -> dict[str, Any]:
         return {"days": 7, "events_total": 0, "standards": {}, "lines": []}
 
 
+def _count_without_description(db_path: Path) -> int:
+    """B7: notes with no frontmatter ``description`` (counted only; doctor suggests nothing)."""
+    import sqlite3
+    from contextlib import closing
+
+    from .frontmatter import note_description
+
+    try:
+        with closing(sqlite3.connect(str(db_path))) as conn:
+            count = 0
+            for (fm_json,) in conn.execute("SELECT frontmatter_json FROM notes"):
+                try:
+                    fm = json.loads(fm_json or "{}")
+                except ValueError:
+                    fm = {}
+                if not note_description(fm if isinstance(fm, dict) else {}):
+                    count += 1
+            return count
+    except Exception:
+        return 0
+
+
 def doctor(
     vault: str | Path,
     *,
@@ -381,6 +403,8 @@ def doctor(
             f"sınır {item['limit']})."
         )
 
+    without_description = _count_without_description(db_path) if index_ok else 0
+
     ready = vault_ok and index_ok and configured and skills_ok and hook_ok
     result: dict[str, Any] = {
         "status": "READY" if ready else "ATTENTION",
@@ -392,6 +416,7 @@ def doctor(
         "index": {
             "ok": index_ok,
             "notes_total": index_total,
+            "without_description": without_description,
             "db_path": str(db_path),
             "last_full_sync": last_full_sync.get("synced_at") if last_full_sync else None,
             "last_full_sync_result": last_full_sync.get("result") if last_full_sync else None,

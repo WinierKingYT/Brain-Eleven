@@ -1,6 +1,6 @@
 ---
 name: beyin
-description: Brain-Eleven v2 Obsidian kasası protokolü. "nerede kalmıştık", "bunu kaydet", "ne biliyoruz", "son işler", görevler, genel bilgi veya devir kartı yazmak gerektiğinde kullan.
+description: "nerede kalmıştık", "bunu kaydet", "ne biliyoruz", "son işler", görevler, genel bilgi ya da devir kartı yazmak gerektiğinde kullan (Brain-Eleven v2 Obsidian kasası protokolü).
 ---
 
 # Beyin (v2)

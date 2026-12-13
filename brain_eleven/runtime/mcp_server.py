@@ -23,7 +23,8 @@ from brain_eleven.vault import (
     write_learning,
     write_receipt,
 )
-from brain_eleven.vault.index import _norm_rel_fold
+from brain_eleven.vault.index import _norm_rel_fold, closest_notes, note_summaries
+from brain_eleven.vault.writer import NoteNotFoundError
 from brain_eleven.vault.paths import resolve_vault_note, validate_vault_root
 from brain_eleven.vault.search_text import normalize_turkish
 from brain_eleven.vault.standard_usage import record_usage, standard_slug_from_rel, usage_source
@@ -49,6 +50,34 @@ _WRITE_ANNOTATIONS = {
 }
 
 
+_RESPONSE_FORMAT: dict[str, Any] = {
+    "type": "string",
+    "enum": ["concise", "detailed"],
+    "description": "concise: only title, description and path per note; detailed (default): full output",
+}
+_DESCRIPTION_PROP: dict[str, Any] = {"type": "string", "description": "optional one-line description, max 160 chars"}
+
+
+# B7: the pack index was meant to default on over MCP, but on the eval it cost +10% pack tokens and lost
+# 2 dev cases of expected_in_output (decision rule in the task packet), so it stays opt-in (index=true).
+MCP_PACK_INDEX_DEFAULT = False
+
+
+def _concise(args: dict[str, Any]) -> bool:
+    fmt = str(args.get("response_format") or "detailed").strip().lower()
+    if fmt not in ("concise", "detailed"):
+        raise ValueError("response_format must be 'concise' or 'detailed'")
+    return fmt == "concise"
+
+
+class ToolHintError(Exception):
+    """A tool failure that carries a next step for the agent (e.g. closest notes, which tool to call)."""
+
+    def __init__(self, message: str, **extra: Any) -> None:
+        super().__init__(message)
+        self.extra = extra
+
+
 def _tool_definitions(*, read_only: bool) -> list[dict[str, Any]]:
     tools: list[dict[str, Any]] = [
         {
@@ -64,6 +93,7 @@ def _tool_definitions(*, read_only: bool) -> list[dict[str, Any]]:
                     "with_links": {"type": "boolean"},
                     "trace_id": {"type": "string"},
                     "all_projects": {"type": "boolean"},
+                    "response_format": _RESPONSE_FORMAT,
                 },
                 "required": ["query"],
             },
@@ -71,7 +101,10 @@ def _tool_definitions(*, read_only: bool) -> list[dict[str, Any]]:
         },
         {
             "name": "brain_context_pack",
-            "description": "Build a deterministic token-budgeted context pack for a task.",
+            "description": (
+                "Build a deterministic token-budgeted context pack for a task. index=true adds a 'Dizin' (title — "
+                "description — path) at the top so you can open only the notes you need."
+            ),
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -80,6 +113,12 @@ def _tool_definitions(*, read_only: bool) -> list[dict[str, Any]]:
                     "types": {"type": "array", "items": {"type": "string"}},
                     "tags": {"type": "array", "items": {"type": "string"}},
                     "all_projects": {"type": "boolean"},
+                    "index": {"type": "boolean"},
+                    "skip_sections": {
+                        "type": "array",
+                        "items": {"type": "string", "enum": ["rules", "standards", "linked", "knowledge", "open_questions"]},
+                    },
+                    "response_format": _RESPONSE_FORMAT,
                 },
                 "required": ["task"],
             },
@@ -100,7 +139,7 @@ def _tool_definitions(*, read_only: bool) -> list[dict[str, Any]]:
             "description": "List outgoing links and incoming backlinks for a note.",
             "inputSchema": {
                 "type": "object",
-                "properties": {"note": {"type": "string"}},
+                "properties": {"note": {"type": "string"}, "response_format": _RESPONSE_FORMAT,},
                 "required": ["note"],
             },
             "annotations": _READ_ONLY_ANNOTATIONS,
@@ -108,7 +147,7 @@ def _tool_definitions(*, read_only: bool) -> list[dict[str, Any]]:
         {
             "name": "brain_standard_list",
             "description": "List reusable quality standards under Bilgi/Standartlar/.",
-            "inputSchema": {"type": "object", "properties": {}},
+            "inputSchema": {"type": "object", "properties": {"response_format": _RESPONSE_FORMAT,}},
             "annotations": _READ_ONLY_ANNOTATIONS,
         },
         {
@@ -129,7 +168,10 @@ def _tool_definitions(*, read_only: bool) -> list[dict[str, Any]]:
         },
         {
             "name": "brain_contract",
-            "description": "Return Brain-Eleven CLI/tool version and contract metadata.",
+            "description": (
+                "Return Brain-Eleven CLI/tool version and contract metadata (commands, flags, JSON fields). "
+                "Example: {} — call once to check a flag exists before relying on it."
+            ),
             "inputSchema": {"type": "object", "properties": {}},
             "annotations": _READ_ONLY_ANNOTATIONS,
         },
@@ -146,6 +188,7 @@ def _tool_definitions(*, read_only: bool) -> list[dict[str, Any]]:
                             "path": {"type": "string"},
                             "content": {"type": "string"},
                             "frontmatter": {"type": "object"},
+                            "description": _DESCRIPTION_PROP,
                             "allow_similar": {"type": "boolean"},
                         },
                         "required": ["path"],
@@ -182,6 +225,7 @@ def _tool_definitions(*, read_only: bool) -> list[dict[str, Any]]:
                             "sources": {"type": "array", "items": {"type": "string"}},
                             "event_id": {"type": "string"},
                             "trace_id": {"type": "string"},
+                            "description": _DESCRIPTION_PROP,
                         },
                         "required": ["summary"],
                     },
@@ -189,7 +233,11 @@ def _tool_definitions(*, read_only: bool) -> list[dict[str, Any]]:
                 },
                 {
                     "name": "brain_learn",
-                    "description": "Record a shared learning note under Bilgi/Kavramlar/.",
+                    "description": (
+                        "Record a shared learning note under Bilgi/Kavramlar/. Example: {\"title\": \"Blender FBX "
+                        "ölçeği\", \"content\": \"Dışa aktarırken Apply Scalings: FBX All seç.\", \"tags\": "
+                        "[\"blender\"], \"source\": \"deneme 12\", \"description\": \"FBX ölçek hatasının çözümü\"}"
+                    ),
                     "inputSchema": {
                         "type": "object",
                         "properties": {
@@ -199,6 +247,7 @@ def _tool_definitions(*, read_only: bool) -> list[dict[str, Any]]:
                             "source": {"type": "string"},
                             "trace_id": {"type": "string"},
                             "allow_similar": {"type": "boolean"},
+                            "description": _DESCRIPTION_PROP,
                         },
                         "required": ["title", "content"],
                     },
@@ -267,6 +316,15 @@ class BrainMcpServer:
                     raise PermissionError(f"Note belongs to another project ({frontmatter.get('project')}): {clean_rel}")
         return clean_rel
 
+    def _summaries(self, rel_paths: list[Any]) -> list[dict[str, str]]:
+        paths = [str(p) for p in rel_paths if p]
+        info = note_summaries(self.vault_root, paths)
+        out = []
+        for rel in dict.fromkeys(paths):
+            meta = info.get(rel, {})
+            out.append({"title": meta.get("title", ""), "description": meta.get("description", ""), "rel_path": rel})
+        return out
+
     def _call_tool(self, name: str, args: dict[str, Any]) -> Any:
         if name == "brain_context":
             req_all = bool(args.get("all_projects", False))
@@ -276,7 +334,7 @@ class BrainMcpServer:
                 req_proj = normalize_turkish(str(args["project"]).strip())
                 if not self.allow_all_projects and req_proj != self.project_norm:
                     raise PermissionError("Cannot widen or switch fixed server project scope via arguments")
-            return build_query_context(
+            ctx = build_query_context(
                 self.vault_root,
                 str(args.get("query") or ""),
                 project=self.project,
@@ -287,6 +345,14 @@ class BrainMcpServer:
                 trace_id=args.get("trace_id"),
                 with_links=bool(args.get("with_links", False)),
             )
+            if _concise(args):
+                return {
+                    "status": ctx.get("status", "OK"),
+                    "query": ctx.get("query"),
+                    "count": ctx.get("count"),
+                    "notes": self._summaries([h.get("rel_path") for h in ctx.get("hits") or []]),
+                }
+            return ctx
 
         if name == "brain_context_pack":
             req_all = bool(args.get("all_projects", False))
@@ -296,7 +362,7 @@ class BrainMcpServer:
                 req_proj = normalize_turkish(str(args["project"]).strip())
                 if not self.allow_all_projects and req_proj != self.project_norm:
                     raise PermissionError("Cannot widen or switch fixed server project scope via arguments")
-            return build_context_pack(
+            pack = build_context_pack(
                 self.vault_root,
                 str(args.get("task") or ""),
                 project=self.project,
@@ -304,11 +370,27 @@ class BrainMcpServer:
                 note_types=args.get("types") or None,
                 tags=args.get("tags") or None,
                 all_projects=req_all,
+                index=bool(args.get("index", MCP_PACK_INDEX_DEFAULT)),
+                skip_sections=args.get("skip_sections") or None,
             )
+            if _concise(args):
+                paths = [item["rel_path"] for sec in pack["sections"] for item in sec["items"]]
+                return {"status": pack["status"], "task": pack["task"], "notes": self._summaries(paths)}
+            return pack
 
         if name == "brain_note_read":
             clean_rel = self._assert_path_in_scope(str(args.get("path") or ""), for_read=True)
-            note = note_read(self.vault_root, clean_rel)
+            try:
+                note = note_read(self.vault_root, clean_rel)
+            except NoteNotFoundError as exc:
+                near = closest_notes(
+                    self.vault_root, clean_rel, project=self.project, all_projects=self.allow_all_projects, limit=3
+                )
+                hint = "; ".join(f"{n['title']} ({n['rel_path']})" for n in near) or "none"
+                raise ToolHintError(
+                    f"{exc}. Closest notes: {hint}. Read one with brain_note_read or search with brain_context.",
+                    suggestions=near,
+                ) from exc
             self._assert_path_in_scope(clean_rel, frontmatter=note["frontmatter"], for_read=True)
             std_slug = standard_slug_from_rel(clean_rel)
             if std_slug:
@@ -326,10 +408,23 @@ class BrainMcpServer:
             clean_rel = self._assert_path_in_scope(str(args.get("note") or ""), for_read=True)
             note = note_read(self.vault_root, clean_rel)
             self._assert_path_in_scope(clean_rel, frontmatter=note["frontmatter"], for_read=True)
-            return get_note_links(self.vault_root, clean_rel)
+            links = get_note_links(self.vault_root, clean_rel)
+            if _concise(args):
+                out_paths = [i.get("target_rel") for i in links.get("outgoing") or [] if i.get("target_rel")]
+                back_paths = [i.get("src_rel") for i in links.get("backlinks") or [] if i.get("src_rel")]
+                return {
+                    "note": links.get("note"),
+                    "outgoing": self._summaries(out_paths),
+                    "backlinks": self._summaries(back_paths),
+                }
+            return links
 
         if name == "brain_standard_list":
-            return standard_list(self.vault_root)
+            std = standard_list(self.vault_root)
+            if _concise(args):
+                cards = [s.get("card_path") for s in std.get("standards") or [] if s.get("card_path")]
+                return {"status": std.get("status", "OK"), "standards": self._summaries(cards)}
+            return std
 
         if name == "brain_standard_load":
             max_chars = int(args.get("max_chars") or 2000)
@@ -377,14 +472,30 @@ class BrainMcpServer:
             fm = args.get("frontmatter")
             if fm is not None and not isinstance(fm, dict):
                 raise ValueError("frontmatter must be an object")
+            content = str(args.get("content") or "")
+            if args.get("description"):
+                if fm is None:
+                    from brain_eleven.vault.frontmatter import parse_note
+
+                    fm, content = parse_note(content)
+                fm = {**fm, "description": str(args["description"])}
             clean_rel = self._assert_path_in_scope(str(args.get("path") or ""), frontmatter=fm)
-            return note_create(
+            res = note_create(
                 self.vault_root,
                 clean_rel,
-                str(args.get("content") or ""),
+                content,
                 frontmatter=fm,
                 allow_similar=bool(args.get("allow_similar", False)),
             )
+            if isinstance(res, dict) and res.get("status") == "SIMILAR_EXISTS":
+                res = {
+                    **res,
+                    "next": (
+                        "Similar notes exist. To add to one, brain_note_read it and call brain_note_edit with its "
+                        "sha256 (append=...). To create anyway, call brain_note_create again with allow_similar=true."
+                    ),
+                }
+            return res
 
         if name == "brain_note_edit":
             clean_rel = self._assert_path_in_scope(str(args.get("path") or ""))
@@ -416,6 +527,7 @@ class BrainMcpServer:
                 client=self.client,
                 event_id=args.get("event_id"),
                 trace_id=args.get("trace_id"),
+                description=str(args.get("description") or ""),
             )
 
         if name == "brain_learn":
@@ -429,6 +541,7 @@ class BrainMcpServer:
                 trace_id=args.get("trace_id"),
                 allow_similar=bool(args.get("allow_similar", False)),
                 client=self.client,
+                description=str(args.get("description") or ""),
             )
 
         if name == "brain_ask":
@@ -518,6 +631,8 @@ class BrainMcpServer:
                 }
             except Exception as exc:
                 err_payload = {"status": "FAILED", "error": str(exc)}
+                if isinstance(exc, ToolHintError):
+                    err_payload.update(exc.extra)
                 return {
                     "jsonrpc": "2.0",
                     "id": req_id,

@@ -62,3 +62,14 @@ def test_a_foreign_skill_with_the_same_name_is_left_alone(v2_vault, tmp_path):
 def test_render_fills_paths(tmp_path):
     text = render_skill("beyin-guncelle", tmp_path)
     assert str(tmp_path.resolve()) in text and "{{" not in text
+
+
+def test_b7_skill_descriptions_short_with_trigger_in_first_sentence():
+    # Claude Code trims skill descriptions to a shared budget and Codex lists skills in ~2% of context:
+    # keep each one short and put the "when to use" trigger in the first sentence.
+    for name in SKILLS:
+        text = (SKILL_TEMPLATES / name / "SKILL.md").read_text(encoding="utf-8")
+        desc = next(line for line in text.split("\n")[:5] if line.startswith("description: "))[len("description: ") :]
+        assert len(desc) <= 250, (name, len(desc))
+        first_sentence = re.split(r"(?<=[.!?])\s", desc, maxsplit=1)[0]
+        assert "kullan" in first_sentence, (name, first_sentence)
