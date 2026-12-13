@@ -19,7 +19,7 @@ Paket kayıtlarına (PyPI vb.) yayın yapılmaz.
 
 ## [2.1.0] - 2026-12-14
 
-v2.0.0'dan bu yana `v2` dalında birleşen işler (PR #144–#176).
+v2.0.0'dan bu yana `v2` dalında birleşen işler (PR #144–#179).
 
 ### Arama ve hafıza sınavı
 - Hafıza sınavı `eval-retrieval`: normal set, 90 vakalık zor set (`dev`/`holdout`), standart kapısı
@@ -40,6 +40,7 @@ v2.0.0'dan bu yana `v2` dalında birleşen işler (PR #144–#176).
 - Dosya türüne bağlı kurallar (`paths`) ve `AGENTS.md` bloğu.
 - Standart etkinlik sayacı ve standart kartı öğrenmesi (altı bölümlü kart, `Aday Farklar`).
 - Hook kayıt defteri (`hook_events.jsonl`, prompt metni yazılmaz) ve `rapor --days 7` haftalık özet.
+- SessionStart ve SubagentStart model karnesini indeksten buluyor (3.000 notta alt ajan başı ~430 → ~9 ms).
 
 ### Kasa bakımı
 - Bağlam paketi `context-pack`, saf stdlib MCP sunucusu, kanonik etiket sözlüğü, açık sorular,
@@ -52,6 +53,7 @@ v2.0.0'dan bu yana `v2` dalında birleşen işler (PR #144–#176).
 - Windows'ta ara sıra düşen standart eval testi (kopyalanan dosyaların değişme saati sabitlendi).
 - Hook tam kasa taraması 60 sn ile sınırlandı; SessionStart'ta model ısıtma.
 - CI: iş zaman aşımı (30 dk) ve aynı PR'ın eski koşusunun iptali.
+- Depo temizliği: v1'den kalan yapılandırma dosyaları, ölü kod ve kullanılmayan import'lar çıktı; README güncel.
 
 ## [2.0.0] - 2026-12-04
 
