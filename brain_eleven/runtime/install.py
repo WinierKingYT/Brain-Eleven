@@ -28,7 +28,10 @@ EVENTS: tuple[str, ...] = (
     "SubagentStart",
     "PostToolUse",
     "UserPromptExpansion",
+    "InstructionsLoaded",
 )
+# B2: events that only count usage; they run async so they never delay the client.
+ASYNC_EVENTS: frozenset[str] = frozenset({"InstructionsLoaded"})
 CLIENT_EVENTS: dict[str, tuple[str, ...]] = {"claude": EVENTS}
 SKILLS: tuple[str, ...] = ("beyin", "beyin-derle", "beyin-doktor", "beyin-guncelle", "beyin-maden", "beyin-yakala")
 SKILL_TEMPLATES = Path(__file__).resolve().parents[2] / "templates" / "claude" / "skills"
@@ -280,6 +283,9 @@ def install(
                     ]
                 }
             additions["PostToolUse"]["matcher"] = "Skill"
+            for event in ASYNC_EVENTS:
+                if event in additions:
+                    additions[event]["hooks"][0]["async"] = True
             old = manifest["clients"].get(client, {})
             cleaned = remove_owned(before, old)
             legacy_client = legacy_clients.get(client)

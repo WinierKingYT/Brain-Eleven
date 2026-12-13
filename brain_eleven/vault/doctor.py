@@ -126,6 +126,16 @@ def _scan_note_quality(vault_root: Path, db_path: Path) -> dict[str, Any]:
     }
 
 
+def _standard_usage_safe(vault_root: Path) -> dict[str, Any]:
+    """B2: last 7 days of standard usage (fail-open)."""
+    try:
+        from .standard_usage import usage_summary
+
+        return usage_summary(vault_root, days=7)
+    except Exception:
+        return {"days": 7, "events_total": 0, "standards": {}, "lines": []}
+
+
 def doctor(
     vault: str | Path,
     *,
@@ -339,6 +349,7 @@ def doctor(
             "stale_mined_notes_count": len(stale_mined_notes),
         },
         "advice": advice,
+        "standard_usage": _standard_usage_safe(vault_root),
     }
     if maps_regenerated is not None:
         result["maps_regenerated"] = maps_regenerated

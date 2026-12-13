@@ -343,3 +343,26 @@ def test_install_migrates_unmodified_v15_hooks_skills_and_commands_while_preserv
     assert updated_codex["hooks"] == {}
 
 
+
+
+def test_b2_install_adds_async_instructions_loaded_and_doctor_shows_usage(isolated_env):
+    from brain_eleven.runtime.measure import measure
+    from brain_eleven.vault.standard_usage import record_usage
+
+    vault, home, _ = isolated_env
+    install(vault, home=home, set_default=False)
+    loaded = json.loads((home / ".claude" / "settings.json").read_text(encoding="utf-8"))
+    entry = loaded["hooks"]["InstructionsLoaded"][0]["hooks"][0]
+    assert entry["async"] is True
+    assert "InstructionsLoaded" in entry["args"]
+    assert "async" not in loaded["hooks"]["SessionStart"][0]["hooks"][0]
+
+    record_usage(vault, "injected", "roblox-sahne", source="hook", client="claude")
+    record_usage(vault, "read", "roblox-sahne", source="orchestra")
+    report = doctor(vault, home=home)
+    assert report["status"] == "READY"
+    assert report["standard_usage"]["lines"] == [
+        "roblox-sahne: 1 enjeksiyon, 0 okuma, 0 kural yüklemesi, 0 deneme (orchestra: 1 okuma)"
+    ]
+    snap = measure(vault, home=home, save=False)
+    assert snap["standard_usage"]["events_total"] == 2

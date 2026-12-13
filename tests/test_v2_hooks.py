@@ -649,3 +649,147 @@ def test_g8_stop_hook_blocks_once_and_respects_stop_hook_active(tmp_path):
 
 
 
+
+
+def _vault_file_list(vault: Path) -> list[str]:
+    return sorted(p.relative_to(vault).as_posix() for p in vault.rglob("*") if p.is_file())
+
+
+def _usage_rows(vault: Path) -> list[dict]:
+    from brain_eleven.vault.standard_usage import read_usage
+
+    return read_usage(vault)
+
+
+def _b2_setup(tmp_path: Path) -> tuple[Path, Path]:
+    from brain_eleven.vault import standard_init
+
+    vault = tmp_path / "kasa"
+    init_vault(vault)
+    proj = _make_git_project(tmp_path / "ProjeWeb")
+    assert main(["--vault", str(vault), "project", "add", str(proj), "--label", "ProjeWeb"]) == 0
+    note_create(
+        vault,
+        "Projeler/ProjeWeb/ProjeWeb.md",
+        "# ProjeWeb\n\nWeb arayüzü.",
+        frontmatter={"project": "ProjeWeb", "tags": ["frontend"]},
+    )
+    standard_init(vault, "React Kart", domain="frontend", project="ProjeWeb", tags=["frontend"])
+    return vault, proj
+
+
+def test_b2_usage_counter_injected_read_rule_loaded_and_vault_untouched(tmp_path, monkeypatch):
+    from brain_eleven.vault.standard_usage import usage_path, usage_summary
+
+    vault, proj = _b2_setup(tmp_path)
+    other = _make_git_project(tmp_path / "ProjeBos")
+    assert main(["--vault", str(vault), "project", "add", str(other), "--label", "ProjeBos"]) == 0
+    sync_vault(vault)
+    before = _vault_file_list(vault)
+
+    ss = dispatch_hook(vault, "claude", "SessionStart", {"session_id": "s-b2", "cwd": str(proj)})
+    assert "react-kart" in ss["hookSpecificOutput"]["additionalContext"]
+    rows = _usage_rows(vault)
+    assert len(rows) == 1
+    row = rows[0]
+    assert row["event"] == "injected" and row["slug"] == "react-kart"
+    assert row["project"] == "ProjeWeb" and row["session_id"] == "s-b2"
+    assert row["client"] == "claude" and row["source"] == "hook"
+    assert row["chars"] > 0 and row.get("ts") and row["hook_event"] == "SessionStart"
+    assert usage_path(vault).parent == state_dir_for_vault(vault)
+
+    # Non-matching project: no usage line.
+    dispatch_hook(vault, "claude", "SessionStart", {"session_id": "s-b2-bos", "cwd": str(other)})
+    assert len(_usage_rows(vault)) == 1
+
+    # CLI note-read of the card -> read (source cli); non-card read -> nothing.
+    assert main(["--vault", str(vault), "note-read", "Bilgi/Standartlar/react-kart/Kart.md"]) == 0
+    assert main(["--vault", str(vault), "note-read", "Projeler/ProjeWeb/ProjeWeb.md"]) == 0
+    reads = [r for r in _usage_rows(vault) if r["event"] == "read"]
+    assert len(reads) == 1 and reads[0]["source"] == "cli" and reads[0]["slug"] == "react-kart"
+
+    # Orchestra mode: the read is tagged orchestra and hooks stay silent.
+    monkeypatch.setenv("BRAIN_ELEVEN_MODE", "orchestra")
+    assert main(["--vault", str(vault), "note-read", "Bilgi/Standartlar/react-kart/Kart.md"]) == 0
+    assert dispatch_hook(vault, "claude", "SessionStart", {"session_id": "s-b2-o", "cwd": str(proj)}) == {}
+    monkeypatch.delenv("BRAIN_ELEVEN_MODE")
+    reads = [r for r in _usage_rows(vault) if r["event"] == "read"]
+    assert [r["source"] for r in reads] == ["cli", "orchestra"]
+
+    # Fake InstructionsLoaded for a brain-<slug>.md rule file -> rule_loaded, no context.
+    payload = {
+        "session_id": "s-b2",
+        "cwd": str(proj),
+        "file_path": str(proj / ".claude" / "rules" / "brain-react-kart.md"),
+        "load_reason": "path_glob_match",
+        "memory_type": "Project",
+    }
+    assert dispatch_hook(vault, "claude", "InstructionsLoaded", payload) == {}
+    assert dispatch_hook(vault, "claude", "InstructionsLoaded", {**payload, "load_reason": "session_start"}) == {}
+    assert dispatch_hook(vault, "claude", "InstructionsLoaded", {**payload, "file_path": "/x/other.md"}) == {}
+    loaded = [r for r in _usage_rows(vault) if r["event"] == "rule_loaded"]
+    assert len(loaded) == 1 and loaded[0]["slug"] == "react-kart" and loaded[0]["hook_event"] == "InstructionsLoaded"
+
+    # standard-record -> recorded
+    assert main(["--vault", str(vault), "standard-record", "react-kart", "--outcome", "success"]) == 0
+    rec = [r for r in _usage_rows(vault) if r["event"] == "recorded"]
+    assert len(rec) == 1 and rec[0]["mode"] == "with_card"
+
+    summary = usage_summary(vault, days=7)
+    entry = summary["standards"]["react-kart"]
+    assert (entry["injected"], entry["read"], entry["rule_loaded"], entry["recorded"]) == (1, 1, 1, 1)
+    assert entry["orchestra"]["read"] == 1
+    assert summary["lines"] == [
+        "react-kart: 1 enjeksiyon, 1 okuma, 1 kural yüklemesi, 1 deneme (orchestra: 1 okuma)"
+    ]
+
+    after = _vault_file_list(vault)
+    # standard-record writes Denemeler.md through standards.py by design; nothing else is new.
+    assert set(after) - set(before) <= {"Bilgi/Standartlar/react-kart/Denemeler.md"}
+    assert not any("usage" in p for p in after)
+
+
+def test_b2_usage_counter_fail_open_when_state_unwritable(tmp_path):
+    from brain_eleven.vault.standard_usage import record_usage, usage_path
+
+    vault, proj = _b2_setup(tmp_path)
+    target = usage_path(vault)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.mkdir()  # a directory where the jsonl file should be -> every append fails
+    ss = dispatch_hook(vault, "claude", "SessionStart", {"session_id": "s-b2-ro", "cwd": str(proj)})
+    assert "react-kart" in ss["hookSpecificOutput"]["additionalContext"]
+    assert record_usage(vault, "read", "react-kart", source="cli") is False
+    last = json.loads((state_dir_for_vault(vault) / "last-hook.json").read_text(encoding="utf-8"))
+    assert last["status"] == "OK"
+
+
+def test_b2_usage_counter_rotation_and_secret_filter(tmp_path, monkeypatch):
+    from brain_eleven.vault import standard_usage as su
+
+    vault = tmp_path / "kasa"
+    init_vault(vault)
+    monkeypatch.setattr(su, "MAX_USAGE_LINES", 40)
+    monkeypatch.setattr(su, "_ROTATE_CHECK_BYTES", 0)
+    for i in range(45):
+        assert su.record_usage(vault, "read", "react-kart", source="cli", session_id=f"s{i}")
+    rows = su.read_usage(vault)
+    assert len(rows) < 40
+    assert rows[-1]["session_id"] == "s44"
+    assert su.record_usage(vault, "read", "react-kart", source="cli", project="sk-ant-api03-" + "a" * 40)
+    assert su.read_usage(vault)[-1]["project"] is None
+    assert su.record_usage(vault, "bogus", "react-kart", source="cli") is False
+
+
+def test_b2_user_prompt_injection_of_standard_card_is_counted(tmp_path):
+    vault, proj = _b2_setup(tmp_path)
+    sync_vault(vault)
+    out = dispatch_hook(
+        vault,
+        "claude",
+        "UserPromptSubmit",
+        {"session_id": "s-b2-up", "cwd": str(proj), "prompt": "React Kart standart teknikleri kontrol listesi"},
+    )
+    assert "[[Bilgi/Standartlar/react-kart/Kart]]" in out["hookSpecificOutput"]["additionalContext"]
+    rows = [r for r in _usage_rows(vault) if r["event"] == "injected"]
+    assert len(rows) == 1  # Denemeler.md link is not a card, counted once
+    assert rows[0]["hook_event"] == "UserPromptSubmit" and rows[0]["slug"] == "react-kart"

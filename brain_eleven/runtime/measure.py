@@ -75,6 +75,7 @@ def measure(
         "session_start": {"chars": len(ss_text), "tokens_estimate": ss_est.count},
         "quality": doc["quality"],
         "last_hook": last_hook,
+        "standard_usage": doc.get("standard_usage") or {},
     }
 
     if save:
