@@ -12,7 +12,7 @@ from typing import Any
 from brain_eleven.runtime.secret_check import contains_secret
 from brain_eleven.runtime.token_estimate import ConservativeTokenEstimator
 
-from .frontmatter import extract_links, first_meaningful_sentence, note_description, parse_note
+from .frontmatter import extract_links, first_meaningful_sentence, note_description
 from .index import (
     _connect,
     _ensure_schema,
@@ -66,14 +66,6 @@ def _has_real_content(body: str) -> bool:
         if s and not s.startswith("# "):
             return True
     return False
-
-
-def _extract_tags(row: sqlite3.Row) -> set[str]:
-    try:
-        raw = json.loads(row["tags_json"] or "[]")
-        return {normalize_turkish(str(t)) for t in raw if str(t).strip()}
-    except json.JSONDecodeError:
-        return set()
 
 
 def _trim_text_to_tokens(text: str, max_tokens: int, est: ConservativeTokenEstimator) -> str:

@@ -349,14 +349,6 @@ def insert_section_lines(body: str, heading: str, new_lines: list[str]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def section_item_list(body: str, heading: str) -> list[str]:
-    lines = (body or "").split("\n")
-    bounds = _section_bounds(lines, heading)
-    if bounds is None:
-        return []
-    return _section_items(lines[bounds[0] + 1 : bounds[1]])
-
-
 def remove_section_item(body: str, heading: str, number: int) -> tuple[str, str]:
     """Remove item *number* (1-based, placeholders not counted) from a section; return (body, item)."""
     lines = (body or "").split("\n")

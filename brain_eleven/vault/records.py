@@ -203,7 +203,6 @@ def write_receipt(
 
     now_local = _local_now()
     day_str = now_local.strftime("%Y-%m-%d")
-    time_str = now_local.strftime("%H:%M")
 
     results_dir = vault_root / "Sonuçlar"
     if results_dir.is_dir() and is_safe_vault_file(vault_root, results_dir):

@@ -12,7 +12,6 @@ from brain_eleven.runtime.retrieval_eval import (
 )
 from brain_eleven.vault import (
     SYNONYM_EXPANSION_WEIGHT,
-    build_query_context,
     dispatch_hook,
     expand_query_tokens,
     init_vault,
