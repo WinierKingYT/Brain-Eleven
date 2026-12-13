@@ -395,6 +395,16 @@ def doctor(
         advice.append(
             f"{embed_stats['pending_count']} note(s) pending embedding; run `python -m brain_eleven --vault \"{vault_root}\" embed sync`."
         )
+    if embed_stats.get("mode") == "auto":
+        # B16: auto vectors wait only for the model; say the one command that turns them on.
+        from .embeddings import auto_vector_state
+
+        auto_state = auto_vector_state(vault_root, refresh=True)
+        embed_stats["auto"] = {"active": auto_state["active"], "reason": auto_state["reason"]}
+        if auto_state["reason"] == "model_missing":
+            advice.append(
+                f"Ollama is running but `{embed_stats.get('model')}` is not installed; run `ollama pull {embed_stats.get('model')}` to turn vector search on."
+            )
 
     long_essences = _long_standard_essences(vault_root)
     for item in long_essences:

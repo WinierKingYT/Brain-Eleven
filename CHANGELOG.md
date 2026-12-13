@@ -17,6 +17,9 @@ Paket kayıtlarına (PyPI vb.) yayın yapılmaz.
 
 ## [Yayınlanmadı]
 
+### Eklendi
+- Vektörler kendiliğinden güncel kalıyor: `install` hiç seçim yoksa vektör aramasını otomatik moda alıyor (yerel Ollama ve model varsa açılır, yoksa kelime araması); SessionStart değişen notlar için arka planda `embed sync` başlatıyor; `doctor` model eksikse `ollama pull bge-m3` diyor. Önceki `embed disable` seçimi korunuyor.
+
 ## [2.1.0] - 2026-12-14
 
 v2.0.0'dan bu yana `v2` dalında birleşen işler (PR #144–#179).

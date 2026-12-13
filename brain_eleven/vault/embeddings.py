@@ -736,6 +736,135 @@ def auto_vector_state(vault: str | Path, cfg: dict[str, Any] | None = None, *, r
     return {"mode": "auto", "active": active, "reason": reason}
 
 
+# B16: keep vectors current without an owner step. SessionStart starts a detached `embed sync`
+# when vectors are active and some note changed outside Brain (Obsidian edits, git pulls).
+BACKGROUND_SYNC = True
+BG_SYNC_STATE_FILENAME = "embed-bg-sync.json"
+BG_SYNC_MIN_INTERVAL_S = 600.0
+BG_SYNC_RETRY_SAME_BACKLOG_S = 6 * 3600.0
+_BG_SPAWN_OVERRIDE: Callable[[Path], None] | None = None
+
+
+def set_bg_spawn_override(fn: Callable[[Path], None] | None) -> None:
+    """Test hook: replace the detached ``embed sync`` process with an in-process callable."""
+    global _BG_SPAWN_OVERRIDE
+    _BG_SPAWN_OVERRIDE = fn
+
+
+def embed_backlog(vault: str | Path, cfg: dict[str, Any] | None = None) -> tuple[str, list[str]]:
+    """Embeddable notes whose vectors are missing, stale, from another model, or pending (index read only).
+
+    Returns ``(digest, rel_paths)``; the digest changes whenever the set of (path, sha256) changes.
+    """
+    import hashlib
+
+    from .index import index_db_path
+
+    vault_root = Path(vault)
+    conf = cfg if cfg is not None else load_embed_config(vault_root)
+    db = index_db_path(vault_root)
+    if not db.is_file():
+        return "", []
+    model = str(conf.get("model") or DEFAULT_EMBED_MODEL)
+    out: list[str] = []
+    with closing(sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=2)) as conn:
+        rows = conn.execute(
+            """
+            SELECT n.rel_path, n.sha256, n.note_type, n.visibility, n.validity
+            FROM notes n
+            LEFT JOIN vectors v ON v.rel_path = n.rel_path AND v.chunk = 0
+            WHERE v.rel_path IS NULL OR v.sha256 != n.sha256 OR v.model != ?
+            UNION
+            SELECT n.rel_path, n.sha256, n.note_type, n.visibility, n.validity
+            FROM notes n JOIN vector_pending p ON p.rel_path = n.rel_path
+            ORDER BY 1
+            """,
+            (model,),
+        ).fetchall()
+    for rel, sha, nt, vis, val in rows:
+        if is_note_embeddable(rel, nt, vis, val):
+            out.append(f"{rel}\t{sha}")
+    if not out:
+        return "", []
+    return hashlib.sha256("\n".join(out).encode("utf-8")).hexdigest()[:16], [r.split("\t", 1)[0] for r in out]
+
+
+def _spawn_embed_sync_process(vault_root: Path) -> None:
+    import subprocess
+    import sys
+
+    cmd = [sys.executable, "-m", "brain_eleven", "--vault", str(vault_root), "embed", "sync", "--batch-size", "8"]
+    # Hooks run through launcher.py, which puts the repo on sys.path; the child needs the same.
+    pkg_root = str(Path(__file__).resolve().parents[2])
+    env = dict(os.environ)
+    env["PYTHONPATH"] = os.pathsep.join(p for p in (pkg_root, env.get("PYTHONPATH", "")) if p)
+    kwargs: dict[str, Any] = {
+        "env": env,
+        "stdin": subprocess.DEVNULL,
+        "stdout": subprocess.DEVNULL,
+        "stderr": subprocess.DEVNULL,
+        "close_fds": True,
+    }
+    if os.name == "nt":
+        kwargs["creationflags"] = (
+            getattr(subprocess, "DETACHED_PROCESS", 0x8)
+            | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x200)
+            | getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+        )
+    else:
+        kwargs["start_new_session"] = True
+    subprocess.Popen(cmd, **kwargs)  # noqa: S603 - fixed argv, no shell
+
+
+def maybe_start_background_sync(vault: str | Path, *, now: float | None = None) -> dict[str, Any]:
+    """Start a detached ``embed sync`` when vectors are active and notes changed; never blocks, fails open.
+
+    Skips when: flag off, vectors off or inactive (auto mode without Ollama/model), nothing to embed,
+    a start within ``BG_SYNC_MIN_INTERVAL_S``, or the same backlog already started within 6 hours.
+    """
+    if not BACKGROUND_SYNC:
+        return {"started": False, "reason": "flag_off"}
+    try:
+        vault_root = Path(vault)
+        cfg = load_embed_config(vault_root)
+        if not cfg.get("enabled"):
+            return {"started": False, "reason": "disabled"}
+        if _EMBED_FN_OVERRIDE is not None and _BG_SPAWN_OVERRIDE is None:
+            return {"started": False, "reason": "test_override"}
+        state = auto_vector_state(vault_root, cfg)
+        if not state.get("active"):
+            return {"started": False, "reason": f"inactive:{state.get('reason')}"}
+        t = time.time() if now is None else now
+        st_path = state_dir_for_vault(vault_root) / BG_SYNC_STATE_FILENAME
+        try:
+            last = json.loads(st_path.read_text(encoding="utf-8"))
+            if not isinstance(last, dict):
+                last = {}
+        except (OSError, ValueError):
+            last = {}
+        since = t - float(last.get("started_at", 0) or 0)
+        if 0 <= since < BG_SYNC_MIN_INTERVAL_S:
+            return {"started": False, "reason": "recent"}
+        digest, paths = embed_backlog(vault_root, cfg)
+        if not paths:
+            return {"started": False, "reason": "up_to_date"}
+        if digest == last.get("backlog") and 0 <= since < BG_SYNC_RETRY_SAME_BACKLOG_S:
+            return {"started": False, "reason": "same_backlog"}
+        _atomic_write_json(st_path, {"started_at": t, "backlog": digest, "notes": len(paths)})
+        (_BG_SPAWN_OVERRIDE or _spawn_embed_sync_process)(vault_root)
+        return {"started": True, "notes": len(paths)}
+    except Exception as exc:
+        return {"started": False, "reason": f"error:{type(exc).__name__}"}
+
+
+def ensure_auto_embed_config(vault: str | Path) -> dict[str, Any]:
+    """B16 (install): turn on auto vectors only when the owner never chose; never overrides a choice."""
+    if embed_config_path(vault).is_file():
+        return {"changed": False, "mode": get_embed_stats(vault)["mode"]}
+    enable_embeddings(vault, auto=True)
+    return {"changed": True, "mode": "auto"}
+
+
 def get_embed_stats(vault: str | Path, *, db_path: Path | None = None) -> dict[str, Any]:
     """Return fast local config + SQLite vector/pending counts (no network call)."""
     vault_root = validate_vault_root(vault)
