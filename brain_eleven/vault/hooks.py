@@ -190,17 +190,65 @@ def resolve_project_label(vault: str | Path, cwd: str | None) -> str | None:
         except Exception:
             pass
 
-    cwd_name = _safe_project_name(Path(cwd).expanduser().name)
-    if not cwd_name:
-        return None
     proj_dir = vault_root / "Projeler"
-    if is_safe_vault_file(vault_root, proj_dir) and proj_dir.is_dir():
-        target_fold = normalize_turkish(cwd_name)
-        for sub in sorted(proj_dir.iterdir()):
-            if is_safe_vault_file(vault_root, sub) and sub.is_dir():
-                if normalize_turkish(sub.name) == target_fold:
-                    return sub.name
+    if not (is_safe_vault_file(vault_root, proj_dir) and proj_dir.is_dir()):
+        return None
+    folders = [
+        sub.name for sub in sorted(proj_dir.iterdir()) if is_safe_vault_file(vault_root, sub) and sub.is_dir()
+    ]
+    if not folders:
+        return None
+    # B22: a session opened in a subfolder (ai-tv/src) or in a repo whose name differs from the vault
+    # folder only by separators (11-orchestration vs "11 Orchestration") still finds its project.
+    # Nearest folder first; at each level the old exact (Turkish-folded) match wins, then a match that
+    # ignores spaces, -, _ and dots; two vault folders matching one level is ambiguous and skipped.
+    for name in _cwd_candidate_names(cwd):
+        target = normalize_turkish(name)
+        exact = [f for f in folders if normalize_turkish(f) == target]
+        if len(exact) == 1:
+            return exact[0]
+        if exact:
+            continue
+        loose = _loose_project_key(name)
+        if not loose:
+            continue
+        near = [f for f in folders if _loose_project_key(f) == loose]
+        if len(near) == 1:
+            return near[0]
     return None
+
+
+_PROJECT_ANCESTOR_LEVELS = 6
+_LOOSE_SEPARATORS_RE = re.compile(r"[\s_.\-]+")
+
+
+def _loose_project_key(name: str) -> str:
+    return _LOOSE_SEPARATORS_RE.sub("", normalize_turkish(name))
+
+
+def _cwd_candidate_names(cwd: str) -> list[str]:
+    """Folder names from *cwd* upward (nearest first), stopping before the home folder or the root."""
+    try:
+        start = Path(cwd).expanduser()
+    except (RuntimeError, ValueError):
+        return []
+    try:
+        home = os.path.normcase(str(Path.home()))
+    except (RuntimeError, KeyError):
+        home = ""
+    names: list[str] = []
+    cur = start
+    for _ in range(_PROJECT_ANCESTOR_LEVELS + 1):
+        if home and os.path.normcase(str(cur)) == home:
+            break
+        name = _safe_project_name(cur.name)
+        if not name:
+            break
+        names.append(name)
+        if cur.parent == cur:
+            break
+        cur = cur.parent
+    return names
 
 
 def _session_state_path(vault: str | Path, client: str, session_id: str) -> Path:
