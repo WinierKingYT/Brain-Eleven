@@ -29,6 +29,7 @@ Paket kayıtlarına (PyPI vb.) yayın yapılmaz.
 - Vektörler kendiliğinden güncel kalıyor: `install` hiç seçim yoksa vektör aramasını otomatik moda alıyor (yerel Ollama ve model varsa açılır, yoksa kelime araması); SessionStart değişen notlar için arka planda `embed sync` başlatıyor; `doctor` model eksikse `ollama pull bge-m3` diyor. Önceki `embed disable` seçimi korunuyor.
 - Ajan devir kartını yazmadan biten oturum artık iz bırakıyor: her tur sonunda (Stop/SessionEnd) son istek, önceki istekler ve değişen dosyalar yedek karta yazılıyor, sonraki oturum başında "Otomatik Yedek Kart (Oturum Sonu)" olarak görünüyor. Ajan devir kartını kendisi güncellediyse kart yazılmıyor.
 - Hook'lar daha hızlı başlıyor: her istemde ayrı açılan Python süreci artık yalnız o olayın ihtiyacı olan modülleri yüklüyor (tanılama, derleme, madencilik ve Ollama HTTP modülleri yüklenmiyor); Linux'ta hook başına ~25-30 ms (~%20) kazanç. `brain_eleven.vault`'tan alınan adlar aynı.
+- Codex oturumları da okunuyor: Codex'in oturum kaydından (rollout JSONL) gerçek istekler ve `apply_patch` ile değişen dosyalar çıkarılıyor; Codex'te sıkıştırma ve oturum sonu yedek kartı ile oturum madenciliği artık boş kalmıyor. Codex'in kendi eklediği ortam bilgisi ve AGENTS.md metni istek sayılmıyor.
 
 ## [2.1.0] - 2026-12-14
 
