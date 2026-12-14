@@ -7,6 +7,7 @@ from datetime import datetime
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 from typing import Any
 
@@ -232,7 +233,89 @@ def _extract_claude_blocks(blocks: Any) -> tuple[list[str], list[str], list[str]
     return texts, errors, files
 
 
-_TRANSCRIPT_NOISE_PREFIXES = ("<command-", "<local-command", "<system-reminder", "<user-prompt-submit-hook", "caveat:")
+_TRANSCRIPT_NOISE_PREFIXES = (
+    "<command-",
+    "<local-command",
+    "<system-reminder",
+    "<user-prompt-submit-hook",
+    "caveat:",
+    # Codex injects these as user-role messages.
+    "<environment_context",
+    "<user_instructions",
+    "# agents.md instructions",
+)
+
+_CODEX_INJECTED_PREFIXES = ("<environment_context", "<user_instructions", "# agents.md instructions")
+_CODEX_LINE_TYPES = frozenset({"session_meta", "response_item", "event_msg", "turn_context", "compacted"})
+_PATCH_FILE_RE = re.compile(r"^\*\*\* (?:Update File|Add File|Delete File|Move to): (.+?)\s*$", re.MULTILINE)
+
+
+def _strings_in(value: Any) -> list[str]:
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, dict):
+        return [s for v in value.values() for s in _strings_in(v)]
+    if isinstance(value, list):
+        return [s for v in value for s in _strings_in(v)]
+    return []
+
+
+def _patch_files(raw: Any) -> list[str]:
+    """File names from Codex apply_patch text (``*** Update File: path``), wherever it sits in a tool call."""
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except json.JSONDecodeError:
+            pass
+    names: list[str] = []
+    for text in _strings_in(raw):
+        if "*** " not in text:
+            continue
+        for match in _PATCH_FILE_RE.finditer(text):
+            name = Path(match.group(1).strip()).name
+            if name and name not in names:
+                names.append(name)
+    return names
+
+
+def _codex_to_claude(entry: dict[str, Any], *, response_user: bool) -> dict[str, Any] | None:
+    """Map one Codex rollout line (``{timestamp, type, payload}``) to the Claude entry shape used here.
+
+    Returns the entry unchanged when it is not a Codex line, ``None`` for lines to skip. Real user prompts
+    come from ``event_msg``/``user_message``; ``response_item`` user messages repeat them (plus injected
+    context), so they are used only when the file has no ``user_message`` events (``response_user``).
+    """
+    etype = str(entry.get("type") or "")
+    payload = entry.get("payload")
+    if etype not in _CODEX_LINE_TYPES or not isinstance(payload, dict):
+        return entry
+    ptype = str(payload.get("type") or "")
+    if etype == "event_msg":
+        if ptype == "user_message" and isinstance(payload.get("message"), str):
+            return {"type": "user", "message": {"role": "user", "content": payload["message"]}}
+        return None
+    if etype != "response_item":
+        return None
+    if ptype == "message":
+        role = str(payload.get("role") or "")
+        blocks = payload.get("content") if isinstance(payload.get("content"), list) else []
+        texts = [
+            {"type": "text", "text": str(b.get("text") or "")}
+            for b in blocks
+            if isinstance(b, dict) and b.get("type") in ("input_text", "output_text") and b.get("text")
+        ]
+        if role == "user" and response_user:
+            texts = [t for t in texts if not t["text"].lstrip().casefold().startswith(_CODEX_INJECTED_PREFIXES)]
+            return {"type": "user", "message": {"role": "user", "content": texts}} if texts else None
+        if role == "assistant":
+            return {"type": "assistant", "message": {"role": "assistant", "content": texts}}
+        return None
+    if ptype in ("function_call", "custom_tool_call"):
+        files = _patch_files(payload.get("arguments") if ptype == "function_call" else payload.get("input"))
+        if files:
+            uses = [{"type": "tool_use", "name": "Edit", "input": {"file_path": f}} for f in files]
+            return {"type": "assistant", "message": {"role": "assistant", "content": uses}}
+    return None
 
 
 def recent_requests_from_transcript(
@@ -257,6 +340,7 @@ def recent_requests_from_transcript(
         raw = stream.read().decode("utf-8", errors="replace")
     requests: list[str] = []
     files: list[str] = []
+    response_user = '"user_message"' not in raw
     for line in raw.splitlines():
         line = line.strip()
         if not line:
@@ -265,6 +349,8 @@ def recent_requests_from_transcript(
             entry = json.loads(line)
         except json.JSONDecodeError:
             continue
+        if isinstance(entry, dict):
+            entry = _codex_to_claude(entry, response_user=response_user)
         if not isinstance(entry, dict) or entry.get("isMeta") is True or entry.get("isCompactSummary") is True:
             continue
         msg = entry.get("message") if isinstance(entry.get("message"), dict) else None
@@ -338,6 +424,8 @@ def parse_transcript_jsonl(
             current_assistant_final = ""
 
     with t_path.open("r", encoding="utf-8-sig", errors="replace") as stream:
+        response_user = not any('"user_message"' in raw_line for raw_line in stream)
+    with t_path.open("r", encoding="utf-8-sig", errors="replace") as stream:
         for raw_line in stream:
             line = raw_line.strip()
             if not line:
@@ -350,6 +438,10 @@ def parse_transcript_jsonl(
             if not isinstance(entry, dict):
                 skipped_entries += 1
                 continue
+            normalized = _codex_to_claude(entry, response_user=response_user)
+            if normalized is None:
+                continue
+            entry = normalized
 
             etype = str(entry.get("type") or "").strip().lower()
             msg = entry.get("message") if isinstance(entry.get("message"), dict) else None
