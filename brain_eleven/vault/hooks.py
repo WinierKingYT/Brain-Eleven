@@ -25,6 +25,7 @@ import uuid
 from brain_eleven.projects.registry import ProjectRegistry
 from brain_eleven.runtime.capture_safety import contains_any_secret
 from brain_eleven.runtime.secret_check import contains_secret
+from brain_eleven.runtime.path_safety import replace_with_retry
 
 from .compact import _split_sections, companion_compact
 from .frontmatter import parse_note
@@ -140,14 +141,8 @@ def _atomic_write_json(path: Path, data: dict[str, Any]) -> None:
     tmp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.{uuid.uuid4().hex[:6]}.tmp")
     try:
         tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-        for attempt in range(5):
-            try:
-                tmp.replace(path)
-                return
-            except PermissionError:
-                if attempt == 4:
-                    raise
-                time.sleep(0.005)
+        # A hook must stay fast, so wait out a Windows sharing violation for at most half a second.
+        replace_with_retry(tmp, path, timeout=0.5)
     finally:
         tmp.unlink(missing_ok=True)
 

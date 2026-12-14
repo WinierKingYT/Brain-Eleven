@@ -379,14 +379,14 @@ def test_stage3_counterexample_fixes(tmp_path, monkeypatch, capsys):
 
     # 6. Failed replace cleans up .b11tmp-* and intent so vault is never bricked
     target_edit = note_create(vault, "Companion/failclean.md", "# Clean\n")
-    orig_replace = Path.replace
+    orig_replace = os.replace
 
-    def boom_replace(self, dst):
+    def boom_replace(src, dst):
         if Path(dst).name == "failclean.md":
             raise PermissionError("simulated read-only target")
-        return orig_replace(self, dst)
+        return orig_replace(src, dst)
 
-    monkeypatch.setattr(Path, "replace", boom_replace)
+    monkeypatch.setattr(os, "replace", boom_replace)
     with pytest.raises(PermissionError):
         note_edit(vault, "Companion/failclean.md", expected_hash=target_edit["sha256"], append="ek")
     monkeypatch.undo()
