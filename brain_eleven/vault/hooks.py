@@ -909,6 +909,9 @@ def _build_session_start_response(vault_root: Path, payload: dict[str, Any], *, 
     _auto_compact_if_oversized(vault_root, handoff_rel, handoff_stem)
     last_sess = _read_public_note(vault_root, handoff_rel)
     last_sess_real = bool(last_sess and _has_real_markdown_content(last_sess["body"]))
+    # B24: Stop compares against this to tell whether the agent updated the handoff card itself.
+    if "handoff_sha_at_start" not in sess:
+        sess["handoff_sha_at_start"] = last_sess["sha256"] if last_sess else None
     if last_sess_real and last_sess is not None:
         handoff_title = f"Son Oturum Devir Kartı ({companion_proj})" if companion_proj else "Son Oturum Devir Kartı"
         sec = _build_tail_section(handoff_title, last_sess["body"], 1800)
@@ -934,7 +937,8 @@ def _build_session_start_response(vault_root: Path, payload: dict[str, Any], *, 
             if files and fb_lines:
                 fb_lines.append("- **Değişen dosyalar:** " + ", ".join(files))
             if fb_lines:
-                sec = _build_section("Otomatik Yedek Kart (PreCompact)", "\n".join(fb_lines), 900)
+                fb_title = "Otomatik Yedek Kart (Oturum Sonu)" if fb_data.get("source") == "stop" else "Otomatik Yedek Kart (PreCompact)"
+                sec = _build_section(fb_title, "\n".join(fb_lines), 900)
                 if sec:
                     candidates.append((sec[0], {}))
 
@@ -1127,6 +1131,108 @@ def handle_user_prompt(vault: str | Path, payload: dict[str, Any], *, client: st
     return {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": text}}
 
 
+def _transcript_card_fields(t_path: Any) -> tuple[str, list[str], list[str]]:
+    """Last request, up to two earlier requests and edited file names from a transcript tail, secret-scrubbed."""
+    if not isinstance(t_path, str) or not t_path.strip():
+        return "", [], []
+    try:
+        from .mining import recent_requests_from_transcript
+
+        recent = recent_requests_from_transcript(t_path)
+        reqs = [_fit_text(" ".join(_scrub_text(r).split()), 240) for r in recent["requests"]]
+        reqs = [r for r in reqs if r]
+        last = reqs.pop() if reqs else ""
+        files = [_fit_text(_scrub_text(f), 80) for f in recent["changed_files"]]
+        return last, reqs[-2:], [f for f in files if f]
+    except Exception:
+        return "", [], []
+
+
+def _session_hash(session_id: str) -> str:
+    return hashlib.sha256((session_id or "").encode("utf-8")).hexdigest()[:16]
+
+
+def _write_fallback_card(
+    vault_root: Path,
+    companion_proj: str | None,
+    *,
+    project: str | None,
+    handoff_rel: str,
+    handoff_sha: str | None,
+    source: str,
+    session_id: str,
+    summary: str,
+    last_prompt: str,
+    earlier: list[str],
+    changed_files: list[str],
+) -> None:
+    fb_path = _fallback_card_path(vault_root, companion_proj)
+    sess_hash = _session_hash(session_id)
+    if source == "stop" and not summary:
+        # Keep a PreCompact summary written earlier in the same session.
+        prev = _read_json(fb_path, None)
+        if isinstance(prev, dict) and prev.get("session_hash") == sess_hash and prev.get("summary"):
+            summary = str(prev["summary"])
+    _atomic_write_json(
+        fb_path,
+        {
+            "project": project or "",
+            "handoff_path": handoff_rel,
+            "created_at": _utc_now(),
+            "created_ns": time.time_ns(),
+            "last_session_sha256": handoff_sha,
+            "source": source,
+            "session_hash": sess_hash,
+            "summary": summary,
+            "last_prompt": last_prompt,
+            "earlier_prompts": earlier,
+            "changed_files": changed_files,
+        },
+    )
+
+
+def _refresh_stop_card(
+    vault_root: Path,
+    payload: dict[str, Any],
+    project: str | None,
+    cwd: str | None,
+    sess: dict[str, Any],
+    session_id: str,
+) -> bool:
+    """B24: keep a fallback handoff card from the transcript tail when the agent did not update the handoff.
+
+    Real sessions often end without a handoff and without compaction; the next session then started
+    blind. Returns True when the session state changed and should be saved.
+    """
+    last_prompt, earlier, changed_files = _transcript_card_fields(payload.get("transcript_path"))
+    if not last_prompt:
+        return False
+    companion_proj = _safe_project_name(project) or _repo_name_hint(vault_root, cwd)
+    handoff_rel, _, _, _ = _project_companion_paths(companion_proj)
+    last_sess = _read_public_note(vault_root, handoff_rel)
+    current_sha = last_sess["sha256"] if last_sess else None
+    changed_state = False
+    if "handoff_sha_at_start" not in sess:
+        sess["handoff_sha_at_start"] = current_sha
+        changed_state = True
+    if current_sha != sess.get("handoff_sha_at_start"):
+        return changed_state  # the agent wrote its own handoff this session
+    _write_fallback_card(
+        vault_root,
+        companion_proj,
+        project=project,
+        handoff_rel=handoff_rel,
+        handoff_sha=current_sha,
+        source="stop",
+        session_id=session_id,
+        summary="",
+        last_prompt=last_prompt,
+        earlier=earlier,
+        changed_files=changed_files,
+    )
+    return changed_state
+
+
 def handle_pre_compact(vault: str | Path, payload: dict[str, Any]) -> dict[str, Any]:
     """Remind the agent to persist notes and save a secret-filtered fallback card."""
     vault_root = validate_vault_root(vault)
@@ -1139,41 +1245,27 @@ def handle_pre_compact(vault: str | Path, payload: dict[str, Any]) -> dict[str, 
     safe_prompt = _fit_text(" ".join(_scrub_text(str(raw_prompt)).split()), 240)
     # B17: Claude Code and Codex send no summary or prompt here, only transcript_path; read its tail
     # so the fallback card is not empty in real use.
-    earlier: list[str] = []
-    changed_files: list[str] = []
-    t_path = payload.get("transcript_path")
-    if isinstance(t_path, str) and t_path.strip():
-        try:
-            from .mining import recent_requests_from_transcript
-
-            recent = recent_requests_from_transcript(t_path)
-            reqs = [_fit_text(" ".join(_scrub_text(r).split()), 240) for r in recent["requests"]]
-            reqs = [r for r in reqs if r]
-            if reqs and not safe_prompt:
-                safe_prompt = reqs.pop()
-            earlier = reqs[-2:]
-            changed_files = [_fit_text(_scrub_text(f), 80) for f in recent["changed_files"]]
-            changed_files = [f for f in changed_files if f]
-        except Exception:
-            earlier, changed_files = [], []
+    t_prompt, earlier, changed_files = _transcript_card_fields(payload.get("transcript_path"))
+    if not safe_prompt:
+        safe_prompt = t_prompt
+    elif t_prompt:
+        earlier = (earlier + [t_prompt])[-2:]
 
     companion_proj = _safe_project_name(project) or _repo_name_hint(vault_root, cwd)
     handoff_rel, _, threads_rel, _ = _project_companion_paths(companion_proj)
     last_sess = _read_public_note(vault_root, handoff_rel)
-    fb_path = _fallback_card_path(vault_root, companion_proj)
-    _atomic_write_json(
-        fb_path,
-        {
-            "project": project or "",
-            "handoff_path": handoff_rel,
-            "created_at": _utc_now(),
-            "created_ns": time.time_ns(),
-            "last_session_sha256": last_sess["sha256"] if last_sess else None,
-            "summary": safe_summary,
-            "last_prompt": safe_prompt,
-            "earlier_prompts": earlier,
-            "changed_files": changed_files,
-        },
+    _write_fallback_card(
+        vault_root,
+        companion_proj,
+        project=project,
+        handoff_rel=handoff_rel,
+        handoff_sha=last_sess["sha256"] if last_sess else None,
+        source="precompact",
+        session_id=str(payload.get("session_id") or ""),
+        summary=safe_summary,
+        last_prompt=safe_prompt,
+        earlier=earlier,
+        changed_files=changed_files,
     )
     return {
         "systemMessage": (
@@ -1253,6 +1345,12 @@ def handle_stop_or_end(vault: str | Path, event: str, payload: dict[str, Any], *
         from .mining import enqueue_mining_job
 
         enqueue_mining_job(vault_root, payload, project=project, client=client)
+    except Exception:
+        pass
+
+    try:
+        if _refresh_stop_card(vault_root, payload, project, cwd, sess, session_id):
+            _atomic_write_json(state_path, sess)
     except Exception:
         pass
 
