@@ -274,16 +274,29 @@ def recent_requests_from_transcript(
         texts, _errs, changed = _extract_claude_blocks(content)
         for fn in changed:
             clean_fn = _clean_line(fn)
-            if clean_fn and not _has_secret(clean_fn):
+            if clean_fn:
                 if clean_fn in files:
                     files.remove(clean_fn)
                 files.append(clean_fn)
         if etype == "user" or (not etype and role == "user"):
             text = _clean_line(" ".join(t for t in texts if t.strip()))
-            if not text or text.casefold().startswith(_TRANSCRIPT_NOISE_PREFIXES) or _has_secret(text):
+            if not text or text.casefold().startswith(_TRANSCRIPT_NOISE_PREFIXES):
                 continue
             requests.append(text)
-    return {"requests": requests[-limit:], "changed_files": files[-8:]}
+    # The secret check is the costly part; run it only on the newest items until enough clean ones are kept
+    # (B24: Stop calls this every turn). Same result as checking every item.
+    return {"requests": _newest_clean(requests, limit), "changed_files": _newest_clean(files, 8)}
+
+
+def _newest_clean(items: list[str], limit: int) -> list[str]:
+    kept: list[str] = []
+    for item in reversed(items):
+        if len(kept) >= limit:
+            break
+        if not _has_secret(item):
+            kept.append(item)
+    kept.reverse()
+    return kept
 
 
 def parse_transcript_jsonl(
