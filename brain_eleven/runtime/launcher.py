@@ -12,7 +12,8 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from brain_eleven.vault import dispatch_hook, state_dir_for_vault  # noqa: E402
+from brain_eleven.vault.hooks import dispatch_hook  # noqa: E402
+from brain_eleven.vault.paths import state_dir_for_vault  # noqa: E402
 
 SKILL_EVENTS = ("PostToolUse", "UserPromptExpansion")
 ALL_EVENTS = (
