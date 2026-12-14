@@ -89,8 +89,9 @@ def test_apply_retires_old_note_and_links_new_one(tmp_path):
     assert files_before == files_after  # nothing deleted or moved
     hits = [h["rel_path"] for h in search_notes(vault, "kuyruk boyutu", project="demo")]
     assert "Projeler/demo/Kuyruk-Eski.md" not in hits and "Projeler/demo/Kuyruk-Yeni.md" in hits
-    daily = list((vault / "Günlük").glob("*.md"))
-    assert daily and "Toparlama: eskit 1" in daily[0].read_text(encoding="utf-8")
+    # Notes log to today's daily file, dream to NOW's: once the real date differs there are two files.
+    daily = [p.read_text(encoding="utf-8") for p in (vault / "Günlük").glob("*.md")]
+    assert any("Toparlama: eskit 1" in text for text in daily)
 
 
 @pytest.mark.parametrize(

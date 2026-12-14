@@ -29,10 +29,8 @@ def _fake_embed(texts, model, dims, timeout):
 @pytest.fixture(autouse=True)
 def _reset() -> None:
     set_embed_fn_override(None)
-    emb_mod.set_bg_spawn_override(None)
     yield
     set_embed_fn_override(None)
-    emb_mod.set_bg_spawn_override(None)
 
 
 def _setup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path]:
