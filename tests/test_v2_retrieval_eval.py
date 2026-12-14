@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import copy
 import json
 from pathlib import Path
 
 import pytest
 
 from brain_eleven.__main__ import main
+from brain_eleven.runtime import retrieval_eval
 from brain_eleven.runtime.retrieval_eval import (
     _is_scope_leak,
     check_retrieval_gate,
@@ -22,6 +24,30 @@ def isolated_state(tmp_path, monkeypatch):
     monkeypatch.setenv("BRAIN_ELEVEN_STATE_DIR", str(tmp_path / "b11_state"))
     monkeypatch.delenv("BRAIN_ELEVEN_DEFAULT_VAULT", raising=False)
     monkeypatch.delenv("ORCHESTRA_TRACE_ID", raising=False)
+
+
+# The in-repo fixture vault is read-only here and its exam is deterministic, yet these tests ran the
+# same 100-case hard exam six times (CLI json, text, `both` twice, API) - most of this module's run
+# time, several minutes on Windows CI.  Reuse one result per (fixture vault, cases); every test still
+# goes through the CLI and the report code, and any other vault is evaluated fresh.
+_FIXTURE_EXAM_CACHE: dict[tuple[str, str], dict] = {}
+
+
+@pytest.fixture(autouse=True)
+def reuse_fixture_exam(monkeypatch):
+    real = retrieval_eval.evaluate_vault_cases
+    fixture_root = str(retrieval_eval.DEFAULT_FIXTURE_VAULT.resolve())
+
+    def cached(vault, cases, *args, **kwargs):
+        if str(Path(vault).resolve()) != fixture_root:
+            return real(vault, cases, *args, **kwargs)
+        key = (json.dumps(cases, sort_keys=True, ensure_ascii=False), json.dumps([args, kwargs], sort_keys=True, default=str))
+        key = (fixture_root, key[0] + key[1])
+        if key not in _FIXTURE_EXAM_CACHE:
+            _FIXTURE_EXAM_CACHE[key] = real(vault, cases, *args, **kwargs)
+        return copy.deepcopy(_FIXTURE_EXAM_CACHE[key])
+
+    monkeypatch.setattr(retrieval_eval, "evaluate_vault_cases", cached)
 
 
 def test_g18_owner_note_parser_stale_metrics_leak_and_history_compare(tmp_path, capsys):
