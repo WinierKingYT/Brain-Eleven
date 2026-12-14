@@ -16,9 +16,7 @@ import socket
 import sqlite3
 from typing import Any, Callable
 import unicodedata
-import urllib.error
 import urllib.parse
-import urllib.request
 
 from brain_eleven.runtime.capture_safety import contains_any_secret
 from brain_eleven.runtime.secret_check import contains_secret
@@ -240,6 +238,9 @@ def call_ollama_embed(
             body["dimensions"] = dims
         if keep_alive is not None:
             body["keep_alive"] = keep_alive
+        import urllib.error  # loaded only when Ollama is called (keeps hook start fast)
+        import urllib.request
+
         req = urllib.request.Request(
             f"{clean_url}/api/embed",
             data=json.dumps(body).encode("utf-8"),
@@ -665,6 +666,8 @@ def _check_ollama_reachable(url: str, timeout: float = 0.8) -> tuple[bool, list[
         clean_url = validate_embed_url(url)
     except ValueError:
         return False, []
+    import urllib.request
+
     req = urllib.request.Request(f"{clean_url}/api/tags", method="GET")
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     try:
