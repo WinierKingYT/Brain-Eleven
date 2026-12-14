@@ -14,6 +14,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from brain_eleven.runtime.path_safety import replace_with_retry
+
 from .paths import state_dir_for_vault
 
 EVENTS_FILE_NAME = "hook_events.jsonl"
@@ -49,7 +51,7 @@ def _rotate_if_needed(path: Path) -> None:
         keep = lines[len(lines) // 2 :]
         tmp = path.with_name(path.name + ".tmp")
         tmp.write_text("\n".join(keep) + "\n", encoding="utf-8")
-        tmp.replace(path)
+        replace_with_retry(tmp, path, timeout=0.5)
 
 
 def record_hook_event(

@@ -11,11 +11,41 @@ from __future__ import annotations
 import os
 from pathlib import Path
 import stat
+import time
 from dataclasses import dataclass
 
 
 class RuntimePathError(OSError):
     """Raised when a runtime path cannot be proven vault-owned."""
+
+
+# Windows: ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION.  A rename
+# onto a file that another process (a reader, a second agent's hook, antivirus, the
+# search indexer) has open for a moment fails with one of these; it succeeds a few
+# milliseconds later.  On POSIX a rename never fails this way, so nothing is retried.
+_WIN_TRANSIENT_ERRORS = frozenset({5, 32, 33})
+REPLACE_RETRY_SECONDS = 2.0
+
+
+def is_transient_replace_error(exc: BaseException) -> bool:
+    """Return whether *exc* is a short-lived Windows sharing error on rename."""
+    return isinstance(exc, PermissionError) and getattr(exc, "winerror", None) in _WIN_TRANSIENT_ERRORS
+
+
+def replace_with_retry(src: str | Path, dst: str | Path, *, timeout: float = REPLACE_RETRY_SECONDS) -> None:
+    """``os.replace`` that waits out Windows sharing violations for up to *timeout* seconds."""
+    deadline = time.monotonic() + max(0.0, timeout)
+    delay = 0.005
+    while True:
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError as exc:
+            left = deadline - time.monotonic()
+            if not is_transient_replace_error(exc) or left <= 0:
+                raise
+            time.sleep(min(delay, left))
+            delay = min(delay * 2, 0.1)
 
 
 def _lexists(path: Path) -> bool:

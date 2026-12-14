@@ -15,6 +15,7 @@ from brain_eleven.projects.registry import ProjectRegistry
 from brain_eleven.runtime.capture_safety import contains_any_secret
 from brain_eleven.runtime.secret_check import contains_secret
 from brain_eleven.runtime.token_estimate import ConservativeTokenEstimator
+from brain_eleven.runtime.path_safety import replace_with_retry
 
 from .index import (
     _connect,
@@ -80,7 +81,7 @@ def _atomic_write_text(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
     tmp.write_text(text, encoding="utf-8")
-    tmp.replace(path)
+    replace_with_retry(tmp, path)
 
 
 def _read_queue_unlocked(q_path: Path) -> list[dict[str, Any]]:

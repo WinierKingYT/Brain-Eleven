@@ -22,6 +22,7 @@ import urllib.request
 
 from brain_eleven.runtime.capture_safety import contains_any_secret
 from brain_eleven.runtime.secret_check import contains_secret
+from brain_eleven.runtime.path_safety import replace_with_retry
 
 from .frontmatter import extract_title, parse_note
 from .paths import state_dir_for_vault, validate_vault_root
@@ -109,7 +110,7 @@ def _atomic_write_json(path: Path, data: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
     tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    tmp.replace(path)
+    replace_with_retry(tmp, path)
 
 
 def load_embed_config(vault: str | Path) -> dict[str, Any]:

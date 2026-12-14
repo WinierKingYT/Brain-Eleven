@@ -24,7 +24,7 @@ import unicodedata
 import uuid
 
 from brain_eleven.runtime.capture_safety import contains_any_secret
-from brain_eleven.runtime.path_safety import is_reparse_or_symlink
+from brain_eleven.runtime.path_safety import is_reparse_or_symlink, replace_with_retry
 from brain_eleven.runtime.secret_check import contains_secret
 
 from .frontmatter import extract_title, parse_note, render_note, validate_description, validate_trace_id
@@ -118,59 +118,126 @@ def _lock_by_digest(
     if not tlock.acquire(timeout=remaining):
         raise VaultLockTimeout(f"Timed out acquiring thread lock for {label or digest}")
 
+    wait_path = lock_path.with_suffix(".wait")
     fd: int | None = None
     acquired = False
+    waited_since: float | None = None
+    marked_at = 0.0
+    gave_way = False
     try:
         fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
         while not acquired:
-            try:
-                if os.name == "nt":
-                    import msvcrt
-
-                    if os.fstat(fd).st_size == 0:
-                        os.lseek(fd, 0, os.SEEK_SET)
-                        os.write(fd, b" ")
-                    os.lseek(fd, 0, os.SEEK_SET)
-                    msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
-                else:
-                    import fcntl
-
-                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            if _try_os_lock(fd):
                 acquired = True
-            except BlockingIOError:
-                pass
-            except OSError as exc:
-                win_err = getattr(exc, "winerror", None)
-                if exc.errno not in _LOCK_RETRY_ERRNOS and win_err not in (32, 33, 36):
-                    raise
-            if not acquired:
-                left = deadline - time.monotonic()
-                if left <= 0:
-                    raise VaultLockTimeout(f"Timed out acquiring file lock for {label or digest}")
-                time.sleep(min(poll_interval, left))
+                if waited_since is not None:
+                    _clear_wait_marker(wait_path)
+                elif not gave_way and _other_waiter_is_fresh(wait_path):
+                    # Another process has been waiting; the OS lock is not fair, so step aside once.
+                    _os_unlock(fd)
+                    acquired = False
+                    gave_way = True
+                    time.sleep(_GIVE_WAY_SECONDS)
+                    continue
+                break
+            now = time.monotonic()
+            if waited_since is None:
+                waited_since = now
+            elif now - waited_since >= _WAIT_MARK_AFTER_SECONDS and now - marked_at >= _WAIT_MARK_AFTER_SECONDS:
+                _touch_wait_marker(wait_path)
+                marked_at = now
+            left = deadline - now
+            if left <= 0:
+                if marked_at:
+                    _clear_wait_marker(wait_path)
+                raise VaultLockTimeout(f"Timed out acquiring file lock for {label or digest}")
+            time.sleep(min(poll_interval, left))
         yield
     finally:
         try:
             if fd is not None:
                 if acquired:
-                    try:
-                        if os.name == "nt":
-                            import msvcrt
-
-                            os.lseek(fd, 0, os.SEEK_SET)
-                            msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
-                        else:
-                            import fcntl
-
-                            fcntl.flock(fd, fcntl.LOCK_UN)
-                    except OSError:
-                        pass
+                    _os_unlock(fd)
                 try:
                     os.close(fd)
                 except OSError:
                     pass
         finally:
             tlock.release()
+
+
+# Lock fairness across processes: a process that has waited this long leaves a marker with
+# its pid; a process that gets the lock at once while a fresh marker of someone else stands
+# releases it once and waits a moment, so a tight read/edit loop cannot starve the waiter.
+_WAIT_MARK_AFTER_SECONDS = 0.1
+_WAIT_MARK_FRESH_SECONDS = 0.5
+_GIVE_WAY_SECONDS = 0.05
+
+
+def _try_os_lock(fd: int) -> bool:
+    try:
+        if os.name == "nt":
+            import msvcrt
+
+            if os.fstat(fd).st_size == 0:
+                os.lseek(fd, 0, os.SEEK_SET)
+                os.write(fd, b" ")
+            os.lseek(fd, 0, os.SEEK_SET)
+            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return True
+    except BlockingIOError:
+        return False
+    except OSError as exc:
+        win_err = getattr(exc, "winerror", None)
+        if exc.errno not in _LOCK_RETRY_ERRNOS and win_err not in (32, 33, 36):
+            raise
+        return False
+
+
+def _os_unlock(fd: int) -> None:
+    try:
+        if os.name == "nt":
+            import msvcrt
+
+            os.lseek(fd, 0, os.SEEK_SET)
+            msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(fd, fcntl.LOCK_UN)
+    except OSError:
+        pass
+
+
+def _touch_wait_marker(wait_path: Path) -> None:
+    try:
+        wait_path.write_text(str(os.getpid()), encoding="ascii")
+    except OSError:
+        pass
+
+
+def _clear_wait_marker(wait_path: Path) -> None:
+    try:
+        if wait_path.read_text(encoding="ascii").strip() == str(os.getpid()):
+            wait_path.unlink(missing_ok=True)
+    except (OSError, ValueError):
+        pass
+
+
+def _other_waiter_is_fresh(wait_path: Path) -> bool:
+    try:
+        st = wait_path.stat()
+    except OSError:
+        return False
+    if time.time() - st.st_mtime > _WAIT_MARK_FRESH_SECONDS:
+        return False
+    try:
+        return wait_path.read_text(encoding="ascii").strip() != str(os.getpid())
+    except (OSError, ValueError):
+        return False
 
 
 @contextmanager
@@ -227,7 +294,7 @@ def _write_intent(
     }
     try:
         tmp_intent.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
-        tmp_intent.replace(intent_path)
+        replace_with_retry(tmp_intent, intent_path)
     except Exception:
         tmp_intent.unlink(missing_ok=True)
         raise
@@ -255,7 +322,7 @@ def _publish_atomic(
     intent_path: Path | None = None
     try:
         intent_path = _write_intent(vault_root, clean_rel, target_path, temp_path, expected_sha256, new_hash)
-        temp_path.replace(target_path)
+        replace_with_retry(temp_path, target_path)
         intent_path.unlink(missing_ok=True)
         intent_path = None
     except Exception:
@@ -325,7 +392,7 @@ def _process_intent_under_lock(vault_root: Path, intent_path: Path) -> tuple[int
             return 0, 1
         if current_sha == expected_sha:
             try:
-                temp_path.replace(target_path)
+                replace_with_retry(temp_path, target_path)
                 update_note_in_index(vault_root, target_path, clean_rel, temp_bytes)
                 intent_path.unlink(missing_ok=True)
                 return 1, 0

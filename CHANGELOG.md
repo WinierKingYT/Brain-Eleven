@@ -19,6 +19,7 @@ Paket kayıtlarına (PyPI vb.) yayın yapılmaz.
 
 ### Düzeltildi
 - Sıkıştırma (PreCompact) yedek kartı gerçek kullanımda hep boştu: Claude Code ve Codex özet göndermiyor. Kart artık transkriptin sonundan son istekleri ve düzenlenen dosya adlarını alıyor (gizli anahtarlar, araç çıktıları ve tam yollar hariç).
+- Windows'ta iki oturum aynı nota (ör. günlük not) aynı anda yazınca yazım `Access is denied` ile kaybolabiliyordu; kısa paylaşım hatası artık en fazla 2 sn beklenip yeniden deneniyor. Sürekli okuyup yazan bir süreç not kilidini öbürüne hiç bırakmayabiliyordu; bekleyen süreç artık sırasını alıyor.
 
 ### Eklendi
 - Kasa taraması ~8 kat hızlandı (3.000 notta oturum başı `323 → ~45 ms`); sonuç ve bağlantı/junction güvenliği aynı.
