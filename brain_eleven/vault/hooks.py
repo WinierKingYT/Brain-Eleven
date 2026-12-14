@@ -762,6 +762,12 @@ def handle_session_start(vault: str | Path, payload: dict[str, Any], *, client: 
     try:
         return _build_session_start_response(vault_root, payload, client=client)
     finally:
+        if warm_thread is not None:
+            # B16: index is fresh now; notes changed outside Brain get embedded by a detached process.
+            try:
+                _emb_mod.maybe_start_background_sync(vault_root)
+            except Exception:
+                pass
         if warm_thread is not None and warm_thread.is_alive():
             remaining = max(0.0, warm_deadline_s - (time.monotonic() - warm_started)) + 0.05
             warm_thread.join(timeout=remaining)

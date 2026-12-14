@@ -300,6 +300,11 @@ def install(
     state_dir.mkdir(parents=True, exist_ok=True)
     manifest_path = state_dir / "installation.json"
 
+    # B16: vectors turn themselves on when local Ollama has the model; an earlier choice is kept.
+    from brain_eleven.vault.embeddings import ensure_auto_embed_config
+
+    embed_setup = ensure_auto_embed_config(vault_root)
+
     with file_lock(state_dir / "install"):
         manifest = _read_json(manifest_path, {"clients": {}, "skills": {}})
         if not isinstance(manifest, dict):
@@ -424,6 +429,7 @@ def install(
         "skills": sorted(skills),
         "skills_skipped_modified": skipped,
         "legacy_v15_commands_removed": sorted(removed_cmds),
+        "embeddings": embed_setup,
     }
 
 
