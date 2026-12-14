@@ -273,6 +273,7 @@ def _upsert_note_tx(conn: sqlite3.Connection, row: tuple[Any, ...], term_rows: l
         row,
     )
     conn.execute("DELETE FROM note_terms WHERE rel_path = ?", (rel_path,))
+    conn.execute("DELETE FROM meta WHERE key = ?", (_IMPLICIT_CACHE_KEY,))
     if term_rows:
         conn.executemany(
             "INSERT INTO note_terms(term, rel_path, field, freq) VALUES (?, ?, ?, ?)",
@@ -546,6 +547,11 @@ def sync_vault(vault: str | Path, *, force: bool = False) -> dict[str, Any]:
             has_links = conn.execute("SELECT 1 FROM links LIMIT 1").fetchone() is not None
             if added or updated or removed or force or not has_links:
                 _rebuild_links_table(conn, vault_root)
+            cache_missing = (
+                conn.execute("SELECT 1 FROM meta WHERE key = ?", (_IMPLICIT_CACHE_KEY,)).fetchone() is None
+            )
+            if added or updated or removed or force or cache_missing:
+                _store_implicit_replace_edges(conn)
 
             conn.execute("COMMIT")
         except Exception:
@@ -913,10 +919,44 @@ def _fm_date(frontmatter_json: Any) -> str:
     return ""
 
 
+# B19: the implicit edges are computed when the index changes and kept in `meta`, so a search reads one row
+# instead of loading and normalizing every decision/learning note. Any note write drops the row; a reader
+# that finds no row computes the edges itself, so a missed refresh only costs time, never correctness.
+_IMPLICIT_CACHE_KEY = "implicit_replace_edges_v1"
+
+
 def _implicit_replace_edges(conn: sqlite3.Connection) -> list[tuple[str, str]]:
     """B14: ``(newer_rel, older_rel)`` pairs among live same-title notes; empty when the flag is off."""
     if not IMPLICIT_REPLACE:
         return []
+    try:
+        row = conn.execute("SELECT value FROM meta WHERE key = ?", (_IMPLICIT_CACHE_KEY,)).fetchone()
+    except sqlite3.Error:
+        row = None
+    if row is not None:
+        try:
+            cached = json.loads(row[0])
+        except (json.JSONDecodeError, TypeError):
+            cached = None
+        if isinstance(cached, list) and all(isinstance(e, list) and len(e) == 2 for e in cached):
+            return [(str(a), str(b)) for a, b in cached]
+    return _compute_implicit_replace_edges(conn) or []
+
+
+def _store_implicit_replace_edges(conn: sqlite3.Connection) -> None:
+    """Refresh the cached implicit edges inside the caller's write transaction."""
+    edges = _compute_implicit_replace_edges(conn)
+    if edges is None:
+        conn.execute("DELETE FROM meta WHERE key = ?", (_IMPLICIT_CACHE_KEY,))
+        return
+    conn.execute(
+        "INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)",
+        (_IMPLICIT_CACHE_KEY, json.dumps([list(e) for e in edges], ensure_ascii=False)),
+    )
+
+
+def _compute_implicit_replace_edges(conn: sqlite3.Connection) -> list[tuple[str, str]] | None:
+    """The B14 rule itself, independent of the flag; ``None`` when the index can't be read."""
     placeholders = ",".join("?" for _ in _IMPLICIT_REPLACE_TYPES)
     live = (
         "COALESCE(LOWER(validity), 'valid') != 'rejected' AND COALESCE(LOWER(visibility), 'public') != 'private'"
@@ -930,7 +970,7 @@ def _implicit_replace_edges(conn: sqlite3.Connection) -> list[tuple[str, str]]:
             _IMPLICIT_REPLACE_TYPES,
         ).fetchall()
     except sqlite3.Error:
-        return []
+        return None
     groups: dict[tuple[str, str, str, str], list[tuple[str, str]]] = {}
     for row in rows:
         title_key = " ".join(normalize_turkish(str(row["title"] or "")).split())
