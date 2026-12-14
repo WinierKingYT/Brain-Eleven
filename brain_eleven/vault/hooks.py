@@ -226,8 +226,8 @@ def _loose_project_key(name: str) -> str:
     return _LOOSE_SEPARATORS_RE.sub("", normalize_turkish(name))
 
 
-def _cwd_candidate_names(cwd: str) -> list[str]:
-    """Folder names from *cwd* upward (nearest first), stopping before the home folder or the root."""
+def _cwd_ancestors(cwd: str) -> list[Path]:
+    """*cwd* and its parents (nearest first, at most 6 up), stopping before the home folder or the root."""
     try:
         start = Path(cwd).expanduser()
     except (RuntimeError, ValueError):
@@ -236,19 +236,49 @@ def _cwd_candidate_names(cwd: str) -> list[str]:
         home = os.path.normcase(str(Path.home()))
     except (RuntimeError, KeyError):
         home = ""
-    names: list[str] = []
+    found: list[Path] = []
     cur = start
     for _ in range(_PROJECT_ANCESTOR_LEVELS + 1):
         if home and os.path.normcase(str(cur)) == home:
             break
-        name = _safe_project_name(cur.name)
-        if not name:
+        if not _safe_project_name(cur.name):
             break
-        names.append(name)
+        found.append(cur)
         if cur.parent == cur:
             break
         cur = cur.parent
-    return names
+    return found
+
+
+def _cwd_candidate_names(cwd: str) -> list[str]:
+    """Folder names from *cwd* upward (nearest first), stopping before the home folder or the root."""
+    return [p.name for p in _cwd_ancestors(cwd)]
+
+
+def _repo_name_hint(vault_root: Path, cwd: str | None) -> str | None:
+    """Name of the git repository holding *cwd*, for a session whose project is not in the vault yet.
+
+    B23: without it every unrecognized repository shared one global handoff card and one PreCompact
+    fallback card, so repository A's last request showed up at the start of a session in repository B.
+    The vault itself (or a repo inside it) never counts.
+    """
+    if not cwd or not isinstance(cwd, str):
+        return None
+    for folder in _cwd_ancestors(cwd):
+        try:
+            if not (folder / ".git").exists():
+                continue
+        except OSError:
+            continue
+        try:
+            folder.resolve().relative_to(vault_root.resolve())
+            return None
+        except ValueError:
+            pass
+        except OSError:
+            return None
+        return _safe_project_name(folder.name)
+    return None
 
 
 def _session_state_path(vault: str | Path, client: str, session_id: str) -> Path:
@@ -873,17 +903,19 @@ def _build_session_start_response(vault_root: Path, payload: dict[str, Any], *, 
 
     # 5. Per-project or global Last-Session.md (auto-compact if oversized, newest sections first) + PreCompact fallback card
     clean_proj = _safe_project_name(project)
-    handoff_rel, handoff_stem, proj_threads_rel, proj_threads_stem = _project_companion_paths(clean_proj)
+    # B23: an unrecognized git repository gets its own handoff card, threads and fallback card.
+    companion_proj = clean_proj or _repo_name_hint(vault_root, cwd)
+    handoff_rel, handoff_stem, proj_threads_rel, proj_threads_stem = _project_companion_paths(companion_proj)
     _auto_compact_if_oversized(vault_root, handoff_rel, handoff_stem)
     last_sess = _read_public_note(vault_root, handoff_rel)
     last_sess_real = bool(last_sess and _has_real_markdown_content(last_sess["body"]))
     if last_sess_real and last_sess is not None:
-        handoff_title = f"Son Oturum Devir Kartı ({clean_proj})" if clean_proj else "Son Oturum Devir Kartı"
+        handoff_title = f"Son Oturum Devir Kartı ({companion_proj})" if companion_proj else "Son Oturum Devir Kartı"
         sec = _build_tail_section(handoff_title, last_sess["body"], 1800)
         if sec:
             candidates.append((sec[0], {last_sess["rel_path"]: last_sess["sha256"]}))
 
-    fb_data = _read_json(_fallback_card_path(vault_root, project), None)
+    fb_data = _read_json(_fallback_card_path(vault_root, companion_proj), None)
     if isinstance(fb_data, dict):
         fb_sha = fb_data.get("last_session_sha256")
         current_ls_sha = last_sess["sha256"] if last_sess else None
@@ -907,11 +939,11 @@ def _build_session_start_response(vault_root: Path, payload: dict[str, Any], *, 
                     candidates.append((sec[0], {}))
 
     # 6. Per-project Threads.md (when project resolved) + global Companion/Threads.md
-    if clean_proj:
+    if companion_proj:
         _auto_compact_if_oversized(vault_root, proj_threads_rel, proj_threads_stem)
         proj_threads = _read_public_note(vault_root, proj_threads_rel)
         if proj_threads and _has_real_markdown_content(proj_threads["body"]):
-            sec = _build_tail_section(f"Açık Konular ({clean_proj})", proj_threads["body"], 900)
+            sec = _build_tail_section(f"Açık Konular ({companion_proj})", proj_threads["body"], 900)
             if sec:
                 candidates.append((sec[0], {proj_threads["rel_path"]: proj_threads["sha256"]}))
 
@@ -1125,9 +1157,10 @@ def handle_pre_compact(vault: str | Path, payload: dict[str, Any]) -> dict[str, 
         except Exception:
             earlier, changed_files = [], []
 
-    handoff_rel, _, threads_rel, _ = _project_companion_paths(project)
+    companion_proj = _safe_project_name(project) or _repo_name_hint(vault_root, cwd)
+    handoff_rel, _, threads_rel, _ = _project_companion_paths(companion_proj)
     last_sess = _read_public_note(vault_root, handoff_rel)
-    fb_path = _fallback_card_path(vault_root, project)
+    fb_path = _fallback_card_path(vault_root, companion_proj)
     _atomic_write_json(
         fb_path,
         {
@@ -1232,7 +1265,7 @@ def handle_stop_or_end(vault: str | Path, event: str, payload: dict[str, Any], *
     if not _git_has_changes(cwd):
         return {}
 
-    handoff_rel, _, _, _ = _project_companion_paths(project)
+    handoff_rel, _, _, _ = _project_companion_paths(_safe_project_name(project) or _repo_name_hint(vault_root, cwd))
     msg = (
         "Brain-Eleven: Bu oturumda dosyalar değişti ancak iş sonucu (`receipt`) yazılmadı. "
         f"Önemli bir iş bittiyse `receipt` ve `{handoff_rel}` notunu güncelle."
