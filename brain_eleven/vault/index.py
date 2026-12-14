@@ -6,6 +6,7 @@ from collections import Counter
 from contextlib import closing
 from datetime import datetime, timezone
 from difflib import SequenceMatcher
+import functools
 import hashlib
 import json
 import math
@@ -1212,21 +1213,33 @@ def _filter_row_eligible(
             return False, ""
 
     note_project = (row["project"] or "").strip()
-    try:
-        fm = json.loads(row["frontmatter_json"] or "{}")
-        note_scope = str(fm.get("scope") or "").strip().lower() if isinstance(fm, dict) else ""
-    except json.JSONDecodeError:
-        note_scope = ""
+    if all_projects:
+        return True, note_project
+    if not note_project and not rel_folded.startswith("projeler/"):
+        return True, note_project  # global note
+    if project_norm and _norm_project_name(note_project) == project_norm:
+        return True, note_project
+    # B20: only a note outside the current project needs its frontmatter for `scope: shared`.
+    if _note_scope(row["frontmatter_json"]) == "shared":
+        return True, note_project
+    return False, note_project
 
-    if not all_projects:
-        is_shared = note_scope == "shared"
-        is_global = not note_project and not rel_folded.startswith("projeler/")
-        if project_norm:
-            if normalize_turkish(note_project) != project_norm and not is_global and not is_shared:
-                return False, note_project
-        elif not is_global and not is_shared:
-            return False, note_project
-    return True, note_project
+
+@functools.lru_cache(maxsize=512)
+def _norm_project_name(name: str) -> str:
+    return normalize_turkish(name)
+
+
+def _note_scope(frontmatter_json: Any) -> str:
+    # The index writes frontmatter with json.dumps, so a note without a `scope` key never holds the
+    # quoted key; skip parsing it (most notes outside the project end here).
+    if not frontmatter_json or '"scope"' not in frontmatter_json:
+        return ""
+    try:
+        fm = json.loads(frontmatter_json or "{}")
+    except (json.JSONDecodeError, TypeError):
+        return ""
+    return str(fm.get("scope") or "").strip().lower() if isinstance(fm, dict) else ""
 
 
 # Time phrases ("dün", "geçen hafta", "son oturum"): dated result notes inside the range get a bonus and become
