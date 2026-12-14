@@ -852,6 +852,12 @@ def _build_session_start_response(vault_root: Path, payload: dict[str, Any], *, 
                 fb_lines.append(f"- **Yedek sıkıştırma özeti:** {fb_data['summary']}")
             if fb_data.get("last_prompt"):
                 fb_lines.append(f"- **Son istek:** {fb_data['last_prompt']}")
+            earlier = [str(x) for x in (fb_data.get("earlier_prompts") or []) if str(x).strip()]
+            if earlier and fb_lines:
+                fb_lines.append("- **Önceki istekler:** " + " · ".join(earlier))
+            files = [str(x) for x in (fb_data.get("changed_files") or []) if str(x).strip()]
+            if files and fb_lines:
+                fb_lines.append("- **Değişen dosyalar:** " + ", ".join(files))
             if fb_lines:
                 sec = _build_section("Otomatik Yedek Kart (PreCompact)", "\n".join(fb_lines), 900)
                 if sec:
@@ -1056,6 +1062,25 @@ def handle_pre_compact(vault: str | Path, payload: dict[str, Any]) -> dict[str, 
     raw_prompt = payload.get("last_prompt") or payload.get("prompt") or ""
     safe_summary = _fit_text(" ".join(_scrub_text(str(raw_summary)).split()), 600)
     safe_prompt = _fit_text(" ".join(_scrub_text(str(raw_prompt)).split()), 240)
+    # B17: Claude Code and Codex send no summary or prompt here, only transcript_path; read its tail
+    # so the fallback card is not empty in real use.
+    earlier: list[str] = []
+    changed_files: list[str] = []
+    t_path = payload.get("transcript_path")
+    if isinstance(t_path, str) and t_path.strip():
+        try:
+            from .mining import recent_requests_from_transcript
+
+            recent = recent_requests_from_transcript(t_path)
+            reqs = [_fit_text(" ".join(_scrub_text(r).split()), 240) for r in recent["requests"]]
+            reqs = [r for r in reqs if r]
+            if reqs and not safe_prompt:
+                safe_prompt = reqs.pop()
+            earlier = reqs[-2:]
+            changed_files = [_fit_text(_scrub_text(f), 80) for f in recent["changed_files"]]
+            changed_files = [f for f in changed_files if f]
+        except Exception:
+            earlier, changed_files = [], []
 
     handoff_rel, _, threads_rel, _ = _project_companion_paths(project)
     last_sess = _read_public_note(vault_root, handoff_rel)
@@ -1070,6 +1095,8 @@ def handle_pre_compact(vault: str | Path, payload: dict[str, Any]) -> dict[str, 
             "last_session_sha256": last_sess["sha256"] if last_sess else None,
             "summary": safe_summary,
             "last_prompt": safe_prompt,
+            "earlier_prompts": earlier,
+            "changed_files": changed_files,
         },
     )
     return {

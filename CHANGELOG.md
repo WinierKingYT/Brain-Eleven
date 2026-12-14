@@ -17,6 +17,9 @@ Paket kayıtlarına (PyPI vb.) yayın yapılmaz.
 
 ## [Yayınlanmadı]
 
+### Düzeltildi
+- Sıkıştırma (PreCompact) yedek kartı gerçek kullanımda hep boştu: Claude Code ve Codex özet göndermiyor. Kart artık transkriptin sonundan son istekleri ve düzenlenen dosya adlarını alıyor (gizli anahtarlar, araç çıktıları ve tam yollar hariç).
+
 ### Eklendi
 - Vektörler kendiliğinden güncel kalıyor: `install` hiç seçim yoksa vektör aramasını otomatik moda alıyor (yerel Ollama ve model varsa açılır, yoksa kelime araması); SessionStart değişen notlar için arka planda `embed sync` başlatıyor; `doctor` model eksikse `ollama pull bge-m3` diyor. Önceki `embed disable` seçimi korunuyor.
 
