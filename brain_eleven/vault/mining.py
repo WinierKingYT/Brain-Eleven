@@ -231,6 +231,60 @@ def _extract_claude_blocks(blocks: Any) -> tuple[list[str], list[str], list[str]
     return texts, errors, files
 
 
+_TRANSCRIPT_NOISE_PREFIXES = ("<command-", "<local-command", "<system-reminder", "<user-prompt-submit-hook", "caveat:")
+
+
+def recent_requests_from_transcript(
+    transcript_path: str | Path,
+    *,
+    max_bytes: int = 262_144,
+    limit: int = 3,
+) -> dict[str, Any]:
+    """B17: last real user requests and edited file names from the tail of a Claude/Codex JSONL transcript.
+
+    Reads at most ``max_bytes`` from the end (hook-safe on long sessions). Tool results, meta entries,
+    slash-command echoes, system reminders and anything with a secret are dropped.
+    """
+    t_path = Path(transcript_path).expanduser()
+    if not t_path.is_file():
+        return {"requests": [], "changed_files": []}
+    size = t_path.stat().st_size
+    with t_path.open("rb") as stream:
+        if size > max_bytes:
+            stream.seek(size - max_bytes)
+            stream.readline()  # drop the partial first line
+        raw = stream.read().decode("utf-8", errors="replace")
+    requests: list[str] = []
+    files: list[str] = []
+    for line in raw.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            entry = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(entry, dict) or entry.get("isMeta") is True or entry.get("isCompactSummary") is True:
+            continue
+        msg = entry.get("message") if isinstance(entry.get("message"), dict) else None
+        etype = str(entry.get("type") or "").strip().lower()
+        role = str(entry.get("role") or (msg.get("role") if msg else "") or "").strip().lower()
+        content = msg.get("content") if msg is not None else entry.get("content")
+        texts, _errs, changed = _extract_claude_blocks(content)
+        for fn in changed:
+            clean_fn = _clean_line(fn)
+            if clean_fn and not _has_secret(clean_fn):
+                if clean_fn in files:
+                    files.remove(clean_fn)
+                files.append(clean_fn)
+        if etype == "user" or (not etype and role == "user"):
+            text = _clean_line(" ".join(t for t in texts if t.strip()))
+            if not text or text.casefold().startswith(_TRANSCRIPT_NOISE_PREFIXES) or _has_secret(text):
+                continue
+            requests.append(text)
+    return {"requests": requests[-limit:], "changed_files": files[-8:]}
+
+
 def parse_transcript_jsonl(
     transcript_path: str | Path,
     *,
