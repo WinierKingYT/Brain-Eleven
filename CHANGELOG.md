@@ -21,6 +21,7 @@ Paket kayıtlarına (PyPI vb.) yayın yapılmaz.
 - Sıkıştırma (PreCompact) yedek kartı gerçek kullanımda hep boştu: Claude Code ve Codex özet göndermiyor. Kart artık transkriptin sonundan son istekleri ve düzenlenen dosya adlarını alıyor (gizli anahtarlar, araç çıktıları ve tam yollar hariç).
 - Windows'ta iki oturum aynı nota (ör. günlük not) aynı anda yazınca yazım `Access is denied` ile kaybolabiliyordu; kısa paylaşım hatası artık en fazla 2 sn beklenip yeniden deneniyor. Sürekli okuyup yazan bir süreç not kilidini öbürüne hiç bırakmayabiliyordu; bekleyen süreç artık sırasını alıyor.
 - Oturum projenin alt klasöründe açılınca (`ai-tv/src`) ya da depo adı kasa klasöründen yalnız ayraçla farklıysa (`11-orchestration` ↔ `11 Orchestration`) proje tanınmıyordu; devir kartı ve proje kuralları gelmiyordu. Artık en yakın üst klasörden (en fazla 6 seviye, ev klasöründe durarak) ve boşluk, `-`, `_`, `.` farkı yok sayılarak bulunuyor; birebir ad eşleşmesi önce geliyor, kayıtlı projeler eskisi gibi.
+- Kasada klasörü olmayan her depo ortak devir kartını ve ortak sıkıştırma yedek kartını paylaşıyordu: A deposunun son isteği B deposunun oturum başında görünüyordu. Artık git deposunun içindeki oturum kendi kartını (`Projeler/<depo>/Last-Session.md`) kullanıyor; ajan bu karta yazınca proje kasada tanınır hâle geliyor. Depo dışındaki klasörler ve kasanın kendisi eskisi gibi ortak kartı kullanıyor.
 
 ### Eklendi
 - Kasa taraması ~8 kat hızlandı (3.000 notta oturum başı `323 → ~45 ms`); sonuç ve bağlantı/junction güvenliği aynı.
