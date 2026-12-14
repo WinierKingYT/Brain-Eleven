@@ -14,6 +14,7 @@ from pathlib import Path
 import posixpath
 import re
 import sqlite3
+import stat
 import time
 from typing import Any
 import unicodedata
@@ -467,32 +468,65 @@ def update_note_in_index(vault: str | Path, abs_path: Path, rel_path: str, raw_b
             pass
 
 
+def _is_link_stat(st: os.stat_result) -> bool:
+    # Symlink, or a Windows reparse point (junction) that Path.is_symlink() misses.
+    return stat.S_ISLNK(st.st_mode) or bool(getattr(st, "st_file_attributes", 0) & 0x400)
+
+
 def _iter_vault_markdown(vault_root: Path) -> list[tuple[str, Path, os.stat_result]]:
+    """List vault Markdown files with no link or reparse point on the way.
+
+    B18: the root chain is checked once (``validate_vault_root`` + the root itself) and every entry
+    is checked as it is met, so a kept directory's ancestors never need re-checking. Same result and
+    order as the earlier ``os.walk`` + per-path ``is_safe_vault_file`` scan, without its per-file
+    ancestor walk and ``resolve`` (most of a full sync's time on Windows).
+    """
     found: list[tuple[str, Path, os.stat_result]] = []
     if not vault_root.is_dir():
         return found
-    for dirpath, dirnames, filenames in os.walk(vault_root, followlinks=False):
-        current_dir = Path(dirpath)
-        kept_dirs = []
-        for dname in dirnames:
-            if dname.startswith(_SKIP_DIR_PREFIX):
-                continue
-            sub = current_dir / dname
-            if is_safe_vault_file(vault_root, sub):
-                kept_dirs.append(dname)
-        dirnames[:] = sorted(kept_dirs)
-        for fname in sorted(filenames):
-            if not fname.lower().endswith(".md") or fname.startswith(_SKIP_DIR_PREFIX):
-                continue
-            candidate = current_dir / fname
-            if not is_safe_vault_file(vault_root, candidate):
+    try:
+        if _is_link_stat(os.lstat(vault_root)):
+            return found
+    except OSError:
+        return found
+
+    def _walk(dir_path: Path, rel_prefix: str) -> None:
+        try:
+            with os.scandir(dir_path) as it:
+                entries = list(it)
+        except OSError:
+            return
+        dirs: list[tuple[str, Path]] = []
+        files: list[tuple[str, Path]] = []
+        for entry in entries:
+            name = entry.name
+            if name.startswith(_SKIP_DIR_PREFIX):
                 continue
             try:
-                st = os.lstat(candidate)
+                is_dir = entry.is_dir()  # follows links, like os.walk; links are dropped below
+            except OSError:
+                is_dir = False
+            if is_dir:
+                dirs.append((name, dir_path / name))
+            elif name.lower().endswith(".md"):
+                files.append((name, dir_path / name))
+        for name, path in sorted(files):
+            try:
+                st = os.lstat(path)
             except OSError:
                 continue
-            rel = candidate.relative_to(vault_root).as_posix()
-            found.append((rel, candidate, st))
+            if _is_link_stat(st):
+                continue
+            found.append((f"{rel_prefix}{name}", path, st))
+        for name, path in sorted(dirs):
+            try:
+                if _is_link_stat(os.lstat(path)):
+                    continue
+            except OSError:
+                continue
+            _walk(path, f"{rel_prefix}{name}/")
+
+    _walk(vault_root, "")
     return found
 
 
