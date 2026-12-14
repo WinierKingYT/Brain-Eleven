@@ -22,7 +22,7 @@ Paket kayıtlarına (PyPI vb.) yayın yapılmaz.
 
 ### Eklendi
 - Kasa taraması ~8 kat hızlandı (3.000 notta oturum başı `323 → ~45 ms`); sonuç ve bağlantı/junction güvenliği aynı.
-- Büyük kasada istem başına arama ~%35 hızlandı: aynı başlıklı eski sürüm eşleşmeleri her aramada değil, dizin güncellenince bir kez hesaplanıyor.
+- Büyük kasada istem başına arama yaklaşık iki kat hızlandı (3.000 notta `158 → 71 ms`): aynı başlıklı eski sürüm eşleşmeleri dizin güncellenince bir kez hesaplanıyor, proje filtresi not başlığını gereksiz yere çözmüyor.
 - Vektörler kendiliğinden güncel kalıyor: `install` hiç seçim yoksa vektör aramasını otomatik moda alıyor (yerel Ollama ve model varsa açılır, yoksa kelime araması); SessionStart değişen notlar için arka planda `embed sync` başlatıyor; `doctor` model eksikse `ollama pull bge-m3` diyor. Önceki `embed disable` seçimi korunuyor.
 
 ## [2.1.0] - 2026-12-14
