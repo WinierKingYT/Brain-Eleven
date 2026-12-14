@@ -337,7 +337,7 @@ def main(argv: list[str] | None = None) -> int:
     doc_cmd = sub.add_parser("doctor", help="check v2 vault, SQLite index, quality, hooks, and skills")
     doc_cmd.add_argument("--home", default=None)
     doc_cmd.add_argument("--fix", action="store_true", help="regenerate project Harita.md map notes")
-    doc_cmd.add_argument("--fix-tags", action="store_true", help="canonicalize existing note tags via Bilbao/Etiketler.md")
+    doc_cmd.add_argument("--fix-tags", action="store_true", help="canonicalize existing note tags via Bilgi/Etiketler.md")
 
     tags_cmd = sub.add_parser("tags", help="list canonical tags and unknown tag counts")
     tags_cmd.add_argument("--json", action="store_true")
