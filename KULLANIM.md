@@ -61,6 +61,17 @@ birikip birikmediğini söyler (50 gerçek not, 20 gerçek soru; tahmini eşik).
 Notları Obsidian'da serbestçe düzenleyebilirsin; dizin bir sonraki oturumda ya da `sync` ile güncellenir.
 Frontmatter'ına `visibility: private` yazdığın not aramaya ve oturum bağlamına girmez, MCP ile de okunamaz.
 
+## Kasayı taşımak
+
+Kasa klasörünü taşıdıysan ya da adını değiştirdiysen yeni yerde kurulumu bir kez çalıştır:
+
+```powershell
+python -m brain_eleven --vault D:\Yeni\Brain-Eleven-Kasa install --client claude --client codex
+```
+
+Eski yere bağlı hook'lar ve beceriler yeni yere geçer (iki kez çalışmaz), kayıtlı projeler de taşınır.
+Kasa bulunamazsa hook'lar sessiz kalır ama `doctor --ozet` "Son hook: kasayı bulamadı" der ve bu komutu gösterir.
+
 ## Bir proje eklemek
 
 ```powershell

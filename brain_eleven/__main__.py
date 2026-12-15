@@ -171,6 +171,25 @@ def _record_standard_usage(vault: Any, event: str, rel_path: Any, *, slug: str |
 _STATUS_TR = {"active": "aktif", "archived": "arşivli"}
 
 
+# B50: commands that report on or set up a vault work on any path; every other command needs a real vault,
+# so a mistyped --vault fails clearly instead of returning empty results or writing into a random folder.
+_NO_VAULT_CHECK_COMMANDS = frozenset({"doctor", "install", "uninstall", "measure", "mcp-config"})
+
+
+def _require_vault(vault: str) -> None:
+    from .vault import is_v2_vault
+
+    if is_v2_vault(vault):
+        return
+    shown = str(Path(vault).expanduser())
+    if not Path(shown).exists():
+        raise ValueError(
+            f"Vault folder not found: {shown}. Check --vault (doctor shows the installed vault), "
+            f"or create a new vault with init-vault"
+        )
+    raise ValueError(f"Not a Brain-Eleven vault (no Companion/ folder): {shown}. Check --vault, or run init-vault on it")
+
+
 def format_project_list(result: dict) -> str:
     """B45: one Turkish line per enrolled project folder."""
     rows = result.get("projects") or []
@@ -581,12 +600,12 @@ def main(argv: list[str] | None = None) -> int:
             if not args.vault:
                 raise ValueError("Vault path required: pass --vault <path> or run install/init-vault first")
             vault = args.vault
+            if args.command not in _NO_VAULT_CHECK_COMMANDS:
+                _require_vault(vault)
 
             if args.command == "sync":
-                from .vault import is_v2_vault, sync_vault
+                from .vault import sync_vault
 
-                if not is_v2_vault(vault):
-                    raise ValueError("Not a v2 vault; run init-vault first")
                 result = sync_vault(vault, force=args.force)
             elif args.command == "context":
                 from .vault import build_query_context

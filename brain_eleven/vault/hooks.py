@@ -30,7 +30,7 @@ from brain_eleven.runtime.path_safety import replace_with_retry
 from .compact import _split_sections, companion_compact
 from .frontmatter import decode_note_bytes, parse_note, read_note_text
 from .index import HOOK_SYNC_INTERVAL_S, build_match_excerpt, index_db_path, search_notes, sync_vault, sync_vault_if_needed
-from .paths import is_safe_vault_file, state_dir_for_vault, validate_vault_root
+from .paths import is_safe_vault_file, is_v2_vault, state_dir_for_vault, validate_vault_root
 from .search_text import meaningful_tokens, normalize_turkish
 from .standard_usage import record_usage, rule_file_slug, standard_slug_from_rel
 from .standards import essence_from_body, is_ambiguous_match, matching_standards, standard_list
@@ -1830,6 +1830,21 @@ def _record_injected_standards(vault: str | Path, client: str, event: str, paylo
         pass
 
 
+_HANDLED_EVENTS = frozenset(
+    {
+        "SessionStart",
+        "UserPromptSubmit",
+        "PreCompact",
+        "Stop",
+        "SessionEnd",
+        "SubagentStart",
+        "PostToolUse",
+        "UserPromptExpansion",
+        "InstructionsLoaded",
+    }
+)
+
+
 def dispatch_hook(vault: str | Path, client: str, event: str, payload: dict[str, Any]) -> dict[str, Any]:
     """Fail-open hook dispatcher for v2 vaults."""
     if os.environ.get("BRAIN_ELEVEN_MODE", "").strip().lower() == "orchestra":
@@ -1842,7 +1857,12 @@ def dispatch_hook(vault: str | Path, client: str, event: str, payload: dict[str,
     try:
         if not isinstance(payload, dict):
             raise ValueError("Invalid hook payload")
-        if event == "SessionStart":
+        if event in _HANDLED_EVENTS and not is_v2_vault(vault):
+            # B52: the installed vault folder is gone (moved, renamed, deleted). Stay fail-open, but record it
+            # so `doctor` shows it instead of a healthy last hook.
+            status = "ERROR"
+            error_name = "VaultMissing"
+        elif event == "SessionStart":
             result = handle_session_start(vault, payload, client=clean_client)
         elif event == "UserPromptSubmit":
             result = handle_user_prompt(vault, payload, client=clean_client)

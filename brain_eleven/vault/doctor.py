@@ -239,7 +239,14 @@ def doctor(
     vault_exists = vault_root.is_dir() and is_v2_vault(vault_root)
     missing_dirs = [d for d in VAULT_DIRS if not (vault_root / d).is_dir()] if vault_root.is_dir() else list(VAULT_DIRS)
     vault_ok = vault_exists and not missing_dirs
-    if not vault_ok:
+    folder_found = vault_root.is_dir()
+    if not folder_found:
+        # B51: the whole folder is gone; a fresh init-vault there would hide a moved vault behind an empty one.
+        advice.append(
+            f'Vault folder not found: {vault_root}. If you moved it, run `python -m brain_eleven --vault "<new folder>" install`; '
+            f'for a new empty vault run `python -m brain_eleven init-vault "{vault_root}"`.'
+        )
+    elif not vault_ok:
         advice.append(f'Run `python -m brain_eleven init-vault "{vault_root}"` to create missing v2 vault folders.')
 
     # Intent recovery + SQLite index check
@@ -464,7 +471,7 @@ def doctor(
         "version": __version__,
         "stdlib_only": True,
         "python": {"version": sys.version.split()[0], "executable": sys.executable},
-        "vault": {"path": str(vault_root), "valid": vault_ok, "missing_dirs": missing_dirs},
+        "vault": {"path": str(vault_root), "valid": vault_ok, "exists": folder_found, "missing_dirs": missing_dirs},
         "state_dir": str(state_dir),
         "index": {
             "ok": index_ok,
@@ -543,7 +550,9 @@ def format_doctor_summary(result: dict[str, Any]) -> str:
 
     lines = [f"Brain-Eleven {result.get('version', '')}: " + ("hazır." if ready else "dikkat gerekiyor.")]
     vault_bit = f"Kasa: {vault}"
-    if not (result.get("vault") or {}).get("valid"):
+    if (result.get("vault") or {}).get("exists") is False:
+        vault_bit += " (klasör bulunamadı)"
+    elif not (result.get("vault") or {}).get("valid"):
         vault_bit += " (klasörler eksik)"
     elif index.get("ok"):
         vault_bit += f" ({index.get('notes_total', 0)} not)"
@@ -567,7 +576,10 @@ def format_doctor_summary(result: dict[str, Any]) -> str:
     else:
         lines.append("Kayıtlı projeler: yok (klasör adı kasadaki Projeler/<ad> ile eşleşirse yine bulunur)")
     if last_hook.get("status"):
-        hook_state = "hata (" + str(last_hook.get("error") or "?") + ")" if last_hook.get("status") == "ERROR" else "sorunsuz"
+        if last_hook.get("status") == "ERROR" and last_hook.get("error") == "VaultMissing":
+            hook_state = "kasayı bulamadı"
+        else:
+            hook_state = "hata (" + str(last_hook.get("error") or "?") + ")" if last_hook.get("status") == "ERROR" else "sorunsuz"
         lines.append(f"Son hook: {hook_state}")
     else:
         lines.append("Son hook: henüz çalışmadı")
@@ -584,7 +596,12 @@ def format_doctor_summary(result: dict[str, Any]) -> str:
         lines.append(f"Ölçüm verisi: {data['line']}")
 
     steps: list[str] = []
-    if not (result.get("vault") or {}).get("valid"):
+    if (result.get("vault") or {}).get("exists") is False:
+        steps.append(
+            "Kasa klasörü bulunamadı. Taşıdıysan yeni yeri bağla: python -m brain_eleven --vault \"<yeni-klasör>\" install "
+            f"(hook'lar, beceriler ve proje kayıtları yeni yere geçer); yeni boş kasa istiyorsan: python -m brain_eleven init-vault {_quote(vault)}"
+        )
+    elif not (result.get("vault") or {}).get("valid"):
         steps.append(f"Kasa klasörlerini oluştur: python -m brain_eleven init-vault {_quote(vault)}")
     if not claude.get("configured") or missing_skills:
         steps.append(f"Kurulumu çalıştır: {base} install")
@@ -592,7 +609,10 @@ def format_doctor_summary(result: dict[str, Any]) -> str:
         steps.append(f"Codex kurulumunu yenile: {base} install --client codex")
     elif codex is not None and not codex.get("last_seen"):
         steps.append("Codex'te /hooks ekranında Brain hook'larını güvenilir işaretle.")
-    if last_hook.get("status") == "ERROR":
+    if last_hook.get("status") == "ERROR" and last_hook.get("error") == "VaultMissing":
+        if (result.get("vault") or {}).get("valid"):
+            steps.append("Son hook kasayı bulamamıştı; kasa şimdi yerinde. Claude Code'u yeniden başlat, sürerse bu özeti ajana göster.")
+    elif last_hook.get("status") == "ERROR":
         steps.append("Son hook hata verdi: Claude Code'u yeniden başlat; sürerse bu özeti ajana göster.")
     if not index.get("ok") and (result.get("vault") or {}).get("valid"):
         steps.append(f"Dizini yeniden kur: {base} sync")
