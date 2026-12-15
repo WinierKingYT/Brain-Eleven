@@ -111,12 +111,15 @@ def test_b53_install_on_a_moved_vault_takes_the_old_install_over(tmp_path, capsy
     for event, handlers in hooks.items():
         brain = [h for h in handlers if "launcher.py" in h]
         assert len(brain) == 1, event
-        assert str(new) in json.loads(brain[0]).get("command", "") or str(new) in brain[0]
+        handler = json.loads(brain[0])
+        words = [str(handler.get("command", ""))] + [str(x) for x in handler.get("args", [])]
+        assert any(str(new) in w for w in words), event
+        assert not any(str(old) == w or f"{old} " in w for w in words), event
     codex = json.loads((home / ".codex" / "hooks.json").read_text(encoding="utf-8"))
     for event, groups in codex["hooks"].items():
         assert len([h for g in groups for h in g["hooks"]]) == 1, event
     skill = (home / ".claude" / "skills" / "beyin-doktor" / "SKILL.md").read_text(encoding="utf-8")
-    assert str(new) in skill and str(old) not in skill
+    assert str(new.resolve()) in skill and str(old.resolve()) not in skill
 
     code, out = _run(capsys, "--vault", str(new), "project", "liste")
     assert [p["project_label"] for p in json.loads(out)["projects"]] == ["Oyun"]
