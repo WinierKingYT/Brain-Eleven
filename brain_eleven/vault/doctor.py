@@ -384,14 +384,30 @@ def doctor(
     reg_path = state_dir / "project-registry.json"
     projects_count = 0
     project_labels: list[str] = []
+    roots_missing: list[dict[str, str]] = []
     if reg_path.is_file():
         try:
             active = [p for p in ProjectRegistry(reg_path).list_projects() if p.get("status") == "active"]
             projects_count = len(active)
             project_labels = sorted((str(p.get("project_label") or "") for p in active), key=str.lower)
+            # B49: an enrolled folder that is gone (moved, renamed or deleted) no longer maps its sessions.
+            roots_missing = sorted(
+                (
+                    {"project_label": str(p.get("project_label") or ""), "root": str(p.get("root") or "")}
+                    for p in active
+                    if p.get("root") and not Path(str(p["root"])).is_dir()
+                ),
+                key=lambda item: item["project_label"].lower(),
+            )
         except Exception:
             projects_count = 0
             project_labels = []
+            roots_missing = []
+    for item in roots_missing:
+        advice.append(
+            f"Proje klasörü bulunamadı: {item['project_label']} ({item['root']}). Taşıdıysan "
+            f"`project tasi \"{item['root']}\" <yeni-klasör>`, bittiyse `project arsivle \"{item['root']}\"`."
+        )
 
     last_hook = _read_json_safe(state_dir / "last-hook.json", {})
     if not isinstance(last_hook, dict):
@@ -464,6 +480,7 @@ def doctor(
         "skills": {"installed": installed_skills, "missing": missing_skills},
         "projects_enrolled": projects_count,
         "project_labels": project_labels,
+        "project_roots_missing": roots_missing,
         "last_hook": last_hook,
         "quality": {
             "broken_links": quality["broken_links"][:20],
@@ -581,8 +598,14 @@ def format_doctor_summary(result: dict[str, Any]) -> str:
         steps.append(f"Dizini yeniden kur: {base} sync")
     if mode == "auto" and auto.get("reason") == "model_missing":
         steps.append(f"Vektör aramayı aç: ollama pull {embed.get('model') or 'bge-m3'}")
+    for item in result.get("project_roots_missing") or []:
+        root = str(item.get("root") or "")
+        steps.append(
+            f"{item.get('project_label') or root} klasörü yerinde yok. Taşıdıysan: {base} project tasi {_quote(root)} <yeni-klasör>; "
+            f"bittiyse: {base} project arsivle {_quote(root)}"
+        )
 
-    owner_markers = ("install", "init-vault", "/hooks", "Last hook", "ollama pull", "index sync failed")
+    owner_markers = ("install", "init-vault", "/hooks", "Last hook", "ollama pull", "index sync failed", "Proje klasörü bulunamadı")
     upkeep = [a for a in (result.get("advice") or []) if not any(m in a for m in owner_markers)]
 
     if steps:

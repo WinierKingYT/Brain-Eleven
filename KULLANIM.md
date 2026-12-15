@@ -73,6 +73,7 @@ Kayıt şart değil: oturum klasörünün adı kasadaki `Projeler/<ad>` ile eşl
 python -m brain_eleven project liste --ozet           # kayıtlı klasörler ve adları
 python -m brain_eleven project arsivle C:\Yol\Proje   # klasör artık bu projeye bağlanmaz
 python -m brain_eleven project geri-al C:\Yol\Proje   # yeniden bağlar (project add de bağlar)
+python -m brain_eleven project tasi C:\Eski\Proje C:\Yeni\Proje   # klasörü taşıdıysan kaydı yeni yere aktarır
 ```
 
 ## Kaldırmak
