@@ -2,9 +2,12 @@
 # Notlar kasada kalır; çalışma durumu (~/.brain-eleven/state/) ve kod reposu ayrıdır.
 #   .\kur.ps1 -Kasa "C:\Yol\Brain-Eleven-Kasa"
 #   .\kur.ps1 -Kasa "C:\Yol\Brain-Eleven-Kasa" -Guncelle
+#   .\kur.ps1 -Kasa "C:\Yol\Brain-Eleven-Kasa" -Codex   (Codex hook'larını da kurar)
+# Sonda kısa Türkçe durum özeti (doctor --ozet) ve kalan adımlar yazılır.
 param(
     [string]$Kasa,
     [switch]$Guncelle,
+    [switch]$Codex,
     [string]$Dal = 'v2',
     [switch]$PthAtla
 )
@@ -92,9 +95,16 @@ try {
     }
 
     Calistir python @('-m', 'brain_eleven', 'init-vault', $tamKasa)
-    Calistir python @('-m', 'brain_eleven', '--vault', $tamKasa, 'install')
+    $kurArgs = @('-m', 'brain_eleven', '--vault', $tamKasa, 'install')
+    if ($Codex) { $kurArgs += @('--client', 'claude', '--client', 'codex') }
+    Calistir python $kurArgs
     Calistir python @('-m', 'brain_eleven', '--vault', $tamKasa, 'sync')
-    Calistir python @('-m', 'brain_eleven', '--vault', $tamKasa, 'doctor')
+    # doctor: 0 hazır, 1 dikkat gerekiyor (kurulum yine tamam, kalan adımlar özette), 2 hata.
+    Write-Host ''
+    & python -m brain_eleven --vault $tamKasa doctor --ozet
+    if ($LASTEXITCODE -ge 2) {
+        throw "Durum kontrolü başarısız oldu ($LASTEXITCODE): doctor --ozet"
+    }
 }
 finally {
     $env:PYTHONPATH = $oncekiPythonPath
