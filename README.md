@@ -35,11 +35,11 @@ python -m brain_eleven --vault C:\path\to\Brain-Eleven-Kasa project add .
 # 3. Install Claude Code hooks & Turkish v2 skills (additive, reversible)
 python -m brain_eleven --vault C:\path\to\Brain-Eleven-Kasa install
 
-# 4. Verify vault, index, note quality, and installation
-python -m brain_eleven --vault C:\path\to\Brain-Eleven-Kasa doctor
+# 4. Verify vault, index, note quality, and installation (JSON; `--ozet` prints a short Turkish summary with next steps)
+python -m brain_eleven --vault C:\path\to\Brain-Eleven-Kasa doctor --ozet
 ```
 
-When running skills from outside the Brain-Eleven repo, install editable once (`pip install --no-build-isolation --no-deps -e .`) or run `.\kur.ps1 -Kasa <yol>` on Windows to register the repo path in Python's user site-packages (`-Guncelle` pulls updates cleanly).
+When running skills from outside the Brain-Eleven repo, install editable once (`pip install --no-build-isolation --no-deps -e .`) or run `.\kur.ps1 -Kasa <yol>` on Windows to register the repo path in Python's user site-packages (`-Guncelle` pulls updates cleanly, `-Codex` also installs the Codex hooks). `kur.ps1` ends with the `doctor --ozet` summary; a "dikkat gerekiyor" status there is not an install failure, it lists the steps left (e.g. approving hooks in Codex `/hooks`).
 
 ## CLI Highlights
 
