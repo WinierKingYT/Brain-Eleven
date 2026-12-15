@@ -179,7 +179,13 @@ def resolve_project_label(vault: str | Path, cwd: str | None) -> str | None:
     reg_path = state_dir / "project-registry.json"
     if reg_path.is_file():
         try:
-            owner = ProjectRegistry(reg_path).resolve_containing(cwd)
+            registry = ProjectRegistry(reg_path)
+            owner = registry.resolve_containing(cwd)
+            if not owner:
+                # B27: a linked worktree outside the enrolled root belongs to the main repository.
+                loc = _git_location(cwd)
+                if loc and loc[1] != loc[0]:
+                    owner = registry.resolve_containing(str(loc[1]))
             if owner:
                 label = _safe_project_name(owner.get("project_label"))
                 if label:
@@ -250,9 +256,60 @@ def _cwd_ancestors(cwd: str) -> list[Path]:
     return found
 
 
+def _git_location(cwd: str) -> tuple[Path, Path] | None:
+    """``(folder holding .git, main repository root)`` for *cwd*, or None outside git.
+
+    B27: in a linked worktree (``git worktree add ../repo-feat`` or Claude Code's
+    ``.claude/worktrees/<name>``) ``.git`` is a file pointing at ``<main>/.git/worktrees/<name>``, whose
+    ``commondir`` leads back to the main repository; the project is that repository, not the worktree
+    folder. A submodule's ``.git`` file has no ``commondir`` and stays its own repository.
+    """
+    for folder in _cwd_ancestors(cwd):
+        dotgit = folder / ".git"
+        try:
+            if dotgit.is_dir():
+                return folder, folder
+            if not dotgit.is_file():
+                continue
+            text = dotgit.read_text(encoding="utf-8", errors="replace")[:4096]
+        except OSError:
+            return None
+        gitdir_raw = next(
+            (ln.split(":", 1)[1].strip() for ln in text.splitlines() if ln.lower().startswith("gitdir:")), ""
+        )
+        if not gitdir_raw:
+            return folder, folder
+        try:
+            gitdir = Path(gitdir_raw)
+            if not gitdir.is_absolute():
+                gitdir = folder / gitdir
+            commondir_file = gitdir / "commondir"
+            if not commondir_file.is_file():
+                return folder, folder
+            common = Path(commondir_file.read_text(encoding="utf-8", errors="replace").strip())
+            if not common.is_absolute():
+                common = gitdir / common
+            common = Path(os.path.normpath(str(common)))
+        except (OSError, ValueError):
+            return folder, folder
+        if common.name.lower() != ".git" or not _safe_project_name(common.parent.name):
+            return folder, folder
+        return folder, common.parent
+    return None
+
+
 def _cwd_candidate_names(cwd: str) -> list[str]:
-    """Folder names from *cwd* upward (nearest first), stopping before the home folder or the root."""
-    return [p.name for p in _cwd_ancestors(cwd)]
+    """Folder names from *cwd* upward (nearest first), stopping before the home folder or the root.
+
+    B27: in a linked worktree the main repository's name comes right after the worktree folder.
+    """
+    ancestors = _cwd_ancestors(cwd)
+    names = [p.name for p in ancestors]
+    loc = _git_location(cwd)
+    if loc and loc[1] != loc[0] and loc[0] in ancestors:
+        at = ancestors.index(loc[0]) + 1
+        names[at:at] = [loc[1].name]
+    return names
 
 
 def _repo_name_hint(vault_root: Path, cwd: str | None) -> str | None:
@@ -264,12 +321,10 @@ def _repo_name_hint(vault_root: Path, cwd: str | None) -> str | None:
     """
     if not cwd or not isinstance(cwd, str):
         return None
-    for folder in _cwd_ancestors(cwd):
-        try:
-            if not (folder / ".git").exists():
-                continue
-        except OSError:
-            continue
+    loc = _git_location(cwd)
+    if loc is None:
+        return None
+    for folder in loc:
         try:
             folder.resolve().relative_to(vault_root.resolve())
             return None
@@ -277,8 +332,7 @@ def _repo_name_hint(vault_root: Path, cwd: str | None) -> str | None:
             pass
         except OSError:
             return None
-        return _safe_project_name(folder.name)
-    return None
+    return _safe_project_name(loc[1].name)
 
 
 def _session_state_path(vault: str | Path, client: str, session_id: str) -> Path:
