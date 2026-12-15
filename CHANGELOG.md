@@ -17,6 +17,18 @@ Paket kayıtlarına (PyPI vb.) yayın yapılmaz.
 
 ## [Yayınlanmadı]
 
+## [2.3.0] - 2026-12-15
+
+2.2.0'dan bu yana `v2` dalında birleşen işler (PR #198–#201). Hook çıktı sözleşmesi (TA G3 sözleşme testi ve kartın dört başlığı) aynı; fixture, zor ve standart eval sonuçları birebir aynı.
+
+### Düzeltildi
+- Aynı projede (ya da aynı projeye bağlanan worktree'lerde) iki oturum paralel çalışınca son biten öbürünün yedek kartını eziyordu; bir oturumun sıkıştırma özeti diğerinin oturum sonunda kayboluyordu ve devam eden oturum başkasının kartını kendi devri sanıyordu. Artık her oturum kendi kartını da tutuyor: devam eden ya da sıkıştırılan oturum kendi kartını görüyor, aynı anda çalışmış diğer oturumlar oturum başında "Paralel Oturumlar" bölümünde tek satır çıkıyor (son 6 saat, en fazla 3). Sırayla açılan oturumlarda çıktı aynı.
+
+### Eklendi
+- `exam build [--dry-run] [--json]`: sahibin `Hafıza-Sınavı.md` notundaki sorular ve cevabı bir nota bağlanan cevaplanmış `Açık-Sorular` maddelerinden dev/holdout'u ayrılmış bir sınav kurar ve durum klasörüne dondurur (kasaya yazmaz). Kurulmuş sınav varsa `eval-retrieval --set vault` onu kullanır; önce/sonra ölçümleri aynı sorularla yapılabilir.
+- Mesajda verilen notun sonra kullanılıp kullanılmadığı sayılıyor: oturum sonunda transkriptte notun okunduğu ya da yanıtta anıldığı aranır, `rapor` "Mesajda verilen not: N, sonra okunan X, yanıtta anılan Y" satırını yazar (alt sınır; istem metni saklanmaz).
+- `rapor` "Ölçüm verisi" başlığı altında gerçek not, gerçek soru ve kullanım günü sayısını yazar ve arama ayarlarını gerçek notlarla yeniden ölçmeye yetip yetmediğini söyler (eşik 50 not ve 20 soru); `doctor` aynı bilgiyi `data_sufficiency` anahtarında verir.
+
 ## [2.2.0] - 2026-12-15
 
 2.1.0'dan bu yana `v2` dalında birleşen işler (PR #180–#196). Hook çıktı sözleşmesi (TA G3 sözleşme testi ve kartın dört başlığı) aynı.
