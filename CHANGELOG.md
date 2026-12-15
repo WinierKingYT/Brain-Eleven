@@ -17,6 +17,16 @@ Paket kayıtlarına (PyPI vb.) yayın yapılmaz.
 
 ## [Yayınlanmadı]
 
+## [2.3.1] - 2026-12-15
+
+2.3.0'dan bu yana `v2` dalında birleşen işler (PR #203–#204). Hook çıktı sözleşmesi aynı; fixture, zor ve standart eval sonuçları birebir aynı.
+
+### Düzeltildi
+- Aynı projede iki oturum paralel çalışırken biri devir kartını yazınca diğer oturum bunu kendi yazdığını sanıp yedek kartını yazmıyordu; o oturumun son işi sonraki oturumda görünmüyordu. Artık başka oturumun yazdığı devir ayırt ediliyor ve yedek kart yazılıyor. Oturum kimliği göndermeyen istemcide sıkıştırma özeti oturum sonunda kaybolmuyor.
+
+### Test
+- Sözleşme koruması: `contract --json` komut ve bayrakları, MCP araçlarının girdi alanları ve standart kartının başlıkları bir taban dosyasıyla karşılaştırılıyor; bir başlık ya da bayrak kaldırılır ya da adı değişirse test düşüyor (yalnız ekleme serbest).
+
 ## [2.3.0] - 2026-12-15
 
 2.2.0'dan bu yana `v2` dalında birleşen işler (PR #198–#201). Hook çıktı sözleşmesi (TA G3 sözleşme testi ve kartın dört başlığı) aynı; fixture, zor ve standart eval sonuçları birebir aynı.
