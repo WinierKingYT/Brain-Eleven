@@ -19,7 +19,7 @@ import sqlite3
 import tempfile
 import threading
 import time
-from typing import Any, Iterator
+from typing import Any, Callable, Iterator
 import unicodedata
 import uuid
 
@@ -675,8 +675,13 @@ def note_edit(
     replace_old: str | None = None,
     replace_new: str | None = None,
     frontmatter_updates: dict[str, Any] | None = None,
+    check_frontmatter: Callable[[dict[str, Any]], None] | None = None,
 ) -> dict[str, Any]:
-    """Atomically edit an existing note only if its current sha256 matches *expected_hash*."""
+    """Atomically edit an existing note only if its current sha256 matches *expected_hash*.
+
+    *check_frontmatter* sees the note's final frontmatter before anything is written and may raise
+    to refuse the edit (B43: the MCP server keeps an edited note inside its project scope).
+    """
     if not isinstance(expected_hash, str) or not expected_hash.strip():
         raise ValueError("expected_hash is required for note_edit")
     modes = sum(x is not None for x in (content, body, append, replace_old))
@@ -768,6 +773,9 @@ def note_edit(
             updated_text = render_note(merged, orig_body)
 
         validate_note_content_safe(updated_text)
+        if check_frontmatter is not None:
+            final_fm, _ = parse_note(updated_text)
+            check_frontmatter(final_fm if isinstance(final_fm, dict) else {})
         payload_bytes = updated_text.encode("utf-8")
         new_hash = sha256_bytes(payload_bytes)
         index_stale = _publish_atomic(vault_root, clean_rel, target_path, payload_bytes, actual_hash, new_hash)

@@ -517,6 +517,10 @@ class BrainMcpServer:
                 replace_old=args.get("replace_old"),
                 replace_new=args.get("replace_new"),
                 frontmatter_updates=fm_up,
+                # B43: the edited note must stay in scope; a frontmatter change may not move it to another project.
+                check_frontmatter=None
+                if self.allow_all_projects
+                else (lambda fm: self._assert_path_in_scope(clean_rel, frontmatter=fm)),
             )
 
         if name == "brain_receipt":
