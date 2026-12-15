@@ -69,6 +69,12 @@ python -m brain_eleven project add C:\Yol\Proje --label proje-adi
 
 Kayıt şart değil: oturum klasörünün adı kasadaki `Projeler/<ad>` ile eşleşirse proje yine bulunur.
 
+```powershell
+python -m brain_eleven project liste --ozet           # kayıtlı klasörler ve adları
+python -m brain_eleven project arsivle C:\Yol\Proje   # klasör artık bu projeye bağlanmaz
+python -m brain_eleven project geri-al C:\Yol\Proje   # yeniden bağlar (project add de bağlar)
+```
+
 ## Kaldırmak
 
 `python -m brain_eleven uninstall` yalnız Brain hook'larını ve değiştirmediğin becerileri kaldırır;

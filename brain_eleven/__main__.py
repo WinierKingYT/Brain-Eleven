@@ -116,6 +116,7 @@ def _build_contract_payload() -> dict[str, object]:
             {"name": "doctor", "flags": ["--home", "--fix", "--fix-tags", "--ozet"]},
             {"name": "dream", "args": ["<prepare|apply>", "[<plan.json>]"], "flags": ["--project", "--days", "--budget"]},
             {"name": "rapor", "flags": ["--days", "--ozet"]},
+            {"name": "project", "args": ["<add|liste|arsivle|geri-al>", "[<root>]"], "flags": ["--label", "--client-project", "--ozet"]},
             {"name": "exam", "args": ["<build>"], "flags": ["--dry-run", "--json"]},
             {
                 "name": "embed",
@@ -159,6 +160,28 @@ def _record_standard_usage(vault: Any, event: str, rel_path: Any, *, slug: str |
         record_usage(vault, event, clean_slug, source=usage_source("cli"), project=project, **extra)
     except Exception:
         pass
+
+
+_STATUS_TR = {"active": "aktif", "archived": "arşivli"}
+
+
+def format_project_list(result: dict) -> str:
+    """B45: one Turkish line per enrolled project folder."""
+    rows = result.get("projects") or []
+    if not rows:
+        return "Kayıtlı proje yok. Eklemek için: project add <klasör> --label <ad>"
+    lines = [f"Kayıtlı proje: {len(rows)}"]
+    for row in rows:
+        extra = []
+        if row.get("status") != "active":
+            extra.append(_STATUS_TR.get(str(row.get("status")), str(row.get("status"))))
+        if row.get("client_project"):
+            extra.append("müşteri")
+        if not row.get("root_exists"):
+            extra.append("klasör yok")
+        tail = f" ({', '.join(extra)})" if extra else ""
+        lines.append(f"- {row.get('project_label')}: {row.get('root')}{tail}")
+    return "\n".join(lines)
 
 def main(argv: list[str] | None = None) -> int:
     use_utf8_stdout()
@@ -312,9 +335,10 @@ def main(argv: list[str] | None = None) -> int:
     compact_cmd.add_argument("--max-chars", type=int, default=3000)
     compact_cmd.add_argument("--keep-sections", type=int, default=2)
 
-    proj_cmd = sub.add_parser("project", help="enroll a project folder for v2 context matching")
-    proj_cmd.add_argument("action", choices=["add"])
-    proj_cmd.add_argument("root")
+    proj_cmd = sub.add_parser("project", help="enroll, list, archive or restore project folders for v2 context matching")
+    proj_cmd.add_argument("action", choices=["add", "liste", "arsivle", "geri-al"])
+    proj_cmd.add_argument("root", nargs="?", default=None)
+    proj_cmd.add_argument("--ozet", action="store_true", help="liste: short Turkish lines instead of JSON")
     proj_cmd.add_argument("--label", default=None)
     proj_cmd.add_argument("--client-project", action="store_true", help="mark as client project (blocks free: miners)")
 
@@ -777,10 +801,43 @@ def main(argv: list[str] | None = None) -> int:
                 from .vault import companion_compact
 
                 result = companion_compact(vault, max_chars=args.max_chars, keep_sections=args.keep_sections)
+            elif args.command == "project" and args.action != "add":
+                from .projects.registry import ProjectRegistry, normalize_registry_root
+
+                reg_file = state_dir_for_vault(vault) / "project-registry.json"
+                reg = ProjectRegistry(reg_file) if reg_file.is_file() else None
+                if args.action == "liste":
+                    rows = []
+                    for item in sorted(reg.list_projects() if reg else [], key=lambda p: str(p.get("project_label") or "").lower()):
+                        root = str(item.get("root") or "")
+                        rows.append(
+                            {
+                                "project_label": item.get("project_label"),
+                                "root": root,
+                                "status": item.get("status"),
+                                "client_project": bool(item.get("client_project")),
+                                "root_exists": bool(root) and Path(root).is_dir(),
+                            }
+                        )
+                    result = {"status": "OK", "count": len(rows), "projects": rows}
+                else:
+                    if not args.root:
+                        raise ValueError(f"project {args.action} needs the project folder")
+                    existing = reg.resolve(args.root) if reg else None
+                    if not existing:
+                        raise ValueError(f"Project folder is not enrolled: {normalize_registry_root(args.root)}")
+                    if args.action == "arsivle":
+                        entry = reg.set_status(existing["project_id"], "archived")
+                    else:
+                        reg.set_status(existing["project_id"], "active")
+                        entry = reg.set_proactive_capture(existing["project_id"], True)
+                    result = {**entry, "status": "ARCHIVED" if args.action == "arsivle" else "RESTORED", "project_status": entry.get("status")}
             elif args.command == "project":
                 from .projects.registry import ProjectRegistry
                 from .vault import ensure_project_companion_files
 
+                if not args.root:
+                    raise ValueError("project add needs the project folder")
                 if not Path(args.root).expanduser().is_dir():
                     raise ValueError(f"Project root is not a directory: {args.root}")
                 if args.label is not None and (
@@ -797,11 +854,15 @@ def main(argv: list[str] | None = None) -> int:
                 reg = ProjectRegistry(sd / "project-registry.json")
                 existing = reg.resolve(args.root)
                 if existing:
+                    if existing.get("status") != "active":
+                        # B47: enrolling an archived folder again brings it back.
+                        reg.set_status(existing["project_id"], "active")
+                        existing = reg.set_proactive_capture(existing["project_id"], True)
                     if args.client_project and not existing.get("client_project"):
                         existing = reg.set_client_project(existing["project_id"], True)
                     proj_label = str(existing.get("project_label") or Path(args.root).resolve().name)
                     ensure_project_companion_files(vault, proj_label)
-                    result = {"status": "ALREADY_ENROLLED", **existing}
+                    result = {**existing, "status": "ALREADY_ENROLLED", "project_status": existing.get("status")}
                 else:
                     entry = reg.register(
                         args.root,
@@ -811,7 +872,7 @@ def main(argv: list[str] | None = None) -> int:
                     )
                     proj_label = str(entry.get("project_label") or Path(args.root).resolve().name)
                     ensure_project_companion_files(vault, proj_label)
-                    result = {"status": "ENROLLED", **entry}
+                    result = {**entry, "status": "ENROLLED", "project_status": entry.get("status")}
             elif args.command == "karne":
                 from .vault import get_model_cards_text, resolve_project_label
 
@@ -1094,6 +1155,8 @@ def main(argv: list[str] | None = None) -> int:
             print(format_doctor_summary(result))
         elif args.command == "rapor" and getattr(args, "ozet", False):
             print(result["text"])
+        elif args.command == "project" and args.action == "liste" and getattr(args, "ozet", False):
+            print(format_project_list(result))
         else:
             print(json.dumps(result, ensure_ascii=False, indent=2))
         if args.command == "doctor" and result.get("status") != "READY":

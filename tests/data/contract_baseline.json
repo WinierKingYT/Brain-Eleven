@@ -433,6 +433,17 @@
     "--body",
     "--append"
    ]
+  },
+  "project": {
+   "args": [
+    "<add|liste|arsivle|geri-al>",
+    "[<root>]"
+   ],
+   "flags": [
+    "--label",
+    "--client-project",
+    "--ozet"
+   ]
   }
  },
  "contract": 1,
