@@ -16,6 +16,9 @@ description: Brain-Eleven v2 çalışmıyor gibi göründüğünde kullan — ba
 `doctor` çalıştır ve JSON çıktısını oku. `status: READY` ise kasa, SQLite
 indeksi, hook'lar ve skill'ler sağlamdır.
 
+Sahibine durumu anlatırken `doctor --ozet` kullan: birkaç satırlık Türkçe özet
+ve yapması gereken adımlar, komutlarıyla.
+
 | Bulgu | Anlamı | Çözüm |
 |---|---|---|
 | Kasa klasörleri eksik | Kasa başlatılmamış | `init-vault "{{VAULT_PATH}}"` |

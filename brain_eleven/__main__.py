@@ -113,7 +113,7 @@ def _build_contract_payload() -> dict[str, object]:
                 "flags": ["--job", "--next", "--file", "--client", "--last", "--budget", "--json"],
             },
             {"name": "sync", "flags": ["--force"]},
-            {"name": "doctor", "flags": ["--home", "--fix", "--fix-tags"]},
+            {"name": "doctor", "flags": ["--home", "--fix", "--fix-tags", "--ozet"]},
             {"name": "dream", "args": ["<prepare|apply>", "[<plan.json>]"], "flags": ["--project", "--days", "--budget"]},
             {"name": "rapor", "flags": ["--days"]},
             {"name": "exam", "args": ["<build>"], "flags": ["--dry-run", "--json"]},
@@ -339,6 +339,7 @@ def main(argv: list[str] | None = None) -> int:
     doc_cmd.add_argument("--home", default=None)
     doc_cmd.add_argument("--fix", action="store_true", help="regenerate project Harita.md map notes")
     doc_cmd.add_argument("--fix-tags", action="store_true", help="canonicalize existing note tags via Bilgi/Etiketler.md")
+    doc_cmd.add_argument("--ozet", action="store_true", help="short Turkish summary with next steps instead of JSON")
 
     tags_cmd = sub.add_parser("tags", help="list canonical tags and unknown tag counts")
     tags_cmd.add_argument("--json", action="store_true")
@@ -1086,7 +1087,12 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 raise ValueError(f"Unknown command: {args.command}")
 
-        print(json.dumps(result, ensure_ascii=False, indent=2))
+        if args.command == "doctor" and getattr(args, "ozet", False):
+            from .vault.doctor import format_doctor_summary
+
+            print(format_doctor_summary(result))
+        else:
+            print(json.dumps(result, ensure_ascii=False, indent=2))
         if args.command == "doctor" and result.get("status") != "READY":
             return 1
         return 0
