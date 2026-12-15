@@ -17,6 +17,18 @@ Paket kayıtlarına (PyPI vb.) yayın yapılmaz.
 
 ## [Yayınlanmadı]
 
+## [2.5.0] - 2026-12-15
+
+2.4.1'den bu yana `v2` dalında birleşen işler (PR #216). Hook çıktı sözleşmesi aynı; fixture, zor ve standart eval sonuçları birebir aynı.
+
+### Eklendi
+- `project liste [--ozet]`: kayıtlı proje klasörlerini adı, durumu, müşteri işareti ve klasörün hâlâ var olup olmadığıyla gösterir.
+- `project arsivle <klasör>` ve `project geri-al <klasör>`: arşivlenen klasör hook'larda o projeye bağlanmaz; geri almak ya da yeniden `project add` kaydı etkinleştirir.
+- `doctor --ozet` "Kayıtlı projeler" satırı; JSON çıktısında `project_labels`.
+
+### Düzeltildi
+- `project add` çıktısında `ENROLLED` / `ALREADY_ENROLLED` sonucu kaydın kendi durumuyla eziliyor, hep `active` görünüyordu. Sonuç artık `status`, kaydın durumu `project_status` alanında.
+
 ## [2.4.1] - 2026-12-15
 
 2.4.0'dan bu yana `v2` dalında birleşen işler (PR #212–#214). Hook çıktı sözleşmesi aynı; fixture, zor ve standart eval sonuçları birebir aynı.
