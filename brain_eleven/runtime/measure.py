@@ -12,6 +12,7 @@ import sqlite3
 from typing import Any
 
 from brain_eleven.runtime.token_estimate import ConservativeTokenEstimator
+from brain_eleven.vault.frontmatter import read_note_text
 from brain_eleven.vault.doctor import doctor as vault_doctor
 from brain_eleven.vault.hooks import handle_session_start
 from brain_eleven.vault.index import index_db_path, sync_vault
@@ -50,7 +51,7 @@ def measure(
     companion_sizes: dict[str, int] = {}
     for rel in ("Companion/Core.md", "Companion/Kurallar.md", "Companion/Last-Session.md", "Companion/Threads.md"):
         p = vault_root / rel
-        companion_sizes[rel] = len(p.read_text(encoding="utf-8-sig")) if p.is_file() else 0
+        companion_sizes[rel] = len(read_note_text(p)) if p.is_file() else 0
 
     ss = handle_session_start(vault_root, {"session_id": "measure-snapshot", "cwd": str(project_root or "")})
     ss_text = (ss.get("hookSpecificOutput") or {}).get("additionalContext", "") or ""

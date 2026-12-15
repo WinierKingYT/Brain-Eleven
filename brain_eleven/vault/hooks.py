@@ -28,7 +28,7 @@ from brain_eleven.runtime.secret_check import contains_secret
 from brain_eleven.runtime.path_safety import replace_with_retry
 
 from .compact import _split_sections, companion_compact
-from .frontmatter import parse_note
+from .frontmatter import decode_note_bytes, parse_note, read_note_text
 from .index import HOOK_SYNC_INTERVAL_S, build_match_excerpt, index_db_path, search_notes, sync_vault, sync_vault_if_needed
 from .paths import is_safe_vault_file, state_dir_for_vault, validate_vault_root
 from .search_text import meaningful_tokens, normalize_turkish
@@ -426,7 +426,7 @@ def _read_public_note(vault_root: Path, rel_path: str) -> dict[str, Any] | None:
     except OSError:
         return None
     sha = hashlib.sha256(raw_bytes).hexdigest()
-    text = raw_bytes.decode("utf-8-sig", errors="replace")
+    text = decode_note_bytes(raw_bytes)
     fm, body = parse_note(text)
     if str(fm.get("visibility") or "public").strip().lower() == "private":
         return None
@@ -604,7 +604,7 @@ def _recent_receipts_block(vault_root: Path, project: str | None, *, limit: int 
         if not is_safe_vault_file(vault_root, path) or not path.is_file():
             continue
         try:
-            fm, body = parse_note(path.read_text(encoding="utf-8-sig"))
+            fm, body = parse_note(read_note_text(path))
         except OSError:
             continue
         if str(fm.get("visibility") or "public").lower() == "private" or str(fm.get("validity") or "valid").lower() == "rejected":
@@ -1576,7 +1576,7 @@ def _session_wrote_receipt(
             st = path.stat()
             if not baseline_names and st.st_mtime < started_epoch - 0.1:
                 continue
-            fm, _ = parse_note(path.read_text(encoding="utf-8-sig"))
+            fm, _ = parse_note(read_note_text(path))
         except OSError:
             continue
         if str(fm.get("type") or "").lower() != "receipt":

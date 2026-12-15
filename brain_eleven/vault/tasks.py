@@ -13,7 +13,7 @@ from typing import Any
 import unicodedata
 import uuid
 
-from .frontmatter import parse_note
+from .frontmatter import parse_note, read_note_text
 from .paths import is_safe_vault_file, resolve_vault_note, validate_vault_root
 from .search_text import normalize_turkish
 from .writer import NoteConflictError, note_create, note_edit, note_read, validate_note_content_safe
@@ -126,7 +126,7 @@ def _resolve_task_rel_path(vault: str | Path, task_ref: str) -> str:
             if not is_safe_vault_file(root, path):
                 continue
             try:
-                fm, _ = parse_note(path.read_text(encoding="utf-8-sig"))
+                fm, _ = parse_note(read_note_text(path))
             except OSError:
                 continue
             if str(fm.get("type") or "").lower() != "task":
@@ -245,7 +245,7 @@ def list_tasks(
         if not is_safe_vault_file(root, path):
             continue
         try:
-            fm, _ = parse_note(path.read_text(encoding="utf-8-sig"))
+            fm, _ = parse_note(read_note_text(path))
         except OSError:
             continue
         if str(fm.get("type") or "").lower() != "task":

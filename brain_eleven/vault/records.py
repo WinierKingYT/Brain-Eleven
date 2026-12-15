@@ -21,7 +21,7 @@ import unicodedata
 from brain_eleven.runtime.capture_safety import contains_any_secret
 from brain_eleven.runtime.secret_check import contains_secret
 
-from .frontmatter import parse_note, relation_links, resolve_trace_id, validate_description
+from .frontmatter import parse_note, read_note_text, relation_links, resolve_trace_id, validate_description
 from .paths import is_safe_vault_file, state_dir_for_vault, validate_vault_root
 from .search_text import normalize_turkish
 from .writer import (
@@ -596,7 +596,7 @@ def vault_recap(
             if not is_safe_vault_file(vault_root, path):
                 continue
             try:
-                fm, body = parse_note(path.read_text(encoding="utf-8-sig"))
+                fm, body = parse_note(read_note_text(path))
             except OSError:
                 continue
             created = _parse_iso(str(fm.get("created_at") or ""))
@@ -819,7 +819,7 @@ def vault_yakala(
                 if not is_safe_vault_file(vault_root, path):
                     continue
                 try:
-                    fm, _ = parse_note(path.read_text(encoding="utf-8-sig"))
+                    fm, _ = parse_note(read_note_text(path))
                 except OSError:
                     continue
                 status = str(fm.get("status") or "bekliyor")

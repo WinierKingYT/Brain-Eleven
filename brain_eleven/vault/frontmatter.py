@@ -24,6 +24,25 @@ _CLOSE_FENCE = re.compile(r"\n---[ \t]*(?:\n|$)")
 _TRACE_ID_RE = re.compile(r"tr-(\d{8})-[0-9a-fA-F]{8}")
 
 
+_UTF16_BOMS = (b"\xff\xfe", b"\xfe\xff")
+
+
+def decode_note_bytes(raw: bytes) -> str:
+    """Decode a vault note without raising: UTF-16 when it starts with a UTF-16 BOM, else UTF-8 (BOM optional).
+
+    Bytes that are not valid in that encoding become U+FFFD, so one note saved by another editor
+    (Windows Notepad "Unicode", Turkish ANSI cp1254) cannot stop a listing, the index or a hook.
+    """
+    if raw[:2] in _UTF16_BOMS:
+        return raw.decode("utf-16", errors="replace")
+    return raw.decode("utf-8-sig", errors="replace")
+
+
+def read_note_text(path: str | Path) -> str:
+    """Read a vault note as text with :func:`decode_note_bytes`; only ``OSError`` can escape."""
+    return decode_note_bytes(Path(path).read_bytes())
+
+
 def _strip_bom_and_crlf(text: str) -> str:
     if text.startswith("\ufeff"):
         text = text[1:]
