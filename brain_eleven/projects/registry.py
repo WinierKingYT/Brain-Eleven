@@ -228,11 +228,12 @@ class ProjectRegistry:
             None,
         )
 
-    def resolve_containing(self, path: Union[str, Path]) -> Optional[Dict]:
+    def resolve_containing(self, path: Union[str, Path], *, active_only: bool = False) -> Optional[Dict]:
         """Return the deepest registered project whose root is ``path`` or one of its parents.
 
         Only a session's working directory is resolved this way; ``resolve``
         keeps its exact-root meaning for registration and everything else.
+        With *active_only* an archived enrollment is skipped as if it were not there.
         """
         if not isinstance(path, (str, Path)) or not str(path).strip():
             return None
@@ -240,7 +241,11 @@ class ProjectRegistry:
             folder = Path(normalize_registry_root(path))
         except (OSError, ValueError, RuntimeError):
             return None
-        by_root = {project.get("root"): project for project in self.load()["projects"]}
+        by_root = {
+            project.get("root"): project
+            for project in self.load()["projects"]
+            if not active_only or project.get("status") == "active"
+        }
         return next(
             (dict(by_root[str(candidate)]) for candidate in (folder, *folder.parents) if str(candidate) in by_root),
             None,

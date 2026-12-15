@@ -180,12 +180,13 @@ def resolve_project_label(vault: str | Path, cwd: str | None) -> str | None:
     if reg_path.is_file():
         try:
             registry = ProjectRegistry(reg_path)
-            owner = registry.resolve_containing(cwd)
+            # B46: an archived enrollment no longer maps its folder (folder-name matching still applies).
+            owner = registry.resolve_containing(cwd, active_only=True)
             if not owner:
                 # B27: a linked worktree outside the enrolled root belongs to the main repository.
                 loc = _git_location(cwd)
                 if loc and loc[1] != loc[0]:
-                    owner = registry.resolve_containing(str(loc[1]))
+                    owner = registry.resolve_containing(str(loc[1]), active_only=True)
             if owner:
                 label = _safe_project_name(owner.get("project_label"))
                 if label:

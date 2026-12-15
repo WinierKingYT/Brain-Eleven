@@ -383,11 +383,15 @@ def doctor(
 
     reg_path = state_dir / "project-registry.json"
     projects_count = 0
+    project_labels: list[str] = []
     if reg_path.is_file():
         try:
-            projects_count = len([p for p in ProjectRegistry(reg_path).list_projects() if p.get("status") == "active"])
+            active = [p for p in ProjectRegistry(reg_path).list_projects() if p.get("status") == "active"]
+            projects_count = len(active)
+            project_labels = sorted((str(p.get("project_label") or "") for p in active), key=str.lower)
         except Exception:
             projects_count = 0
+            project_labels = []
 
     last_hook = _read_json_safe(state_dir / "last-hook.json", {})
     if not isinstance(last_hook, dict):
@@ -459,6 +463,7 @@ def doctor(
         "clients": clients_health,
         "skills": {"installed": installed_skills, "missing": missing_skills},
         "projects_enrolled": projects_count,
+        "project_labels": project_labels,
         "last_hook": last_hook,
         "quality": {
             "broken_links": quality["broken_links"][:20],
@@ -538,6 +543,12 @@ def format_doctor_summary(result: dict[str, Any]) -> str:
             codex_state = "kurulu, çalışıyor"
         lines.append(f"Codex hook'ları: {codex_state}")
     lines.append(f"Beceriler: {total_skills - len(missing_skills)}/{total_skills}")
+    labels = [str(x) for x in result.get("project_labels") or [] if str(x)]
+    if labels:
+        shown = ", ".join(labels[:5]) + (f" ve {len(labels) - 5} tane daha" if len(labels) > 5 else "")
+        lines.append(f"Kayıtlı projeler: {shown}")
+    else:
+        lines.append("Kayıtlı projeler: yok (klasör adı kasadaki Projeler/<ad> ile eşleşirse yine bulunur)")
     if last_hook.get("status"):
         hook_state = "hata (" + str(last_hook.get("error") or "?") + ")" if last_hook.get("status") == "ERROR" else "sorunsuz"
         lines.append(f"Son hook: {hook_state}")
