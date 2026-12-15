@@ -768,8 +768,8 @@ def test_b2_usage_counter_rotation_and_secret_filter(tmp_path, monkeypatch):
 
     vault = tmp_path / "kasa"
     init_vault(vault)
-    monkeypatch.setattr(su, "MAX_USAGE_LINES", 40)
     monkeypatch.setattr(su, "_ROTATE_CHECK_BYTES", 0)
+    monkeypatch.setattr(su, "_ROTATE_KEEP_BYTES", 3000)
     for i in range(45):
         assert su.record_usage(vault, "read", "react-kart", source="cli", session_id=f"s{i}")
     rows = su.read_usage(vault)

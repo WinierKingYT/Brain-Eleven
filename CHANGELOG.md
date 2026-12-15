@@ -28,6 +28,7 @@ Paket kayıtlarına (PyPI vb.) yayın yapılmaz.
 - Codex oturumları oturum madenciliği kuyruğuna hiç girmiyordu (kullanıcı turu sayacı Codex mesajlarını saymıyordu); artık giriyor. Kuyrukta zaten olan oturumda oturum sonu hook'u transkripti yeniden okumuyor (5 MB kayıtta ~18 → ~8 ms).
 
 ### Eklendi
+- Hook olay günlüğü ve standart kullanım günlüğü artık her kayıtta baştan okunmuyor; döndürme yalnız boyuta bakıyor ve en yeni tam satırları tutuyor (kayıt başına ~1 ms → ~0.07 ms).
 - Kasa taraması ~8 kat hızlandı (3.000 notta oturum başı `323 → ~45 ms`); sonuç ve bağlantı/junction güvenliği aynı.
 - Büyük kasada istem başına arama yaklaşık iki kat hızlandı (3.000 notta `158 → 71 ms`): aynı başlıklı eski sürüm eşleşmeleri dizin güncellenince bir kez hesaplanıyor, proje filtresi not başlığını gereksiz yere çözmüyor.
 - Vektörler kendiliğinden güncel kalıyor: `install` hiç seçim yoksa vektör aramasını otomatik moda alıyor (yerel Ollama ve model varsa açılır, yoksa kelime araması); SessionStart değişen notlar için arka planda `embed sync` başlatıyor; `doctor` model eksikse `ollama pull bge-m3` diyor. Önceki `embed disable` seçimi korunuyor.

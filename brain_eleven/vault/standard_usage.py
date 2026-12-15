@@ -17,15 +17,15 @@ import unicodedata
 
 from brain_eleven.runtime.capture_safety import contains_any_secret
 from brain_eleven.runtime.secret_check import contains_secret
-from brain_eleven.runtime.path_safety import replace_with_retry
 
 from .paths import state_dir_for_vault
 
 USAGE_FILE_NAME = "standard_usage.jsonl"
 USAGE_EVENTS = ("injected", "read", "rule_loaded", "recorded")
 USAGE_SOURCES = ("hook", "cli", "mcp", "orchestra")
-MAX_USAGE_LINES = 5000
-_ROTATE_CHECK_BYTES = 256 * 1024
+# B30: rows are ~200 bytes; keeping 600 KB leaves ~3000 rows (the old halving left 2500).
+_ROTATE_CHECK_BYTES = 1_000_000
+_ROTATE_KEEP_BYTES = 600_000
 _FIELD_MAX = 160
 _CARD_RE = re.compile(r"^bilgi/standartlar/([^/]+)/kart\.md$")
 _RULE_FILE_RE = re.compile(r"^brain-(.+)\.md$", re.IGNORECASE)
@@ -79,21 +79,9 @@ def _clean(value: Any) -> str | None:
 
 
 def _rotate_if_needed(path: Path) -> None:
-    try:
-        if path.stat().st_size < _ROTATE_CHECK_BYTES:
-            return
-    except OSError:
-        return
-    from brain_eleven.infrastructure.locking import file_lock
+    from .hook_events import rotate_jsonl_tail
 
-    with file_lock(path.with_name(path.name + ".rotate"), timeout=0.5):
-        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
-        if len(lines) <= MAX_USAGE_LINES:
-            return
-        keep = lines[len(lines) // 2 :]
-        tmp = path.with_name(path.name + ".tmp")
-        tmp.write_text("\n".join(keep) + "\n", encoding="utf-8")
-        replace_with_retry(tmp, path, timeout=0.5)
+    rotate_jsonl_tail(path, check_bytes=_ROTATE_CHECK_BYTES, keep_bytes=_ROTATE_KEEP_BYTES)
 
 
 def record_usage(
