@@ -1062,6 +1062,8 @@ def _build_session_start_response(vault_root: Path, payload: dict[str, Any], *, 
     _auto_compact_if_oversized(vault_root, handoff_rel, handoff_stem)
     last_sess = _read_public_note(vault_root, handoff_rel)
     last_sess_real = bool(last_sess and _has_real_markdown_content(last_sess["body"]))
+    # B37: lets a parallel session of the same project be recognised at Stop.
+    sess["companion"] = companion_proj or ""
     # B24: Stop compares against this to tell whether the agent updated the handoff card itself.
     if "handoff_sha_at_start" not in sess:
         sess["handoff_sha_at_start"] = last_sess["sha256"] if last_sess else None
@@ -1407,6 +1409,43 @@ def _write_fallback_card(
         pass
 
 
+def _handoff_written_by_other_session(
+    vault_root: Path, companion_proj: str | None, sess: dict[str, Any], changed_files: list[str]
+) -> bool:
+    """B37: the handoff changed during this session; was it another session of the same project?
+
+    Only when this session's transcript shows no edit of a handoff file and another session of the
+    same project was active after this one started. Without a parallel session the old rule holds
+    (the change is this session's own, e.g. written through Brain's MCP tools).
+    """
+    if any(Path(str(f)).name == "Last-Session.md" for f in changed_files):
+        return False
+    started = sess.get("started_epoch")
+    if not isinstance(started, (int, float)):
+        return False
+    own_hash = sess.get("session_id_hash")
+    want = companion_proj or ""
+    sessions = state_dir_for_vault(vault_root) / "sessions"
+    try:
+        entries = list(os.scandir(sessions))
+    except OSError:
+        return False
+    for entry in entries:
+        if not entry.name.endswith(".json"):
+            continue
+        try:
+            if entry.stat(follow_symlinks=False).st_mtime <= started:
+                continue
+        except OSError:
+            continue
+        other = _read_json(Path(entry.path), None)
+        if not isinstance(other, dict) or other.get("session_id_hash") == own_hash:
+            continue
+        if other.get("companion") == want and "companion" in other:
+            return True
+    return False
+
+
 def _refresh_stop_card(
     vault_root: Path,
     payload: dict[str, Any],
@@ -1432,7 +1471,11 @@ def _refresh_stop_card(
         sess["handoff_sha_at_start"] = current_sha
         changed_state = True
     if current_sha != sess.get("handoff_sha_at_start"):
-        return changed_state  # the agent wrote its own handoff this session
+        if not _handoff_written_by_other_session(vault_root, companion_proj, sess, changed_files):
+            return changed_state  # the agent wrote its own handoff this session
+        # B37: a parallel session wrote the handoff; this session's work is still not in it.
+        sess["handoff_sha_at_start"] = current_sha
+        changed_state = True
     _write_fallback_card(
         vault_root,
         companion_proj,
@@ -1479,7 +1522,7 @@ def handle_pre_compact(vault: str | Path, payload: dict[str, Any]) -> dict[str, 
         handoff_rel=handoff_rel,
         handoff_sha=last_sess["sha256"] if last_sess else None,
         source="precompact",
-        session_id=str(payload.get("session_id") or ""),
+        session_id=str(payload.get("session_id") or "default"),
         summary=safe_summary,
         last_prompt=safe_prompt,
         earlier=earlier,
