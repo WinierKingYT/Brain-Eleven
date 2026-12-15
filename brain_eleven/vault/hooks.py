@@ -1276,6 +1276,7 @@ def handle_user_prompt(vault: str | Path, payload: dict[str, Any], *, client: st
 
     header_prefix = "## İlgili Kasa Notları\n\n"
     blocks: list[str] = []
+    given: list[tuple[str, str]] = []
     used = len(header_prefix) + (len(std_text) + 2 if std_text else 0)
 
     from .synonyms import expand_query_tokens
@@ -1309,14 +1310,20 @@ def handle_user_prompt(vault: str | Path, payload: dict[str, Any], *, client: st
                 break
             blocks.append(trimmed)
             injected[rel_path] = sha
+            given.append((rel_path, safe_title))
             break
         blocks.append(block)
         used += sep + len(block)
         injected[rel_path] = sha
+        given.append((rel_path, safe_title))
 
     if not blocks and not std_text:
         return {}
     sess["injected"] = injected
+    if given:
+        from .note_usage import remember_prompt_hits
+
+        remember_prompt_hits(sess, given, payload.get("transcript_path"))
     _atomic_write_json(state_path, sess)
     parts = [std_text] if std_text else []
     if blocks:
@@ -1565,6 +1572,20 @@ def handle_stop_or_end(vault: str | Path, event: str, payload: dict[str, Any], *
             _atomic_write_json(state_path, sess)
     except Exception:
         pass
+
+    # B33: did the agent read or cite the notes the prompt hook gave it? Only new transcript bytes are read.
+    if sess.get("hits"):
+        try:
+            from .note_usage import track_note_usage
+
+            counts = track_note_usage(sess, payload.get("transcript_path"))
+            _atomic_write_json(state_path, sess)
+            if counts:
+                from .hook_events import record_note_usage
+
+                record_note_usage(vault_root, client=client, **counts)
+        except Exception:
+            pass
 
     if sess.get("stop_reminded"):
         return {}
