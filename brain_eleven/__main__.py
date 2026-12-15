@@ -115,7 +115,7 @@ def _build_contract_payload() -> dict[str, object]:
             {"name": "sync", "flags": ["--force"]},
             {"name": "doctor", "flags": ["--home", "--fix", "--fix-tags", "--ozet"]},
             {"name": "dream", "args": ["<prepare|apply>", "[<plan.json>]"], "flags": ["--project", "--days", "--budget"]},
-            {"name": "rapor", "flags": ["--days"]},
+            {"name": "rapor", "flags": ["--days", "--ozet"]},
             {"name": "exam", "args": ["<build>"], "flags": ["--dry-run", "--json"]},
             {
                 "name": "embed",
@@ -488,6 +488,7 @@ def main(argv: list[str] | None = None) -> int:
         "rapor", help="one-page weekly report: hook silence/tokens, standard use, new notes, upkeep (read-only)"
     )
     rapor_cmd.add_argument("--days", type=int, default=7)
+    rapor_cmd.add_argument("--ozet", action="store_true", help="print only the Turkish report page instead of JSON")
 
     dream_cmd = sub.add_parser("dream", help="weekly tidy-up: prepare a review packet or apply an agent's plan")
     dream_sub = dream_cmd.add_subparsers(dest="dream_action", required=True)
@@ -1091,6 +1092,8 @@ def main(argv: list[str] | None = None) -> int:
             from .vault.doctor import format_doctor_summary
 
             print(format_doctor_summary(result))
+        elif args.command == "rapor" and getattr(args, "ozet", False):
+            print(result["text"])
         else:
             print(json.dumps(result, ensure_ascii=False, indent=2))
         if args.command == "doctor" and result.get("status") != "READY":

@@ -108,3 +108,15 @@ def test_weekly_report_empty_vault_and_cli(tmp_path, capsys):
     out = json.loads(capsys.readouterr().out)
     assert out["status"] == "OK" and out["days"] == 3 and out["text"].startswith("# Brain haftalık rapor (son 3 gün)")
     assert main(["--vault", str(vault), "rapor", "--days", "0"]) != 0
+
+
+def test_b41_rapor_ozet_prints_the_page_not_json(tmp_path, capsys):
+    vault = tmp_path / "bos"
+    init_vault(vault)
+    assert main(["--vault", str(vault), "rapor", "--days", "3"]) == 0
+    page = json.loads(capsys.readouterr().out)["text"]
+    assert main(["--vault", str(vault), "rapor", "--days", "3", "--ozet"]) == 0
+    out = capsys.readouterr().out
+    assert out == page + "\n"
+    assert out.startswith("# Brain haftalık rapor (son 3 gün)") and "## Ölçüm verisi" in out
+    assert main(["--vault", str(vault), "rapor", "--days", "0", "--ozet"]) == 2
