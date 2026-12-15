@@ -340,6 +340,45 @@ def _session_state_path(vault: str | Path, client: str, session_id: str) -> Path
     return state_dir_for_vault(vault) / "sessions" / f"{digest}.json"
 
 
+SESSION_STATE_KEEP_DAYS = 30
+_SESSION_PRUNE_MARKER = ".pruned"
+
+
+def prune_stale_session_states(
+    vault: str | Path, *, now: float | None = None, keep_days: int = SESSION_STATE_KEEP_DAYS, force: bool = False
+) -> int:
+    """B31: delete per-session state files untouched for ``keep_days``; runs at most once a day. Never raises."""
+    try:
+        sessions = state_dir_for_vault(vault) / "sessions"
+        marker = sessions / _SESSION_PRUNE_MARKER
+        now_ts = time.time() if now is None else float(now)
+        if not force:
+            try:
+                if now_ts - marker.stat().st_mtime < 86400:
+                    return 0
+            except FileNotFoundError:
+                pass
+        if not sessions.is_dir():
+            return 0
+        cutoff = now_ts - keep_days * 86400
+        removed = 0
+        with os.scandir(sessions) as entries:
+            for entry in entries:
+                if not entry.name.endswith(".json"):
+                    continue
+                try:
+                    if entry.is_file(follow_symlinks=False) and entry.stat(follow_symlinks=False).st_mtime < cutoff:
+                        os.unlink(entry.path)
+                        removed += 1
+                except OSError:
+                    continue
+        marker.touch()
+        os.utime(marker, (now_ts, now_ts))
+        return removed
+    except Exception:
+        return 0
+
+
 def _current_receipt_names(vault_root: Path) -> list[str]:
     results_dir = vault_root / "Sonuçlar"
     if not is_safe_vault_file(vault_root, results_dir) or not results_dir.is_dir():
@@ -895,6 +934,7 @@ def handle_session_start(vault: str | Path, payload: dict[str, Any], *, client: 
                 _emb_mod.maybe_start_background_sync(vault_root)
             except Exception:
                 pass
+        prune_stale_session_states(vault_root)
         if warm_thread is not None and warm_thread.is_alive():
             remaining = max(0.0, warm_deadline_s - (time.monotonic() - warm_started)) + 0.05
             warm_thread.join(timeout=remaining)

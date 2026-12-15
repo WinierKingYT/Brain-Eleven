@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from contextlib import closing
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -14,9 +13,8 @@ import unicodedata
 import uuid
 
 from brain_eleven.runtime.token_estimate import ConservativeTokenEstimator
-from brain_eleven.vault.hooks import handle_session_start, handle_user_prompt, resolve_project_label
+from brain_eleven.vault.hooks import _session_state_path, handle_session_start, handle_user_prompt, resolve_project_label
 from brain_eleven.vault.index import index_db_path, sync_vault
-from brain_eleven.vault.paths import state_dir_for_vault
 from brain_eleven.vault.search_text import normalize_turkish
 
 _QUESTIONS = Path(__file__).resolve().parents[2] / "evals" / "recall_probe" / "questions.json"
@@ -62,7 +60,11 @@ def probe(
     cwd = str(project_root or "")
     project = resolve_project_label(vault, cwd) if cwd else None
 
-    ss_out = handle_session_start(vault, {"session_id": "recall-probe-boot", "cwd": cwd})
+    boot_session = _session_state_path(vault, "claude", "recall-probe-boot")
+    try:
+        ss_out = handle_session_start(vault, {"session_id": "recall-probe-boot", "cwd": cwd})
+    finally:
+        boot_session.unlink(missing_ok=True)
     bootstrap_text = (ss_out.get("hookSpecificOutput") or {}).get("additionalContext", "") or ""
     est = ConservativeTokenEstimator().estimate(bootstrap_text)
 
@@ -85,7 +87,6 @@ def probe(
 
     probe_nonce = uuid.uuid4().hex[:8]
     created_sessions: list[Path] = []
-    sessions_dir = state_dir_for_vault(vault) / "sessions"
     results: list[dict[str, Any]] = []
     try:
         for q in load_questions(questions_path):
@@ -94,8 +95,8 @@ def probe(
             prompt_chars = 0
             if mode == "prompt":
                 probe_sid = f"recall-probe-{probe_nonce}-{q['id']}"
-                sess_hash = hashlib.sha256(probe_sid.encode("utf-8")).hexdigest()[:16]
-                created_sessions.append(sessions_dir / f"{sess_hash}.json")
+                # B31: the old name (sha of the id alone) never matched the real file, so probes leaked one per question.
+                created_sessions.append(_session_state_path(vault, "claude", probe_sid))
                 up_out = handle_user_prompt(
                     vault,
                     {"session_id": probe_sid, "cwd": cwd, "prompt": q["question"]},
