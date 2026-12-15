@@ -821,6 +821,65 @@ def _fallback_card_path(vault_root: Path, project: str | None) -> Path:
     return state_dir_for_vault(vault_root) / "fallback-cards" / f"{digest}.json"
 
 
+# B34: parallel sessions in one project each keep their own card next to the shared "newest" card.
+SESSION_CARD_KEEP = 8
+SESSION_CARD_MAX_AGE_S = 7 * 24 * 3600
+PARALLEL_WINDOW_S = 6 * 3600  # (tahmin) how long another session's card counts as parallel work
+PARALLEL_MAX_LINES = 3
+
+
+def _session_cards_dir(vault_root: Path, project: str | None) -> Path:
+    main = _fallback_card_path(vault_root, project)
+    return main.with_name(main.stem + ".sessions")
+
+
+def _session_card_path(vault_root: Path, project: str | None, sess_hash: str) -> Path:
+    return _session_cards_dir(vault_root, project) / f"{sess_hash}.json"
+
+
+def _where_label(cwd: str | None) -> str:
+    if not cwd:
+        return ""
+    name = Path(cwd).name or str(cwd)
+    return _fit_text(" ".join(_scrub_text(name).split()), 40)
+
+
+def _prune_session_cards(cards_dir: Path, now_ns: int) -> None:
+    try:
+        entries = []
+        for item in cards_dir.glob("*.json"):
+            try:
+                entries.append((item.stat().st_mtime_ns, item))
+            except OSError:
+                continue
+        entries.sort(key=lambda x: -x[0])
+        for idx, (mtime_ns, item) in enumerate(entries):
+            if idx >= SESSION_CARD_KEEP or (now_ns - mtime_ns) > SESSION_CARD_MAX_AGE_S * 1_000_000_000:
+                item.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def _load_session_cards(vault_root: Path, project: str | None) -> list[dict[str, Any]]:
+    cards_dir = _session_cards_dir(vault_root, project)
+    if not cards_dir.is_dir():
+        return []
+    cards = []
+    for item in cards_dir.glob("*.json"):
+        data = _read_json(item, None)
+        if isinstance(data, dict) and isinstance(data.get("created_ns"), int):
+            cards.append(data)
+    cards.sort(key=lambda d: -int(d["created_ns"]))
+    return cards
+
+
+def _age_text(delta_s: float) -> str:
+    minutes = max(0, int(delta_s // 60))
+    if minutes < 60:
+        return f"{minutes} dk"
+    return f"{minutes // 60} sa"
+
+
 def _project_companion_paths(project: str | None) -> tuple[str, str, str, str]:
     clean = _safe_project_name(project)
     if clean:
@@ -1013,6 +1072,13 @@ def _build_session_start_response(vault_root: Path, payload: dict[str, Any], *, 
             candidates.append((sec[0], {last_sess["rel_path"]: last_sess["sha256"]}))
 
     fb_data = _read_json(_fallback_card_path(vault_root, companion_proj), None)
+    own_hash = _session_hash(session_id)
+    session_cards = _load_session_cards(vault_root, companion_proj)
+    for card in session_cards:
+        if card.get("session_hash") == own_hash:
+            # B34: a resumed or compacted session gets its own card, not another session's newest.
+            fb_data = card
+            break
     if isinstance(fb_data, dict):
         fb_sha = fb_data.get("last_session_sha256")
         current_ls_sha = last_sess["sha256"] if last_sess else None
@@ -1035,6 +1101,40 @@ def _build_session_start_response(vault_root: Path, payload: dict[str, Any], *, 
                 sec = _build_section(fb_title, "\n".join(fb_lines), 900)
                 if sec:
                     candidates.append((sec[0], {}))
+
+    # B34: other sessions that were active while the reference session (this one when resumed,
+    # otherwise the newest) was running; earlier sessions that had already ended are not listed.
+    parallel_lines: list[str] = []
+    now_ns = time.time_ns()
+    ref_hash = fb_data.get("session_hash") if isinstance(fb_data, dict) else None
+    ref_start = None
+    for card in session_cards:
+        if card.get("session_hash") == ref_hash and isinstance(card.get("started_ns"), int):
+            ref_start = int(card["started_ns"])
+            break
+    for card in session_cards if ref_start is not None else []:
+        hsh = card.get("session_hash")
+        if hsh in (own_hash, ref_hash):
+            continue
+        age_s = (now_ns - int(card["created_ns"])) / 1e9
+        if age_s > PARALLEL_WINDOW_S or int(card["created_ns"]) < ref_start:
+            break
+        prompt = str(card.get("last_prompt") or "").strip()
+        if not prompt:
+            continue
+        where = str(card.get("where") or "").strip()
+        head = f"**{where}**, {_age_text(age_s)} önce" if where else f"{_age_text(age_s)} önce"
+        line = f"- {head}: {_fit_text(prompt, 160)}"
+        files = [str(x) for x in (card.get("changed_files") or []) if str(x).strip()]
+        if files:
+            line += " (dosyalar: " + ", ".join(files[:3]) + ")"
+        parallel_lines.append(line)
+        if len(parallel_lines) >= PARALLEL_MAX_LINES:
+            break
+    if parallel_lines:
+        sec = _build_section("Paralel Oturumlar (son 6 saat)", "\n".join(parallel_lines), 600)
+        if sec:
+            candidates.append((sec[0], {}))
 
     # 6. Per-project Threads.md (when project resolved) + global Companion/Threads.md
     if companion_proj:
@@ -1259,30 +1359,45 @@ def _write_fallback_card(
     last_prompt: str,
     earlier: list[str],
     changed_files: list[str],
+    cwd: str | None = None,
+    started_epoch: Any = None,
 ) -> None:
     fb_path = _fallback_card_path(vault_root, companion_proj)
     sess_hash = _session_hash(session_id)
+    sess_path = _session_card_path(vault_root, companion_proj, sess_hash)
+    own_prev = _read_json(sess_path, None)
+    if not isinstance(own_prev, dict) or own_prev.get("session_hash") != sess_hash:
+        own_prev = {}
     if source == "stop" and not summary:
-        # Keep a PreCompact summary written earlier in the same session.
-        prev = _read_json(fb_path, None)
-        if isinstance(prev, dict) and prev.get("session_hash") == sess_hash and prev.get("summary"):
-            summary = str(prev["summary"])
-    _atomic_write_json(
-        fb_path,
-        {
-            "project": project or "",
-            "handoff_path": handoff_rel,
-            "created_at": _utc_now(),
-            "created_ns": time.time_ns(),
-            "last_session_sha256": handoff_sha,
-            "source": source,
-            "session_hash": sess_hash,
-            "summary": summary,
-            "last_prompt": last_prompt,
-            "earlier_prompts": earlier,
-            "changed_files": changed_files,
-        },
-    )
+        # Keep a PreCompact summary written earlier in the same session (B34: even if another
+        # session has written the shared card since).
+        for prev in (own_prev, _read_json(fb_path, None)):
+            if isinstance(prev, dict) and prev.get("session_hash") == sess_hash and prev.get("summary"):
+                summary = str(prev["summary"])
+                break
+    now_ns = time.time_ns()
+    started_ns = own_prev.get("started_ns")
+    if not isinstance(started_ns, int):
+        started_ns = int(float(started_epoch) * 1e9) if isinstance(started_epoch, (int, float)) else now_ns
+    card = {
+        "project": project or "",
+        "handoff_path": handoff_rel,
+        "created_at": _utc_now(),
+        "created_ns": now_ns,
+        "last_session_sha256": handoff_sha,
+        "source": source,
+        "session_hash": sess_hash,
+        "summary": summary,
+        "last_prompt": last_prompt,
+        "earlier_prompts": earlier,
+        "changed_files": changed_files,
+    }
+    _atomic_write_json(fb_path, card)
+    try:
+        _atomic_write_json(sess_path, {**card, "where": _where_label(cwd), "started_ns": min(started_ns, now_ns)})
+        _prune_session_cards(sess_path.parent, now_ns)
+    except OSError:
+        pass
 
 
 def _refresh_stop_card(
@@ -1323,6 +1438,8 @@ def _refresh_stop_card(
         last_prompt=last_prompt,
         earlier=earlier,
         changed_files=changed_files,
+        cwd=cwd,
+        started_epoch=sess.get("started_epoch"),
     )
     return changed_state
 
@@ -1360,6 +1477,7 @@ def handle_pre_compact(vault: str | Path, payload: dict[str, Any]) -> dict[str, 
         last_prompt=safe_prompt,
         earlier=earlier,
         changed_files=changed_files,
+        cwd=cwd,
     )
     return {
         "systemMessage": (
