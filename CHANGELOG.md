@@ -17,6 +17,13 @@ Paket kayıtlarına (PyPI vb.) yayın yapılmaz.
 
 ## [Yayınlanmadı]
 
+## [2.3.2] - 2026-12-15
+
+2.3.1'den bu yana `v2` dalında birleşen işler (PR #206). Hook çıktı sözleşmesi aynı; fixture, zor ve standart eval sonuçları birebir aynı.
+
+### Düzeltildi
+- UTF-8 olmayan tek bir not (Windows Not Defteri'nin "Unicode" kaydı ya da Türkçe ANSI) artık `doctor`'u düşürmüyor, oturum başı kartını boşaltmıyor, görev ve gelen kutusu listelerini, `rapor`'u ve `measure`'u durdurmuyor. UTF-16 notlar doğru okunuyor ve aramada bulunuyor; çözülemeyen karakter `�` olarak görünüyor.
+
 ## [2.3.1] - 2026-12-15
 
 2.3.0'dan bu yana `v2` dalında birleşen işler (PR #203–#204). Hook çıktı sözleşmesi aynı; fixture, zor ve standart eval sonuçları birebir aynı.
