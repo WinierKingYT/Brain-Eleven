@@ -17,6 +17,19 @@ Paket kayıtlarına (PyPI vb.) yayın yapılmaz.
 
 ## [Yayınlanmadı]
 
+## [2.7.0] - 2026-12-15
+
+2.6.0'dan bu yana `v2` dalında birleşen işler (PR #220). Hook çıktı sözleşmesi aynı; fixture, zor ve standart eval sonuçları birebir aynı.
+
+### Eklendi
+- `install` önceki varsayılan kasa başka bir klasörse o kurulumu devralır: eski hook'ları kaldırır, değiştirilmemiş becerileri yeni yola yazar; eski kasa artık yoksa (taşındıysa) proje kayıtlarını da taşır. Hâlâ duran ikinci bir kasa kayıtları devralmaz; `--no-default` önceki kuruluma dokunmaz.
+- `doctor`: kasa klasörü hiç yoksa JSON'da `vault.exists: false`; `doctor --ozet` boş kasa kurmak yerine taşıma adımını ve "Son hook: kasayı bulamadı" satırını gösterir.
+
+### Düzeltildi
+- Kasa olmayan bir `--vault` yolunda komutlar boş sonucu "OK" diye veriyor, `yakala` herhangi bir klasöre yazıyordu. Artık `doctor`, `install`, `uninstall`, `measure`, `mcp-config` dışındaki komutlar açık hatayla (çıkış 2) duruyor.
+- Kasa klasörü taşınınca hook'lar hiçbir şey yapmadan "sorunsuz" kaydediyordu; artık `VaultMissing` kaydediyor (çıktı yine boş, oturum etkilenmez).
+- Taşınan kasaya `install` eski kasanın hook'larını bırakıyordu (her olay iki kez çalışıyordu) ve becerileri eski yolda tutuyordu.
+
 ## [2.6.0] - 2026-12-15
 
 2.5.0'dan bu yana `v2` dalında birleşen işler (PR #218). Hook çıktı sözleşmesi aynı; fixture, zor ve standart eval sonuçları birebir aynı. İki iş birbirini tamamladığı için üç işi beklemeden kesildi.
