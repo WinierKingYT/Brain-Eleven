@@ -153,7 +153,17 @@ def weekly_report(vault: str | Path, *, days: int = 7, now: datetime | None = No
         "standards": {"events_total": usage["events_total"], "lines": usage["lines"]},
         "notes": _notes_section(vault_root, cutoff),
         "upkeep": _upkeep_section(vault_root),
+        "data_sufficiency": _data_sufficiency(vault_root),
     }
+
+
+def _data_sufficiency(vault_root: Path) -> dict[str, Any]:
+    from brain_eleven.runtime.data_gate import data_sufficiency
+
+    try:
+        return data_sufficiency(vault_root, synced=True)
+    except Exception:
+        return {}
 
 
 _EVENT_LABELS = {
@@ -208,4 +218,7 @@ def format_weekly_report(data: dict[str, Any]) -> str:
         "- Son toparlama: " + ", ".join(f"{k} {v}" for k, v in dream.items()) if dream else "- Henüz toparlama yok."
     )
     lines.append(f"- Bekleyen madencilik işi: {upkeep['mining_pending']}")
+    gate = data.get("data_sufficiency") or {}
+    if gate.get("line"):
+        lines += ["", "## Ölçüm verisi", f"- {gate['line']}"]
     return "\n".join(lines) + "\n"
