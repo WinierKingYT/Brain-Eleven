@@ -1,0 +1,529 @@
+{
+ "_note": "B36: what other systems (11 Orchestration CLI bridge, MCP gateway) rely on. Brain may add to these, never remove or rename. Add new names here when they become relied on.",
+ "commands": {
+  "ask": {
+   "args": [
+    "<question>"
+   ],
+   "flags": [
+    "--project",
+    "--context",
+    "--client",
+    "--trace-id"
+   ]
+  },
+  "compile-apply": {
+   "flags": [
+    "--tag",
+    "--file",
+    "--project"
+   ]
+  },
+  "compile-candidates": {
+   "flags": [
+    "--project",
+    "--min",
+    "--all-projects",
+    "--json"
+   ]
+  },
+  "compile-prepare": {
+   "flags": [
+    "--tag",
+    "--cluster",
+    "--project",
+    "--budget",
+    "--all-projects",
+    "--json"
+   ]
+  },
+  "context": {
+   "args": [
+    "<request>"
+   ],
+   "flags": [
+    "--project",
+    "--all-projects",
+    "--type",
+    "--tag",
+    "--trace-id",
+    "--with-links",
+    "--limit",
+    "--max-chars",
+    "--explain"
+   ],
+   "hit_fields": [
+    "rel_path",
+    "title",
+    "note_type",
+    "project",
+    "trace_id",
+    "sha256",
+    "score",
+    "snippet"
+   ]
+  },
+  "context-pack": {
+   "flags": [
+    "--task",
+    "--project",
+    "--budget",
+    "--type",
+    "--tag",
+    "--all-projects",
+    "--json",
+    "--index",
+    "--skip-section"
+   ],
+   "sections": [
+    "rules",
+    "standards",
+    "linked",
+    "knowledge",
+    "open_questions"
+   ]
+  },
+  "contract": {
+   "flags": [
+    "--json"
+   ]
+  },
+  "doctor": {
+   "flags": [
+    "--home",
+    "--fix",
+    "--fix-tags"
+   ]
+  },
+  "dream": {
+   "args": [
+    "<prepare|apply>",
+    "[<plan.json>]"
+   ],
+   "flags": [
+    "--project",
+    "--days",
+    "--budget"
+   ]
+  },
+  "embed": {
+   "args": [
+    "<enable|disable|status|sync>"
+   ],
+   "flags": [
+    "--model",
+    "--dims",
+    "--url",
+    "--auto",
+    "--batch-size"
+   ]
+  },
+  "eval-retrieval": {
+   "flags": [
+    "--set",
+    "--json",
+    "--save",
+    "--compare"
+   ]
+  },
+  "exam": {
+   "args": [
+    "<build>"
+   ],
+   "flags": [
+    "--dry-run",
+    "--json"
+   ]
+  },
+  "learn": {
+   "args": [
+    "<title>",
+    "<content>"
+   ],
+   "flags": [
+    "--project",
+    "--tag",
+    "--source",
+    "--trace-id",
+    "--new",
+    "--domain",
+    "--review-at",
+    "--description",
+    "--yerine",
+    "--dayanir"
+   ]
+  },
+  "links": {
+   "args": [
+    "<note>"
+   ],
+   "flags": [
+    "--json"
+   ],
+   "relations": [
+    "replaces",
+    "based_on"
+   ]
+  },
+  "map": {
+   "args": [
+    "[project]"
+   ],
+   "flags": [
+    "--all"
+   ]
+  },
+  "mcp": {
+   "flags": [
+    "--project",
+    "--client",
+    "--read-only",
+    "--allow-all-projects"
+   ]
+  },
+  "mcp-config": {
+   "args": [
+    "<claude|codex|gemini|opencode>"
+   ],
+   "flags": [
+    "--project",
+    "--read-only",
+    "--allow-all-projects",
+    "--json"
+   ]
+  },
+  "mine": {
+   "args": [
+    "<prepare|apply|report>"
+   ],
+   "flags": [
+    "--job",
+    "--next",
+    "--file",
+    "--client",
+    "--last",
+    "--budget",
+    "--json"
+   ]
+  },
+  "note-create": {
+   "args": [
+    "<path>"
+   ],
+   "flags": [
+    "--content",
+    "--frontmatter",
+    "--new",
+    "--description",
+    "--yerine",
+    "--dayanir"
+   ]
+  },
+  "note-edit": {
+   "args": [
+    "<path>"
+   ],
+   "flags": [
+    "--expected-hash",
+    "--content",
+    "--body",
+    "--append",
+    "--replace-old",
+    "--replace-new",
+    "--frontmatter"
+   ]
+  },
+  "note-read": {
+   "args": [
+    "<path>"
+   ]
+  },
+  "questions": {
+   "flags": [
+    "--project",
+    "--all-projects",
+    "--open",
+    "--answered",
+    "--json"
+   ]
+  },
+  "rapor": {
+   "flags": [
+    "--days"
+   ]
+  },
+  "recap": {
+   "flags": [
+    "--days",
+    "--since",
+    "--until",
+    "--project",
+    "--limit",
+    "--json"
+   ]
+  },
+  "receipt": {
+   "args": [
+    "<summary>"
+   ],
+   "clients": [
+    "claude",
+    "manual",
+    "orchestra"
+   ],
+   "flags": [
+    "--next",
+    "--source",
+    "--project-root",
+    "--project",
+    "--client",
+    "--event-id",
+    "--trace-id",
+    "--description"
+   ]
+  },
+  "search": {
+   "args": [
+    "<query>"
+   ],
+   "flags": [
+    "--project",
+    "--all-projects",
+    "--type",
+    "--tag",
+    "--trace-id",
+    "--limit"
+   ],
+   "hit_fields": [
+    "rel_path",
+    "title",
+    "note_type",
+    "project",
+    "trace_id",
+    "sha256",
+    "score",
+    "snippet"
+   ]
+  },
+  "stale": {
+   "fields": [
+    "rel_path",
+    "title",
+    "review_at",
+    "source",
+    "date"
+   ],
+   "flags": [
+    "--domain",
+    "--today",
+    "--project",
+    "--json"
+   ]
+  },
+  "standard-init": {
+   "args": [
+    "<name>"
+   ],
+   "flags": [
+    "--domain",
+    "--reference",
+    "--summary",
+    "--project",
+    "--tag",
+    "--paths",
+    "--description"
+   ]
+  },
+  "standard-list": {
+   "fields": [
+    "slug",
+    "title",
+    "domain",
+    "project",
+    "tags",
+    "card_path",
+    "trials_path",
+    "paths",
+    "description"
+   ],
+   "flags": [
+    "--json"
+   ]
+  },
+  "standard-load": {
+   "args": [
+    "[<slug>]"
+   ],
+   "fields": [
+    "slug",
+    "title",
+    "card_path",
+    "chars",
+    "text"
+   ],
+   "flags": [
+    "--project",
+    "--tag",
+    "--max-chars",
+    "--json"
+   ]
+  },
+  "standard-record": {
+   "args": [
+    "<slug>"
+   ],
+   "flags": [
+    "--outcome",
+    "--feedback",
+    "--mode",
+    "--tokens",
+    "--turns",
+    "--diff-note",
+    "--source",
+    "--supersedes",
+    "--promote"
+   ]
+  },
+  "standard-rules": {
+   "flags": [
+    "--project-dir",
+    "--project",
+    "--dry-run",
+    "--exclude",
+    "--format",
+    "--json"
+   ],
+   "formats": [
+    "rules",
+    "agents"
+   ]
+  },
+  "sync": {
+   "flags": [
+    "--force"
+   ]
+  },
+  "tags": {
+   "flags": [
+    "--json"
+   ]
+  },
+  "task-create": {
+   "args": [
+    "<title>"
+   ],
+   "flags": [
+    "--project",
+    "--priority",
+    "--status",
+    "--body"
+   ]
+  },
+  "task-update": {
+   "args": [
+    "<task_ref>"
+   ],
+   "flags": [
+    "--expected-revision",
+    "--status",
+    "--priority",
+    "--title",
+    "--body",
+    "--append"
+   ]
+  }
+ },
+ "contract": 1,
+ "mcp_tools": {
+  "brain_ask": [
+   "context",
+   "question",
+   "trace_id"
+  ],
+  "brain_context": [
+   "all_projects",
+   "limit",
+   "query",
+   "response_format",
+   "tags",
+   "trace_id",
+   "types",
+   "with_links"
+  ],
+  "brain_context_pack": [
+   "all_projects",
+   "budget",
+   "index",
+   "response_format",
+   "skip_sections",
+   "tags",
+   "task",
+   "types"
+  ],
+  "brain_contract": [],
+  "brain_learn": [
+   "allow_similar",
+   "content",
+   "description",
+   "source",
+   "tags",
+   "title",
+   "trace_id"
+  ],
+  "brain_links": [
+   "note",
+   "response_format"
+  ],
+  "brain_note_create": [
+   "allow_similar",
+   "content",
+   "description",
+   "frontmatter",
+   "path"
+  ],
+  "brain_note_edit": [
+   "append",
+   "body",
+   "content",
+   "expected_sha256",
+   "frontmatter",
+   "path",
+   "replace_new",
+   "replace_old"
+  ],
+  "brain_note_read": [
+   "path"
+  ],
+  "brain_receipt": [
+   "description",
+   "event_id",
+   "next_step",
+   "sources",
+   "summary",
+   "trace_id"
+  ],
+  "brain_standard_list": [
+   "response_format"
+  ],
+  "brain_standard_load": [
+   "max_chars",
+   "slug",
+   "tags"
+  ]
+ },
+ "mode_env": {
+  "silent_value": "orchestra",
+  "var": "BRAIN_ELEVEN_MODE"
+ },
+ "standard_card_template_headings": [
+  "Referans",
+  "Teknikler",
+  "Kaçınılacaklar",
+  "Kontrol Listesi",
+  "Doğrulama",
+  "Örnekler",
+  "Araçlar"
+ ],
+ "standard_learned_section": "Öğrenilen Farklar",
+ "trace_env": "ORCHESTRA_TRACE_ID"
+}
