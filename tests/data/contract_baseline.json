@@ -437,12 +437,20 @@
   "project": {
    "args": [
     "<add|liste|arsivle|geri-al>",
-    "[<root>]"
+    "[<root>]",
+    "[<new-root>]"
    ],
    "flags": [
     "--label",
     "--client-project",
     "--ozet"
+   ],
+   "actions": [
+    "add",
+    "liste",
+    "arsivle",
+    "geri-al",
+    "tasi"
    ]
   }
  },

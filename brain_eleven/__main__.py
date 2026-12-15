@@ -116,7 +116,13 @@ def _build_contract_payload() -> dict[str, object]:
             {"name": "doctor", "flags": ["--home", "--fix", "--fix-tags", "--ozet"]},
             {"name": "dream", "args": ["<prepare|apply>", "[<plan.json>]"], "flags": ["--project", "--days", "--budget"]},
             {"name": "rapor", "flags": ["--days", "--ozet"]},
-            {"name": "project", "args": ["<add|liste|arsivle|geri-al>", "[<root>]"], "flags": ["--label", "--client-project", "--ozet"]},
+            {
+                "name": "project",
+                # The first arg string is kept as it was published (the baseline only grows); ``actions`` lists them all.
+                "args": ["<add|liste|arsivle|geri-al>", "[<root>]", "[<new-root>]"],
+                "actions": ["add", "liste", "arsivle", "geri-al", "tasi"],
+                "flags": ["--label", "--client-project", "--ozet"],
+            },
             {"name": "exam", "args": ["<build>"], "flags": ["--dry-run", "--json"]},
             {
                 "name": "embed",
@@ -335,9 +341,10 @@ def main(argv: list[str] | None = None) -> int:
     compact_cmd.add_argument("--max-chars", type=int, default=3000)
     compact_cmd.add_argument("--keep-sections", type=int, default=2)
 
-    proj_cmd = sub.add_parser("project", help="enroll, list, archive or restore project folders for v2 context matching")
-    proj_cmd.add_argument("action", choices=["add", "liste", "arsivle", "geri-al"])
+    proj_cmd = sub.add_parser("project", help="enroll, list, archive, restore or move project folders for v2 context matching")
+    proj_cmd.add_argument("action", choices=["add", "liste", "arsivle", "geri-al", "tasi"])
     proj_cmd.add_argument("root", nargs="?", default=None)
+    proj_cmd.add_argument("new_root", nargs="?", default=None, help="tasi: the folder's new place")
     proj_cmd.add_argument("--ozet", action="store_true", help="liste: short Turkish lines instead of JSON")
     proj_cmd.add_argument("--label", default=None)
     proj_cmd.add_argument("--client-project", action="store_true", help="mark as client project (blocks free: miners)")
@@ -826,18 +833,40 @@ def main(argv: list[str] | None = None) -> int:
                     existing = reg.resolve(args.root) if reg else None
                     if not existing:
                         raise ValueError(f"Project folder is not enrolled: {normalize_registry_root(args.root)}")
-                    if args.action == "arsivle":
-                        entry = reg.set_status(existing["project_id"], "archived")
+                    if args.action == "tasi":
+                        # B48: the folder moved on disk; keep the enrollment (label, id, settings) at the new place.
+                        if not args.new_root:
+                            raise ValueError("project tasi needs the old and the new project folder")
+                        if not Path(args.new_root).expanduser().is_dir():
+                            raise ValueError(f"New project folder is not a directory: {args.new_root}")
+                        entry = reg.relocate(existing["project_id"], args.new_root)
+                        result = {
+                            **entry,
+                            "status": "MOVED",
+                            "project_status": entry.get("status"),
+                            "previous_root": existing.get("root"),
+                        }
                     else:
-                        reg.set_status(existing["project_id"], "active")
-                        entry = reg.set_proactive_capture(existing["project_id"], True)
-                    result = {**entry, "status": "ARCHIVED" if args.action == "arsivle" else "RESTORED", "project_status": entry.get("status")}
+                        if args.new_root:
+                            raise ValueError(f"project {args.action} takes one project folder")
+                        if args.action == "arsivle":
+                            entry = reg.set_status(existing["project_id"], "archived")
+                        else:
+                            reg.set_status(existing["project_id"], "active")
+                            entry = reg.set_proactive_capture(existing["project_id"], True)
+                        result = {
+                            **entry,
+                            "status": "ARCHIVED" if args.action == "arsivle" else "RESTORED",
+                            "project_status": entry.get("status"),
+                        }
             elif args.command == "project":
                 from .projects.registry import ProjectRegistry
                 from .vault import ensure_project_companion_files
 
                 if not args.root:
                     raise ValueError("project add needs the project folder")
+                if args.new_root:
+                    raise ValueError("project add takes one project folder")
                 if not Path(args.root).expanduser().is_dir():
                     raise ValueError(f"Project root is not a directory: {args.root}")
                 if args.label is not None and (
