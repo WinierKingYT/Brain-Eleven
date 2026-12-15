@@ -92,7 +92,8 @@
    "flags": [
     "--home",
     "--fix",
-    "--fix-tags"
+    "--fix-tags",
+    "--ozet"
    ]
   },
   "dream": {
@@ -249,7 +250,8 @@
   },
   "rapor": {
    "flags": [
-    "--days"
+    "--days",
+    "--ozet"
    ]
   },
   "recap": {
