@@ -20,7 +20,7 @@ import unicodedata
 from brain_eleven import __version__
 from brain_eleven.projects.registry import ProjectRegistry
 
-from .frontmatter import parse_note
+from .frontmatter import parse_note, read_note_text
 from .index import index_db_path, sync_vault
 from .paths import VAULT_DIRS, is_v2_vault, state_dir_for_vault, validate_vault_root
 from .search_text import normalize_turkish
@@ -328,7 +328,7 @@ def doctor(
         rel = p.relative_to(vault_root).as_posix()
         if p.is_file():
             try:
-                raw_text = p.read_text(encoding="utf-8-sig")
+                raw_text = read_note_text(p)
                 _, body_text = parse_note(raw_text)
                 if len(body_text) > _COMPANION_MAX_CHARS:
                     oversized_companion.append(rel)

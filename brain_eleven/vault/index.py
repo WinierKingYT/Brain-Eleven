@@ -23,7 +23,7 @@ import unicodedata
 from brain_eleven.runtime.capture_safety import contains_any_secret
 from brain_eleven.runtime.secret_check import contains_secret
 
-from .frontmatter import extract_links, extract_title, first_meaningful_sentence, note_description, parse_note, validate_trace_id
+from .frontmatter import decode_note_bytes, extract_links, extract_title, first_meaningful_sentence, note_description, parse_note, validate_trace_id
 from .paths import is_safe_vault_file, resolve_vault_note, state_dir_for_vault, validate_vault_root
 from .search_text import meaningful_tokens, normalize_turkish, token_matches, tokenize
 
@@ -191,7 +191,7 @@ def _safe_meta(value: str) -> str:
 
 def _build_note_record(rel_path: str, mtime_ns: int, size: int, raw_bytes: bytes) -> tuple[tuple[Any, ...], list[tuple[str, str, str, int]]]:
     sha = hashlib.sha256(raw_bytes).hexdigest()
-    text = raw_bytes.decode("utf-8-sig", errors="replace")
+    text = decode_note_bytes(raw_bytes)
     fm, body = parse_note(text)
     title = extract_title(rel_path, fm, body)
     plain_fm = {k: v for k, v in fm.items() if k not in RELATION_FIELDS}

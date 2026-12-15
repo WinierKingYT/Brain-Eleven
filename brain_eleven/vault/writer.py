@@ -27,7 +27,7 @@ from brain_eleven.runtime.capture_safety import contains_any_secret
 from brain_eleven.runtime.path_safety import is_reparse_or_symlink, replace_with_retry
 from brain_eleven.runtime.secret_check import contains_secret
 
-from .frontmatter import extract_title, parse_note, render_note, validate_description, validate_trace_id
+from .frontmatter import decode_note_bytes, extract_title, parse_note, render_note, validate_description, validate_trace_id
 from .index import _is_similarity_eligible, _norm_rel_fold, find_similar_notes, update_note_in_index
 from .paths import is_safe_vault_file, resolve_vault_note, state_dir_for_vault, validate_vault_root
 
@@ -509,7 +509,7 @@ def note_read(vault: str | Path, rel_path: str | Path) -> dict[str, Any]:
         if not target_path.is_file():
             raise NoteNotFoundError(f"Note not found: {clean_rel}")
         raw_bytes = target_path.read_bytes()
-    content = raw_bytes.decode("utf-8-sig", errors="replace")
+    content = decode_note_bytes(raw_bytes)
     fm, body = parse_note(content)
     return {
         "status": "OK",
@@ -712,7 +712,7 @@ def note_edit(
         if actual_hash != expected_hash.strip():
             raise NoteConflictError(expected_hash.strip(), actual_hash, clean_rel)
 
-        current_text = current_bytes.decode("utf-8-sig", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
+        current_text = decode_note_bytes(current_bytes).replace("\r\n", "\n").replace("\r", "\n")
         orig_fm, orig_body = parse_note(current_text)
 
         if body is not None:
