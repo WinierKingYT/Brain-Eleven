@@ -116,6 +116,7 @@ def _build_contract_payload() -> dict[str, object]:
             {"name": "doctor", "flags": ["--home", "--fix", "--fix-tags"]},
             {"name": "dream", "args": ["<prepare|apply>", "[<plan.json>]"], "flags": ["--project", "--days", "--budget"]},
             {"name": "rapor", "flags": ["--days"]},
+            {"name": "exam", "args": ["<build>"], "flags": ["--dry-run", "--json"]},
             {
                 "name": "embed",
                 "args": ["<enable|disable|status|sync>"],
@@ -496,6 +497,14 @@ def main(argv: list[str] | None = None) -> int:
     da_cmd = dream_sub.add_parser("apply", help="validate and apply a tidy-up plan JSON")
     da_cmd.add_argument("plan_file")
     da_cmd.add_argument("--project", default="")
+
+    exam_cmd = sub.add_parser(
+        "exam", help="build a frozen dev/holdout retrieval exam from real vault questions (writes outside the vault)"
+    )
+    exam_sub = exam_cmd.add_subparsers(dest="exam_action", required=True)
+    eb_cmd = exam_sub.add_parser("build", help="collect Hafıza-Sınavı.md and answered linked questions")
+    eb_cmd.add_argument("--dry-run", action="store_true", help="count only, do not write the exam file")
+    eb_cmd.add_argument("--json", action="store_true")
 
     embed_cmd = sub.add_parser("embed", help="manage optional local Ollama vector embeddings")
     embed_sub = embed_cmd.add_subparsers(dest="embed_action", required=True)
@@ -1042,6 +1051,13 @@ def main(argv: list[str] | None = None) -> int:
                     result = dream_prepare(vault, project=args.project, days=args.days, token_cap=args.budget)
                 else:
                     result = dream_apply(vault, args.plan_file, project=args.project)
+            elif args.command == "exam":
+                from .runtime.exam_build import build_vault_exam, format_exam_build_text
+
+                result = build_vault_exam(vault, write=not args.dry_run)
+                if not args.json:
+                    print(format_exam_build_text(result))
+                    return 0
             elif args.command == "embed":
                 from .vault import disable_embeddings, enable_embeddings, get_embed_status, sync_embeddings
 
