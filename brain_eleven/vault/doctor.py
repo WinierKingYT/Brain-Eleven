@@ -489,3 +489,100 @@ def doctor(
     if tags_fixed is not None:
         result["tags_fixed"] = tags_fixed
     return result
+
+
+_SUMMARY_MAX_STEPS = 5
+
+
+def _quote(path: str) -> str:
+    return f'"{path}"'
+
+
+def format_doctor_summary(result: dict[str, Any]) -> str:
+    """B39: a short Turkish reading of a ``doctor`` result for the owner (status, parts, next steps with commands).
+
+    Pure function over the JSON result; the JSON itself is unchanged. Steps the owner must take come first,
+    upkeep suggestions are only counted (the full list stays in ``doctor``'s JSON).
+    """
+    vault = str((result.get("vault") or {}).get("path") or "")
+    base = f"python -m brain_eleven --vault {_quote(vault)}"
+    ready = result.get("status") == "READY"
+    index = result.get("index") or {}
+    clients = result.get("clients") or {}
+    claude = clients.get("claude") or {}
+    codex = clients.get("codex")
+    skills = result.get("skills") or {}
+    missing_skills = list(skills.get("missing") or [])
+    total_skills = len(skills.get("installed") or []) + len(missing_skills)
+    last_hook = result.get("last_hook") or {}
+    embed = result.get("embeddings") or {}
+    auto = embed.get("auto") or {}
+    data = result.get("data_sufficiency") or {}
+
+    lines = [f"Brain-Eleven {result.get('version', '')}: " + ("hazır." if ready else "dikkat gerekiyor.")]
+    vault_bit = f"Kasa: {vault}"
+    if not (result.get("vault") or {}).get("valid"):
+        vault_bit += " (klasörler eksik)"
+    elif index.get("ok"):
+        vault_bit += f" ({index.get('notes_total', 0)} not)"
+    else:
+        vault_bit += " (dizin kurulamadı)"
+    lines.append(vault_bit)
+    lines.append("Claude hook'ları: " + ("kurulu" if claude.get("configured") else "kurulu değil"))
+    if codex is not None:
+        if not codex.get("configured"):
+            codex_state = "kayıtlı ama dosyada yok"
+        elif not codex.get("last_seen"):
+            codex_state = "kurulu, hiç çalışmadı"
+        else:
+            codex_state = "kurulu, çalışıyor"
+        lines.append(f"Codex hook'ları: {codex_state}")
+    lines.append(f"Beceriler: {total_skills - len(missing_skills)}/{total_skills}")
+    if last_hook.get("status"):
+        hook_state = "hata (" + str(last_hook.get("error") or "?") + ")" if last_hook.get("status") == "ERROR" else "sorunsuz"
+        lines.append(f"Son hook: {hook_state}")
+    else:
+        lines.append("Son hook: henüz çalışmadı")
+    mode = embed.get("mode")
+    if mode == "auto":
+        reason = auto.get("reason")
+        vec = {"ollama_ready": "açık", "model_missing": "model bekliyor", "ollama_unreachable": "Ollama çalışmıyor (isteğe bağlı)"}.get(str(reason), "otomatik")
+    elif embed.get("enabled"):
+        vec = "açık"
+    else:
+        vec = "kapalı"
+    lines.append(f"Vektör arama: {vec}")
+    if data.get("line"):
+        lines.append(f"Ölçüm verisi: {data['line']}")
+
+    steps: list[str] = []
+    if not (result.get("vault") or {}).get("valid"):
+        steps.append(f"Kasa klasörlerini oluştur: python -m brain_eleven init-vault {_quote(vault)}")
+    if not claude.get("configured") or missing_skills:
+        steps.append(f"Kurulumu çalıştır: {base} install")
+    if codex is not None and not codex.get("configured"):
+        steps.append(f"Codex kurulumunu yenile: {base} install --client codex")
+    elif codex is not None and not codex.get("last_seen"):
+        steps.append("Codex'te /hooks ekranında Brain hook'larını güvenilir işaretle.")
+    if last_hook.get("status") == "ERROR":
+        steps.append("Son hook hata verdi: Claude Code'u yeniden başlat; sürerse bu özeti ajana göster.")
+    if not index.get("ok") and (result.get("vault") or {}).get("valid"):
+        steps.append(f"Dizini yeniden kur: {base} sync")
+    if mode == "auto" and auto.get("reason") == "model_missing":
+        steps.append(f"Vektör aramayı aç: ollama pull {embed.get('model') or 'bge-m3'}")
+
+    owner_markers = ("install", "init-vault", "/hooks", "Last hook", "ollama pull", "index sync failed")
+    upkeep = [a for a in (result.get("advice") or []) if not any(m in a for m in owner_markers)]
+
+    if steps:
+        lines.append("")
+        lines.append("Yapılacaklar:")
+        for i, step in enumerate(steps[:_SUMMARY_MAX_STEPS], 1):
+            lines.append(f"{i}. {step}")
+    if upkeep:
+        lines.append("")
+        lines.append(f"Bakım önerisi: {len(upkeep)} (acil değil; ajana `beyin-doktor` de ya da tam liste için {base} doctor).")
+    if not steps and not upkeep:
+        lines.append("")
+        lines.append("Yapılacak bir şey yok.")
+    return "\n".join(lines)
