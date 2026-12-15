@@ -23,6 +23,7 @@ Paket kayıtlarına (PyPI vb.) yayın yapılmaz.
 - Oturum projenin alt klasöründe açılınca (`ai-tv/src`) ya da depo adı kasa klasöründen yalnız ayraçla farklıysa (`11-orchestration` ↔ `11 Orchestration`) proje tanınmıyordu; devir kartı ve proje kuralları gelmiyordu. Artık en yakın üst klasörden (en fazla 6 seviye, ev klasöründe durarak) ve boşluk, `-`, `_`, `.` farkı yok sayılarak bulunuyor; birebir ad eşleşmesi önce geliyor, kayıtlı projeler eskisi gibi.
 - Kasada klasörü olmayan her depo ortak devir kartını ve ortak sıkıştırma yedek kartını paylaşıyordu: A deposunun son isteği B deposunun oturum başında görünüyordu. Artık git deposunun içindeki oturum kendi kartını (`Projeler/<depo>/Last-Session.md`) kullanıyor; ajan bu karta yazınca proje kasada tanınır hâle geliyor. Depo dışındaki klasörler ve kasanın kendisi eskisi gibi ortak kartı kullanıyor.
 - Git worktree'de açılan oturum (ör. `git worktree add ../depo-ozellik` ya da Claude Code'un `.claude/worktrees/` klasörü) artık ana deponun projesini buluyor; kayıtlı projeler kök dışındaki worktree'leri de kapsıyor ve tanınmayan depoda worktree'ler ana deponun devir kartını paylaşıyor. Alt modüller kendi deposu sayılıyor.
+- Codex oturumları oturum madenciliği kuyruğuna hiç girmiyordu (kullanıcı turu sayacı Codex mesajlarını saymıyordu); artık giriyor. Kuyrukta zaten olan oturumda oturum sonu hook'u transkripti yeniden okumuyor (5 MB kayıtta ~18 → ~8 ms).
 
 ### Eklendi
 - Kasa taraması ~8 kat hızlandı (3.000 notta oturum başı `323 → ~45 ms`); sonuç ve bağlantı/junction güvenliği aynı.

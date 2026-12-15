@@ -118,7 +118,8 @@ def _quick_count_user_turns(transcript_path: Path, *, max_bytes: int = 2_000_000
             if read_bytes > max_bytes:
                 break
             s = line.strip()
-            if not s:
+            # Assistant and tool lines (most of the bytes) carry no "user" token; skip decoding them.
+            if not s or ('"user"' not in s and '"user_message"' not in s):
                 continue
             try:
                 obj = json.loads(s)
@@ -127,9 +128,15 @@ def _quick_count_user_turns(transcript_path: Path, *, max_bytes: int = 2_000_000
             if not isinstance(obj, dict):
                 continue
             typ = str(obj.get("type") or "").strip().lower()
-            role = str(obj.get("role") or (obj.get("message") or {}).get("role") or "").strip().lower()
+            msg = obj.get("message")
+            role = str(obj.get("role") or (msg.get("role") if isinstance(msg, dict) else "") or "").strip().lower()
             if typ == "user" or role == "user":
                 count += 1
+            elif typ == "event_msg":
+                # B28: Codex rollout prompt line.
+                payload = obj.get("payload")
+                if isinstance(payload, dict) and payload.get("type") == "user_message":
+                    count += 1
     return count
 
 
@@ -155,6 +162,18 @@ def enqueue_mining_job(
 
     clean_client = _clean_line(client) or "claude"
     t_path = Path(transcript_raw).expanduser()
+    session_hash = hashlib.sha256(f"{clean_client}:{session_id}".encode("utf-8")).hexdigest()[:16]
+    job_id = f"mine-{session_hash}"
+    q_path = _queue_path(vault_root)
+
+    # B28: Stop calls this after every turn; once the session is queued, don't read the transcript again.
+    try:
+        if q_path.is_file() and f'"{job_id}"' in q_path.read_text(encoding="utf-8-sig", errors="replace"):
+            for existing in _read_queue_unlocked(q_path):
+                if existing.get("job_id") == job_id:
+                    return {"status": "ALREADY_QUEUED", "job": existing}
+    except OSError:
+        pass
 
     raw_turns = payload.get("turn_count")
     if isinstance(raw_turns, int) and not isinstance(raw_turns, bool) and raw_turns >= 0:
@@ -165,8 +184,6 @@ def enqueue_mining_job(
     if turn_count < MIN_USER_TURNS:
         return {"status": "SKIPPED", "reason": "too_short", "turn_count": turn_count}
 
-    session_hash = hashlib.sha256(f"{clean_client}:{session_id}".encode("utf-8")).hexdigest()[:16]
-    job_id = f"mine-{session_hash}"
     stamp = now if now is not None else _local_now()
 
     job = {
@@ -182,7 +199,6 @@ def enqueue_mining_job(
         "summary": None,
     }
 
-    q_path = _queue_path(vault_root)
     q_path.parent.mkdir(parents=True, exist_ok=True)
     with file_lock(q_path):
         jobs = _read_queue_unlocked(q_path)
