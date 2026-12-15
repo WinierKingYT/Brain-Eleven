@@ -25,6 +25,8 @@ Obsidian-first **Markdown second brain** for Claude Code and Codex, built strict
 
 ## Quick Start
 
+Türkçe kurulum ve kullanım kılavuzu: [KULLANIM.md](KULLANIM.md).
+
 ```powershell
 # 1. Initialize a v2 vault (or upgrade an existing directory)
 python -m brain_eleven init-vault C:\path\to\Brain-Eleven-Kasa
