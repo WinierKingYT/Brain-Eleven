@@ -117,9 +117,9 @@ def _upkeep_section(vault_root: Path) -> dict[str, Any]:
         dream = {}
     pending = 0
     try:
-        from brain_eleven.vault.mining import _queue_path, _read_queue_unlocked
+        from brain_eleven.vault.mining import _live_pending, _queue_path, _read_queue_unlocked
 
-        pending = sum(1 for j in _read_queue_unlocked(_queue_path(vault_root)) if j.get("status") == "pending")
+        pending = len(_live_pending(_read_queue_unlocked(_queue_path(vault_root))))
     except Exception:
         pending = 0
     return {"dream_last_by_project": dict(sorted(dream.items())), "mining_pending": pending}

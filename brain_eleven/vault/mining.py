@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from contextlib import closing
-from datetime import datetime
+from datetime import datetime, timedelta
 import hashlib
 import json
 import os
@@ -107,6 +107,59 @@ def _write_queue_unlocked(q_path: Path, jobs: list[dict[str, Any]]) -> None:
     _atomic_write_text(q_path, body)
 
 
+# B29: finished jobs only serve de-duplication; transcripts are gone long before this (tahmin: 30 days).
+FINISHED_JOB_KEEP_DAYS = 60
+
+
+def _transcript_alive(job: dict[str, Any]) -> bool:
+    raw = str(job.get("transcript_path") or "").strip()
+    if not raw:
+        return False
+    try:
+        return Path(raw).expanduser().is_file()
+    except OSError:
+        return False
+
+
+def _live_pending(jobs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Pending jobs whose transcript still exists (a deleted transcript can never be mined)."""
+    return [j for j in jobs if j.get("status") == "pending" and _transcript_alive(j)]
+
+
+def _expire_dead_jobs(jobs: list[dict[str, Any]], stamp: datetime) -> int:
+    """Mark pending jobs with a missing transcript as ``expired``; return how many changed."""
+    changed = 0
+    for j in jobs:
+        if j.get("status") == "pending" and not _transcript_alive(j):
+            j["status"] = "expired"
+            j["applied_at"] = stamp.isoformat(timespec="seconds")
+            j["summary"] = "transkript bulunamadı"
+            changed += 1
+    return changed
+
+
+def _prune_finished_jobs(jobs: list[dict[str, Any]], stamp: datetime) -> list[dict[str, Any]]:
+    """Drop done/expired jobs older than ``FINISHED_JOB_KEEP_DAYS``; pending jobs are always kept."""
+    kept: list[dict[str, Any]] = []
+    for j in jobs:
+        if j.get("status") in ("done", "expired"):
+            raw = str(j.get("applied_at") or j.get("ended_at") or "")
+            try:
+                when = datetime.fromisoformat(raw)
+                ref = stamp
+                if when.tzinfo is None and ref.tzinfo is not None:
+                    ref = ref.astimezone().replace(tzinfo=None)
+                elif when.tzinfo is not None and ref.tzinfo is None:
+                    when = when.astimezone().replace(tzinfo=None)
+                age = ref - when
+            except (ValueError, OverflowError, OSError):
+                age = None
+            if age is not None and age > timedelta(days=FINISHED_JOB_KEEP_DAYS):
+                continue
+        kept.append(j)
+    return kept
+
+
 def _quick_count_user_turns(transcript_path: Path, *, max_bytes: int = 2_000_000) -> int:
     if not transcript_path.is_file():
         return 0
@@ -190,7 +243,7 @@ def enqueue_mining_job(
             if existing.get("job_id") == job_id:
                 return {"status": "ALREADY_QUEUED", "job": existing}
         jobs.append(job)
-        _write_queue_unlocked(q_path, jobs)
+        _write_queue_unlocked(q_path, _prune_finished_jobs(jobs, stamp))
 
     return {"status": "QUEUED", "job": job}
 
@@ -578,8 +631,15 @@ def mine_prepare(
 
     vault_root = validate_vault_root(vault)
     q_path = _queue_path(vault_root)
+    stamp = _local_now()
     with file_lock(q_path):
         jobs = _read_queue_unlocked(q_path)
+        # B29: a deleted transcript used to block `--next` forever; retire such jobs and move on.
+        expired_count = _expire_dead_jobs(jobs, stamp)
+        pruned = _prune_finished_jobs(jobs, stamp)
+        if expired_count or len(pruned) != len(jobs):
+            _write_queue_unlocked(q_path, pruned)
+        jobs = pruned
 
     target: dict[str, Any] | None = None
     if job_id:
@@ -589,6 +649,10 @@ def mine_prepare(
                 break
         if target is None:
             raise KeyError(f"Maden işi bulunamadı: {job_id}")
+        if target.get("status") == "expired":
+            raise FileNotFoundError(
+                f"Maden işinin transkripti silinmiş, iş kapatıldı: {job_id}"
+            )
     else:
         for j in jobs:
             if j.get("status") == "pending":
@@ -605,6 +669,7 @@ def mine_prepare(
                 "tool_errors": [],
                 "skipped_entries": 0,
                 "client": clean_client,
+                "expired_count": expired_count,
             }
 
     # G25: Enforce client-project guard BEFORE parsing or returning any extract
@@ -642,6 +707,7 @@ def mine_prepare(
         "changed_files": parsed["changed_files"],
         "tool_errors": parsed["tool_errors"],
         "skipped_entries": parsed["skipped_entries"],
+        "expired_count": expired_count,
     }
 
 
@@ -930,7 +996,7 @@ def mine_report(vault: str | Path, *, last: int = 10) -> dict[str, Any]:
     q_path = _queue_path(vault_root)
     with file_lock(q_path):
         jobs = _read_queue_unlocked(q_path)
-    pending_count = sum(1 for j in jobs if j.get("status") == "pending")
+    pending_count = len(_live_pending(jobs))
 
     db_path = index_db_path(vault_root)
     with closing(_connect(db_path)) as conn:
@@ -1030,7 +1096,7 @@ def session_start_mining_reminder(vault: str | Path, *, now: datetime | None = N
         return None
     with file_lock(q_path):
         jobs = _read_queue_unlocked(q_path)
-    pending = sum(1 for j in jobs if j.get("status") == "pending")
+    pending = len(_live_pending(jobs))
     if pending <= 0:
         return None
 
