@@ -17,6 +17,14 @@ Paket kayıtlarına (PyPI vb.) yayın yapılmaz.
 
 ## [Yayınlanmadı]
 
+## [2.6.0] - 2026-12-15
+
+2.5.0'dan bu yana `v2` dalında birleşen işler (PR #218). Hook çıktı sözleşmesi aynı; fixture, zor ve standart eval sonuçları birebir aynı. İki iş birbirini tamamladığı için üç işi beklemeden kesildi.
+
+### Eklendi
+- `project tasi <eski-klasör> <yeni-klasör>`: taşınan ya da adı değişen proje klasörünün kaydı (ad, kimlik, müşteri işareti) yeni yere geçer.
+- `doctor`: etkin bir kaydın klasörü artık yoksa JSON'da `project_roots_missing` ve öneri; `doctor --ozet` "Yapılacaklar"da `project tasi` ya da `project arsivle` komutunu gösterir.
+
 ## [2.5.0] - 2026-12-15
 
 2.4.1'den bu yana `v2` dalında birleşen işler (PR #216). Hook çıktı sözleşmesi aynı; fixture, zor ve standart eval sonuçları birebir aynı.
