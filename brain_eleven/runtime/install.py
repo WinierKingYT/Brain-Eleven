@@ -17,7 +17,13 @@ from typing import Any
 from brain_eleven import __version__
 from brain_eleven.infrastructure.locking import file_lock
 from brain_eleven.vault.init_vault import init_vault
-from brain_eleven.vault.paths import set_default_vault, state_dir_for_vault, validate_vault_root
+from brain_eleven.vault.paths import (
+    get_default_vault,
+    is_v2_vault,
+    set_default_vault,
+    state_dir_for_vault,
+    validate_vault_root,
+)
 
 EVENTS: tuple[str, ...] = (
     "SessionStart",
@@ -292,6 +298,9 @@ def install(
     legacy = _load_legacy_v15_manifest(home, legacy_manifest)
     legacy_clients = legacy.get("clients") if isinstance(legacy.get("clients"), dict) else {}
 
+    previous_vault, previous_manifest = _previous_install(vault_root) if set_default else (None, {})
+    previous_clients = previous_manifest.get("clients") if isinstance(previous_manifest.get("clients"), dict) else {}
+
     init_vault(vault_root)
     if set_default:
         set_default_vault(vault_root)
@@ -299,6 +308,7 @@ def install(
     state_dir = state_dir_for_vault(vault_root)
     state_dir.mkdir(parents=True, exist_ok=True)
     manifest_path = state_dir / "installation.json"
+    projects_carried = _carry_project_registry(previous_vault, state_dir) if previous_vault is not None else False
 
     # B16: vectors turn themselves on when local Ollama has the model; an earlier choice is kept.
     from brain_eleven.vault.embeddings import ensure_auto_embed_config
@@ -331,6 +341,10 @@ def install(
                     additions[event]["hooks"][0]["async"] = True
             old = manifest["clients"].get(client, {})
             cleaned = remove_owned(before, old)
+            # B53: the hooks of the vault installed before this one (now moved or replaced) go, not stay twice.
+            previous_client = previous_clients.get(client)
+            if isinstance(previous_client, dict):
+                cleaned = remove_owned(cleaned, previous_client)
             legacy_client = legacy_clients.get(client)
             if isinstance(legacy_client, dict):
                 cleaned = remove_owned(cleaned, legacy_client)
@@ -389,6 +403,9 @@ def install(
                 cur_item = (manifest.get("skills") or {}).get(name)
                 if isinstance(cur_item, dict) and isinstance(cur_item.get("sha256"), str):
                     hashes.append(cur_item["sha256"])
+                prev_item = (previous_manifest.get("skills") or {}).get(name)
+                if isinstance(prev_item, dict) and isinstance(prev_item.get("sha256"), str):
+                    hashes.append(prev_item["sha256"])
                 leg_item = legacy_skills.get(name)
                 if isinstance(leg_item, dict) and isinstance(leg_item.get("sha256"), str):
                     hashes.append(leg_item["sha256"])
@@ -430,7 +447,51 @@ def install(
         "skills_skipped_modified": skipped,
         "legacy_v15_commands_removed": sorted(removed_cmds),
         "embeddings": embed_setup,
+        **(
+            {"previous_vault": {"path": str(previous_vault), "projects_carried": projects_carried}}
+            if previous_vault is not None
+            else {}
+        ),
     }
+
+
+def _previous_install(vault_root: Path) -> tuple[Path | None, dict[str, Any]]:
+    """B53: the default vault installed before this one, with its manifest, when it is another folder."""
+    raw = get_default_vault()
+    if not raw:
+        return None, {}
+    try:
+        prev = validate_vault_root(raw)
+    except ValueError:
+        return None, {}
+    same = os.path.normcase(str(prev.resolve(strict=False))) == os.path.normcase(str(vault_root.resolve(strict=False)))
+    if same:
+        return None, {}
+    try:
+        manifest = _read_json(state_dir_for_vault(prev) / "installation.json", {})
+    except (OSError, ValueError):
+        return None, {}
+    if not isinstance(manifest, dict) or not (manifest.get("clients") or manifest.get("skills")):
+        return None, {}
+    return prev, manifest
+
+
+def _carry_project_registry(previous_vault: Path, state_dir: Path) -> bool:
+    """B53: a moved vault keeps its enrolled projects; a second vault that still exists does not inherit them."""
+    if is_v2_vault(previous_vault):
+        return False
+    source = state_dir_for_vault(previous_vault) / "project-registry.json"
+    target = state_dir / "project-registry.json"
+    if not source.is_file() or target.exists():
+        return False
+    try:
+        data = _read_json(source, {})
+    except (OSError, ValueError):
+        return False
+    if not isinstance(data, dict) or not data.get("projects"):
+        return False
+    _write_json(target, data)
+    return True
 
 
 def uninstall(vault: str | Path, *, home: str | Path | None = None) -> dict[str, Any]:
