@@ -64,3 +64,31 @@ def test_all_projects_server_may_change_project(vault):
     res = _edit(server, vault, "Projeler/Alpha/Not.md", frontmatter={"project": "Beta"})
     assert res["status"] == "UPDATED"
     assert note_read(vault, "Projeler/Alpha/Not.md")["frontmatter"]["project"] == "Beta"
+
+
+def test_context_pack_cannot_widen_or_switch_scope_and_skips_other_and_private_notes(vault):
+    note_create(vault, "Projeler/Beta/Gizli.md", "# Gizli\n\nbeta ortakkelime\n", frontmatter={"title": "Gizli", "project": "Beta", "type": "note"})
+    note_create(vault, "Bilgi/Kavramlar/Ozel.md", "# Ozel\n\nortakkelime özel\n", frontmatter={"title": "Ozel", "type": "note", "visibility": "private"})
+    note_create(vault, "Projeler/Alpha/Ortak.md", "# Ortak\n\nalpha ortakkelime\n", frontmatter={"title": "Ortak", "project": "Alpha", "type": "note"})
+    server = BrainMcpServer(vault, project="Alpha", client="t")
+    with pytest.raises(PermissionError, match="all_projects"):
+        server._call_tool("brain_context_pack", {"task": "ortakkelime", "all_projects": True})
+    with pytest.raises(PermissionError, match="switch"):
+        server._call_tool("brain_context_pack", {"task": "ortakkelime", "project": "Beta"})
+    pack = server._call_tool("brain_context_pack", {"task": "ortakkelime", "project": "alpha"})
+    paths = [item["rel_path"] for sec in pack["sections"] for item in sec["items"]]
+    assert "Projeler/Alpha/Ortak.md" in paths
+    assert "Projeler/Beta/Gizli.md" not in paths and "Bilgi/Kavramlar/Ozel.md" not in paths
+    ctx = server._call_tool("brain_context", {"query": "ortakkelime"})
+    hit_paths = [h["rel_path"] for h in ctx["hits"]]
+    assert "Projeler/Alpha/Ortak.md" in hit_paths
+    assert "Projeler/Beta/Gizli.md" not in hit_paths and "Bilgi/Kavramlar/Ozel.md" not in hit_paths
+
+
+def test_global_server_cannot_read_or_edit_project_notes(vault):
+    server = BrainMcpServer(vault, project=None, client="t", cwd=str(vault.parent))
+    assert server.project is None
+    with pytest.raises(PermissionError, match="outside server project scope"):
+        server._call_tool("brain_note_read", {"path": "Projeler/Alpha/Not.md"})
+    with pytest.raises(PermissionError):
+        _edit(server, vault, "Bilgi/Kavramlar/Genel.md", frontmatter={"project": "Alpha"})
