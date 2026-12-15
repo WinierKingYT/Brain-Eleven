@@ -17,6 +17,15 @@ Paket kayıtlarına (PyPI vb.) yayın yapılmaz.
 
 ## [Yayınlanmadı]
 
+## [2.4.0] - 2026-12-15
+
+2.3.2'den bu yana `v2` dalında birleşen işler (PR #208–#210). Kullanım kolaylığı sürümü. Hook çıktı sözleşmesi aynı; fixture, zor ve standart eval sonuçları birebir aynı. Arama ayarlarını gerçek notlarla yeniden ölçmek (önceki planda 2.4.0) gerçek kullanım verisi birikince sonraki bir sürümde yapılacak.
+
+### Eklendi
+- `doctor --ozet`: JSON yerine kısa Türkçe durum özeti; ilk satır hazır mı, sonra kasa, hook'lar, beceriler, vektör arama ve ölçüm verisi, ardından sahibin yapacağı adımlar komutlarıyla. JSON ve çıkış kodu aynı.
+- `kur.ps1 -Codex`: Claude ve Codex hook'larını birlikte kurar. Betik artık `doctor --ozet` özetiyle bitiyor; "dikkat gerekiyor" durumu (ör. Codex `/hooks` onayı bekliyor) kurulum hatası sayılmıyor.
+- `rapor --ozet`: haftalık Türkçe rapor sayfasını JSON yerine düz metin olarak basar.
+
 ## [2.3.2] - 2026-12-15
 
 2.3.1'den bu yana `v2` dalında birleşen işler (PR #206). Hook çıktı sözleşmesi aynı; fixture, zor ve standart eval sonuçları birebir aynı.
