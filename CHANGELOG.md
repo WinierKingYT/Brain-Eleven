@@ -17,6 +17,10 @@ Paket kayıtlarına (PyPI vb.) yayın yapılmaz.
 
 ## [Yayınlanmadı]
 
+## [2.2.0] - 2026-12-15
+
+2.1.0'dan bu yana `v2` dalında birleşen işler (PR #180–#196). Hook çıktı sözleşmesi (TA G3 sözleşme testi ve kartın dört başlığı) aynı.
+
 ### Düzeltildi
 - Sıkıştırma (PreCompact) yedek kartı gerçek kullanımda hep boştu: Claude Code ve Codex özet göndermiyor. Kart artık transkriptin sonundan son istekleri ve düzenlenen dosya adlarını alıyor (gizli anahtarlar, araç çıktıları ve tam yollar hariç).
 - Windows'ta iki oturum aynı nota (ör. günlük not) aynı anda yazınca yazım `Access is denied` ile kaybolabiliyordu; kısa paylaşım hatası artık en fazla 2 sn beklenip yeniden deneniyor. Sürekli okuyup yazan bir süreç not kilidini öbürüne hiç bırakmayabiliyordu; bekleyen süreç artık sırasını alıyor.
