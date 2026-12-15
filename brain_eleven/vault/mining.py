@@ -111,6 +111,15 @@ def _write_queue_unlocked(q_path: Path, jobs: list[dict[str, Any]]) -> None:
 FINISHED_JOB_KEEP_DAYS = 60
 
 
+def _drop_extracts(vault_root: Path, job_ids: set[str]) -> None:
+    """B31: the cached extract is a scrubbed copy of the conversation; keep it only while the job is open."""
+    for jid in job_ids:
+        try:
+            _extract_cache_path(vault_root, jid).unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
 def _transcript_alive(job: dict[str, Any]) -> bool:
     raw = str(job.get("transcript_path") or "").strip()
     if not raw:
@@ -259,7 +268,9 @@ def enqueue_mining_job(
             if existing.get("job_id") == job_id:
                 return {"status": "ALREADY_QUEUED", "job": existing}
         jobs.append(job)
-        _write_queue_unlocked(q_path, _prune_finished_jobs(jobs, stamp))
+        kept = _prune_finished_jobs(jobs, stamp)
+        _write_queue_unlocked(q_path, kept)
+    _drop_extracts(vault_root, {str(j["job_id"]) for j in jobs} - {str(j["job_id"]) for j in kept})
 
     return {"status": "QUEUED", "job": job}
 
@@ -655,7 +666,12 @@ def mine_prepare(
         pruned = _prune_finished_jobs(jobs, stamp)
         if expired_count or len(pruned) != len(jobs):
             _write_queue_unlocked(q_path, pruned)
-        jobs = pruned
+    kept_ids = {str(j["job_id"]) for j in pruned}
+    _drop_extracts(
+        vault_root,
+        {str(j["job_id"]) for j in jobs if j["job_id"] not in kept_ids or j.get("status") == "expired"},
+    )
+    jobs = pruned
 
     target: dict[str, Any] | None = None
     if job_id:
@@ -931,6 +947,7 @@ def mine_apply(
                 j["applied_at"] = stamp.isoformat(timespec="seconds")
                 j["summary"] = summary_text
         _write_queue_unlocked(q_path, jobs_now)
+    _drop_extracts(vault_root, {job_id})
 
     daily_rel = "skipped"
     if created or updated or questions or candidates:

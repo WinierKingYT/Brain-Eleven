@@ -24,6 +24,7 @@ Paket kayıtlarına (PyPI vb.) yayın yapılmaz.
 - Kasada klasörü olmayan her depo ortak devir kartını ve ortak sıkıştırma yedek kartını paylaşıyordu: A deposunun son isteği B deposunun oturum başında görünüyordu. Artık git deposunun içindeki oturum kendi kartını (`Projeler/<depo>/Last-Session.md`) kullanıyor; ajan bu karta yazınca proje kasada tanınır hâle geliyor. Depo dışındaki klasörler ve kasanın kendisi eskisi gibi ortak kartı kullanıyor.
 - Git worktree'de açılan oturum (ör. `git worktree add ../depo-ozellik` ya da Claude Code'un `.claude/worktrees/` klasörü) artık ana deponun projesini buluyor; kayıtlı projeler kök dışındaki worktree'leri de kapsıyor ve tanınmayan depoda worktree'ler ana deponun devir kartını paylaşıyor. Alt modüller kendi deposu sayılıyor.
 - Transkripti silinmiş bir oturum madencilik kuyruğunu tıkıyordu: `mine prepare --next` her seferinde hata veriyor, arkadaki işlere ulaşılamıyordu. Böyle işler artık kapatılıp atlanıyor; hatırlatma ve raporlar yalnız madenlenebilir işleri sayıyor, eski biten işler kuyruktan temizleniyor.
+- Durum klasörü birikmiyor: `recall-probe` oturum dosyalarını gerçekten siliyor, madencilik özet önbelleği iş kapanınca siliniyor, 30 gündür kullanılmayan oturum durum dosyaları günde bir temizleniyor.
 - Codex oturumları oturum madenciliği kuyruğuna hiç girmiyordu (kullanıcı turu sayacı Codex mesajlarını saymıyordu); artık giriyor. Kuyrukta zaten olan oturumda oturum sonu hook'u transkripti yeniden okumuyor (5 MB kayıtta ~18 → ~8 ms).
 
 ### Eklendi
