@@ -210,6 +210,18 @@ def _count_without_description(db_path: Path) -> int:
         return 0
 
 
+def _data_sufficiency_safe(vault_root: Path, index_ok: bool) -> dict[str, Any]:
+    """B35: real-data gate for re-measuring search; informational, never changes READY."""
+    if not index_ok:
+        return {}
+    try:
+        from brain_eleven.runtime.data_gate import data_sufficiency
+
+        return data_sufficiency(vault_root, synced=True)
+    except Exception:
+        return {}
+
+
 def doctor(
     vault: str | Path,
     *,
@@ -470,6 +482,7 @@ def doctor(
         },
         "advice": advice,
         "standard_usage": _standard_usage_safe(vault_root),
+        "data_sufficiency": _data_sufficiency_safe(vault_root, index_ok),
     }
     if maps_regenerated is not None:
         result["maps_regenerated"] = maps_regenerated
