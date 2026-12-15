@@ -108,6 +108,32 @@ def record_hook_event(
         return False
 
 
+def record_note_usage(
+    vault: str | Path, *, client: str, given: int, read: int, cited: int, now: datetime | None = None
+) -> bool:
+    """B33: one ``NoteUsage`` row of counts (no paths); never raises."""
+    try:
+        row = {
+            "ts": (now or datetime.now(timezone.utc)).isoformat(timespec="seconds"),
+            "client": str(client or "claude")[:20],
+            "event": "NoteUsage",
+            "given": int(given),
+            "read": int(read),
+            "cited": int(cited),
+        }
+        path = events_path(vault)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with open(path, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(row, ensure_ascii=False) + "\n")
+        try:
+            _rotate_if_needed(path)
+        except Exception:
+            pass
+        return True
+    except Exception:
+        return False
+
+
 def read_hook_events(vault: str | Path) -> list[dict[str, Any]]:
     path = events_path(vault)
     if not path.is_file():
