@@ -43,7 +43,7 @@ def _hook_section(rows: list[dict[str, Any]], cutoff: datetime) -> dict[str, Any
     clients: Counter[str] = Counter()
     for row in rows:
         ts = _parse_ts(row.get("ts"))
-        if ts is None or ts < cutoff:
+        if ts is None or ts < cutoff or row.get("event") == "NoteUsage":
             continue
         by_event[str(row.get("event") or "?")].append(row)
         clients[str(row.get("client") or "?")] += 1
@@ -137,10 +137,19 @@ def weekly_report(vault: str | Path, *, days: int = 7, now: datetime | None = No
     except Exception:
         pass
     usage = usage_summary(vault_root, days=days, now=stamp)
+    events = read_hook_events(vault_root)
+    from brain_eleven.vault.note_usage import usage_summary as note_usage_summary
+
+    note_rows = []
+    for row in events:
+        ts = _parse_ts(row.get("ts")) if row.get("event") == "NoteUsage" else None
+        if ts is not None and ts >= cutoff:
+            note_rows.append(row)
     return {
         "days": days,
         "generated_at": stamp.isoformat(timespec="seconds"),
-        "hooks": _hook_section(read_hook_events(vault_root), cutoff),
+        "hooks": _hook_section(events, cutoff),
+        "note_usage": note_usage_summary(note_rows),
         "standards": {"events_total": usage["events_total"], "lines": usage["lines"]},
         "notes": _notes_section(vault_root, cutoff),
         "upkeep": _upkeep_section(vault_root),
@@ -174,6 +183,12 @@ def format_weekly_report(data: dict[str, Any]) -> str:
         if e["errors"]:
             line += f", {e['errors']} hata"
         lines.append(line)
+    nu = data.get("note_usage") or {}
+    if nu.get("given"):
+        lines.append(
+            f"- Mesajda verilen not: {nu['given']}, sonra okunan {nu['read']}, yanıtta anılan {nu['cited']} "
+            f"(kullanılan %{round(nu['used_rate'] * 100)}; alt sınır)"
+        )
     if hooks["clients"]:
         lines.append("- İstemci: " + ", ".join(f"{k} {v}" for k, v in hooks["clients"].items()))
     lines += ["", "## Standartlar"]
