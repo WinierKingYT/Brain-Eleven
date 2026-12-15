@@ -664,17 +664,36 @@ def run_retrieval_eval(
         if not vault:
             raise ValueError("--vault is required when --set includes 'vault'")
         v_root = validate_vault_root(vault)
-        parsed = parse_owner_exam_note(v_root, rel_path=owner_note_rel)
-        res_vault = evaluate_vault_cases(v_root, parsed["cases"], stale_count=len(parsed["stale_cases"]))
-        sets_out["vault"] = {
-            "vault": res_vault["vault"],
-            "exam_note": parsed["path"],
-            "exam_exists": parsed["exists"],
-            "stale_cases": parsed["stale_cases"],
-            "context": _strip_case_details(res_vault["context"]),
-            "hook": _strip_case_details(res_vault["hook"]),
-            "pack": _strip_case_details(res_vault["pack"]),
-        }
+        from brain_eleven.runtime.exam_build import built_exam_path, load_built_exam, split_live_and_stale
+
+        built = load_built_exam(v_root) if owner_note_rel == OWNER_EXAM_REL_PATH else None
+        if built is not None:
+            # B32: a frozen exam from `exam build` keeps before/after runs on the same questions.
+            live_cases, missing = split_live_and_stale(v_root, built["cases"])
+            res_vault = evaluate_vault_cases(v_root, live_cases, stale_count=len(missing))
+            sets_out["vault"] = {
+                "vault": res_vault["vault"],
+                "exam_source": "built",
+                "exam_file": str(built_exam_path(v_root)),
+                "built_at": built.get("built_at"),
+                "stale_cases": missing,
+                "context": _strip_case_details(res_vault["context"]),
+                "hook": _strip_case_details(res_vault["hook"]),
+                "pack": _strip_case_details(res_vault["pack"]),
+                "by_split": _summarize_by_split(res_vault),
+            }
+        else:
+            parsed = parse_owner_exam_note(v_root, rel_path=owner_note_rel)
+            res_vault = evaluate_vault_cases(v_root, parsed["cases"], stale_count=len(parsed["stale_cases"]))
+            sets_out["vault"] = {
+                "vault": res_vault["vault"],
+                "exam_note": parsed["path"],
+                "exam_exists": parsed["exists"],
+                "stale_cases": parsed["stale_cases"],
+                "context": _strip_case_details(res_vault["context"]),
+                "hook": _strip_case_details(res_vault["hook"]),
+                "pack": _strip_case_details(res_vault["pack"]),
+            }
         state_target = v_root
 
     if vault:
@@ -742,7 +761,10 @@ def format_retrieval_eval_text(result: dict[str, Any]) -> str:
         lines.append(f"\n[{sname}]{tag} {sdata.get('vault')}")
         if sname == "vault":
             stale = sdata.get("stale_cases") or []
-            lines.append(f"  exam: {sdata.get('exam_note')} (exists={sdata.get('exam_exists')}, stale={len(stale)})")
+            if sdata.get("exam_source") == "built":
+                lines.append(f"  exam: built {sdata.get('built_at')} (stale={len(stale)}) {sdata.get('exam_file')}")
+            else:
+                lines.append(f"  exam: {sdata.get('exam_note')} (exists={sdata.get('exam_exists')}, stale={len(stale)})")
         for door in ("context", "hook", "pack"):
             m = sdata.get(door) or {}
             if not m:
