@@ -48,7 +48,7 @@ When running skills from outside the Brain-Eleven repo, install editable once (`
 - **Tasks & records:** `task-create`, `task-update --expected-revision <n>`, `receipt`, `learn [--domain --review-at]`, `stale`, `ask`/`questions`, `recap`, `yakala`, `companion-compact`
 - **Standards:** `standard-init`, `standard-list`, `standard-load`, `standard-rules`, `standard-record`
 - **Upkeep:** `mine` (session mining), `compile-candidates`/`compile-prepare`/`compile-apply`, `dream prepare/apply` (weekly tidy), `rapor [--days 7]` (weekly hook and note report)
-- **Search quality & extras:** `eval-retrieval --set fixture|hard|standard`, `embed enable --auto` (optional local Ollama vectors; `install` turns auto mode on and SessionStart keeps vectors current in the background), `mcp` / `mcp-config` (stdlib MCP server)
+- **Search quality & extras:** `eval-retrieval --set fixture|hard|standard|vault`, `exam build` (freezes real questions from `Hafıza-Sınavı.md` and answered `Açık-Sorular` into a dev/holdout exam outside the vault; `--set vault` then uses it), `embed enable --auto` (optional local Ollama vectors; `install` turns auto mode on and SessionStart keeps vectors current in the background), `mcp` / `mcp-config` (stdlib MCP server)
 - **Installation & health:** `install [--client codex]`, `uninstall`, `doctor`, `recall-probe`, `measure`, `project add`, `contract --json`
 
 ## Skills Installed (`~/.claude/skills/`)
