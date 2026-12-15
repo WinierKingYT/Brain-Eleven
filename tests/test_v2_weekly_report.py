@@ -56,8 +56,8 @@ def test_dispatch_hook_logs_counts_without_prompt_text(tmp_path):
 
 def test_hook_event_log_rotates_and_fails_open(tmp_path, monkeypatch):
     vault = _vault(tmp_path)
-    monkeypatch.setattr(he, "MAX_EVENT_LINES", 10)
-    monkeypatch.setattr(he, "_ROTATE_CHECK_BYTES", 1)
+    monkeypatch.setattr(he, "_ROTATE_CHECK_BYTES", 1500)
+    monkeypatch.setattr(he, "_ROTATE_KEEP_BYTES", 700)
     for _ in range(25):
         assert he.record_hook_event(vault, client="claude", event="Stop", status="OK", latency_ms=1.0, result={})
     assert len(he.read_hook_events(vault)) <= 10
