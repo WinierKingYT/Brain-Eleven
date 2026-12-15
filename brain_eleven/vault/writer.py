@@ -752,7 +752,11 @@ def note_edit(
                 updated_text = render_note(merged, parsed_body)
         elif append is not None:
             sep = "" if (not current_text or current_text.endswith("\n")) else "\n"
-            updated_text = _normalize_text(current_text + sep + append.replace("\r\n", "\n").lstrip("\n"))
+            added = append.replace("\r\n", "\n").lstrip("\n")
+            # B42: a new section (heading) starts after a blank line, not glued to the last paragraph.
+            if re.match(r"#{1,6}[ \t]", added) and current_text.strip() and not (current_text + sep).endswith("\n\n"):
+                sep += "\n"
+            updated_text = _normalize_text(current_text + sep + added)
             if eff_updates is not None:
                 fm, parsed_body = parse_note(updated_text)
                 merged = dict(fm)
