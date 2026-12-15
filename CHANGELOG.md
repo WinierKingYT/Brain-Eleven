@@ -17,6 +17,20 @@ Paket kayıtlarına (PyPI vb.) yayın yapılmaz.
 
 ## [Yayınlanmadı]
 
+## [2.4.1] - 2026-12-15
+
+2.4.0'dan bu yana `v2` dalında birleşen işler (PR #212–#214). Hook çıktı sözleşmesi aynı; fixture, zor ve standart eval sonuçları birebir aynı.
+
+### Düzeltildi
+- Projeye kilitli MCP sunucusunda `brain_note_edit` bir notu başka projenin kapsamına taşıyabiliyordu (frontmatter güncellemesi, tam içerik ya da metin değiştirme ile `project:` alanını değiştirerek). Artık bu düzenleme reddediliyor ve dosyaya dokunulmuyor; oluşturmadaki kuralın aynısı.
+- Bir nota başlıkla başlayan bölüm eklenince (`learn` ile aynı başlığa yeni öğrenim, madenin `## Ek Kanıt` eklemesi) başlık önceki paragrafa yapışıyordu; artık önünde boş satır var.
+
+### Belgeler
+- Türkçe kurulum ve kullanım kılavuzu: `KULLANIM.md`.
+
+### Test
+- `learn`'ün var olan nota ekleme yolu ve MCP kapsam bekçileri (`brain_context_pack` genişletme/proje değiştirme, başka proje ve gizli notların bağlama girmemesi) artık testli.
+
 ## [2.4.0] - 2026-12-15
 
 2.3.2'den bu yana `v2` dalında birleşen işler (PR #208–#210). Kullanım kolaylığı sürümü. Hook çıktı sözleşmesi aynı; fixture, zor ve standart eval sonuçları birebir aynı. Arama ayarlarını gerçek notlarla yeniden ölçmek (önceki planda 2.4.0) gerçek kullanım verisi birikince sonraki bir sürümde yapılacak.
