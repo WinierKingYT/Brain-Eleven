@@ -555,19 +555,23 @@ def session_start_dream_reminder(
     if last is not None and (stamp - last).days < DREAM_REMIND_DAYS:
         return None
     if last is None:
-        # Only nag vaults that actually have something to tidy: at least one decision/learning note.
+        # Only nag vaults that actually have something to tidy: a decision/learning note at least
+        # DREAM_REMIND_DAYS old, so a vault set up today is not told it is overdue.
         db_path = index_db_path(vault_root)
         if not db_path.is_file():
             return None
         try:
             with closing(_connect(db_path)) as conn:
                 found = conn.execute(
-                    "SELECT 1 FROM notes WHERE LOWER(COALESCE(note_type,'')) IN ('decision','karar','learning','lesson','mistake') LIMIT 1"
+                    "SELECT MIN(updated_at) FROM notes WHERE LOWER(COALESCE(note_type,'')) IN ('decision','karar','learning','lesson','mistake')"
                 ).fetchone()
         except Exception:
             return None
-        if not found:
+        oldest = _parse_dt(found[0]) if found else None
+        if oldest is None or (stamp - oldest.replace(tzinfo=None)).days < DREAM_REMIND_DAYS:
             return None
     state["reminded_on"] = today
     _write_state(vault_root, state)
-    return "Toparlama 7 gündür yapılmadı: `beyin-toparla`"
+    if last is None:
+        return "Toparlama henüz hiç yapılmadı: `beyin-toparla`"
+    return f"Toparlama {(stamp - last).days} gündür yapılmadı: `beyin-toparla`"

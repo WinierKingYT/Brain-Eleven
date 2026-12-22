@@ -16,6 +16,8 @@ from brain_eleven.vault.hooks import dispatch_hook  # noqa: E402
 from brain_eleven.vault.paths import state_dir_for_vault  # noqa: E402
 
 SKILL_EVENTS = ("PostToolUse", "UserPromptExpansion")
+# Pasted logs and long tool results must not switch the hook off; this only stops a runaway input.
+MAX_HOOK_INPUT_BYTES = 8 * 1024 * 1024
 ALL_EVENTS = (
     "SessionStart",
     "UserPromptSubmit",
@@ -52,8 +54,8 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     try:
-        raw = sys.stdin.buffer.read(65537)
-        if len(raw) > 65536:
+        raw = sys.stdin.buffer.read(MAX_HOOK_INPUT_BYTES + 1)
+        if len(raw) > MAX_HOOK_INPUT_BYTES:
             raise ValueError("Hook input too large")
         payload = json.loads(raw)
         if not isinstance(payload, dict):

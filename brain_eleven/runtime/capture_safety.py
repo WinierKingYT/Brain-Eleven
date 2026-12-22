@@ -44,7 +44,8 @@ _API_KEY = re.compile(
     r"(?:"
     r"gh[pousr]_[A-Za-z0-9_]{20,}|"
     r"github_pat_[A-Za-z0-9_]{20,}|"
-    r"sk-(?:proj-)?[A-Za-z0-9_-]{20,}|"
+    # Not inside a word: "task-..." / "risk-..." note slugs are not keys.
+    r"(?<![A-Za-z0-9])sk-(?:proj-)?[A-Za-z0-9_-]{20,}|"
     r"sk_(?:live|test)_[A-Za-z0-9]{16,}|"
     r"AKIA[0-9A-Z]{16}"
     r")"
