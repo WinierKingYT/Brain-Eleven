@@ -83,8 +83,8 @@ def _scan_note_quality(vault_root: Path, db_path: Path) -> dict[str, Any]:
 
     for lrow in link_rows:
         src_rel = lrow["src_rel"]
-        if unicodedata.normalize("NFC", src_rel).casefold().startswith("arşiv/"):
-            continue
+        if unicodedata.normalize("NFC", src_rel).casefold().startswith(("arşiv/", "günlük/")):
+            continue  # archives and the daily log may name notes that are gone
         item = {"source": src_rel, "target": lrow["target_raw"], "kind": lrow["kind"]}
         if lrow["status"] == "ambiguous":
             ambiguous_links.append(item)

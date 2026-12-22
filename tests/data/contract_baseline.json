@@ -220,6 +220,15 @@
     "--dayanir"
    ]
   },
+  "note-delete": {
+   "args": [
+    "<path>"
+   ],
+   "flags": [
+    "--expected-hash",
+    "--reason"
+   ]
+  },
   "note-edit": {
    "args": [
     "<path>"
@@ -234,9 +243,44 @@
     "--frontmatter"
    ]
   },
+  "note-history": {
+   "args": [
+    "[<path>]"
+   ],
+   "flags": [
+    "--show"
+   ]
+  },
   "note-read": {
    "args": [
     "<path>"
+   ]
+  },
+  "note-restore": {
+   "args": [
+    "<path>"
+   ],
+   "flags": [
+    "--version"
+   ]
+  },
+  "project": {
+   "args": [
+    "<add|liste|arsivle|geri-al>",
+    "[<root>]",
+    "[<new-root>]"
+   ],
+   "flags": [
+    "--label",
+    "--client-project",
+    "--ozet"
+   ],
+   "actions": [
+    "add",
+    "liste",
+    "arsivle",
+    "geri-al",
+    "tasi"
    ]
   },
   "questions": {
@@ -433,25 +477,6 @@
     "--body",
     "--append"
    ]
-  },
-  "project": {
-   "args": [
-    "<add|liste|arsivle|geri-al>",
-    "[<root>]",
-    "[<new-root>]"
-   ],
-   "flags": [
-    "--label",
-    "--client-project",
-    "--ozet"
-   ],
-   "actions": [
-    "add",
-    "liste",
-    "arsivle",
-    "geri-al",
-    "tasi"
-   ]
   }
  },
  "contract": 1,
@@ -502,6 +527,11 @@
    "frontmatter",
    "path"
   ],
+  "brain_note_delete": [
+   "expected_sha256",
+   "path",
+   "reason"
+  ],
   "brain_note_edit": [
    "append",
    "body",
@@ -512,8 +542,16 @@
    "replace_new",
    "replace_old"
   ],
+  "brain_note_history": [
+   "path",
+   "version"
+  ],
   "brain_note_read": [
    "path"
+  ],
+  "brain_note_restore": [
+   "path",
+   "version"
   ],
   "brain_receipt": [
    "description",

@@ -95,6 +95,9 @@ def _build_contract_payload() -> dict[str, object]:
                 "args": ["<path>"],
                 "flags": ["--expected-hash", "--content", "--body", "--append", "--replace-old", "--replace-new", "--frontmatter"],
             },
+            {"name": "note-delete", "args": ["<path>"], "flags": ["--expected-hash", "--reason"]},
+            {"name": "note-history", "args": ["[<path>]"], "flags": ["--show"]},
+            {"name": "note-restore", "args": ["<path>"], "flags": ["--version"]},
             {"name": "task-create", "args": ["<title>"], "flags": ["--project", "--priority", "--status", "--body"]},
             {"name": "task-update", "args": ["<task_ref>"], "flags": ["--expected-revision", "--status", "--priority", "--title", "--body", "--append"]},
             {"name": "learn", "args": ["<title>", "<content>"], "flags": ["--project", "--tag", "--source", "--trace-id", "--new", "--domain", "--review-at", "--description", "--yerine", "--dayanir"]},
@@ -285,6 +288,19 @@ def main(argv: list[str] | None = None) -> int:
     ne_cmd.add_argument("--replace-old", default=None)
     ne_cmd.add_argument("--replace-new", default=None)
     ne_cmd.add_argument("--frontmatter", default=None, help="JSON object updates")
+
+    nd_cmd = sub.add_parser("note-delete", help="delete a vault note; note-restore brings it back")
+    nd_cmd.add_argument("path")
+    nd_cmd.add_argument("--expected-hash", required=True)
+    nd_cmd.add_argument("--reason", required=True, help="why the note is removed (shown in Günlük/)")
+
+    nh_cmd = sub.add_parser("note-history", help="list a note's saved versions; without a path, list deleted notes")
+    nh_cmd.add_argument("path", nargs="?", default=None)
+    nh_cmd.add_argument("--show", default=None, metavar="VERSION", help="print that version's content")
+
+    nrs_cmd = sub.add_parser("note-restore", help="bring back a saved version (default: the newest)")
+    nrs_cmd.add_argument("path")
+    nrs_cmd.add_argument("--version", default=None)
 
     tc_cmd = sub.add_parser("task-create", help="create a Markdown task under Görevler/")
     tc_cmd.add_argument("title")
@@ -721,6 +737,23 @@ def main(argv: list[str] | None = None) -> int:
                     replace_new=args.replace_new,
                     frontmatter_updates=fm_updates,
                 )
+            elif args.command == "note-delete":
+                from .vault import note_delete
+
+                result = note_delete(vault, args.path, expected_hash=args.expected_hash, reason=args.reason)
+            elif args.command == "note-history":
+                from .vault import deleted_notes, note_history, note_version_read
+
+                if args.show and not args.path:
+                    raise ValueError("--show needs a note path")
+                if args.show:
+                    result = note_version_read(vault, args.path, args.show)
+                else:
+                    result = note_history(vault, args.path) if args.path else deleted_notes(vault)
+            elif args.command == "note-restore":
+                from .vault import note_restore
+
+                result = note_restore(vault, args.path, args.version)
             elif args.command == "task-create":
                 from .vault import task_create
 

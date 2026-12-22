@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -309,6 +310,7 @@ def install(
     state_dir.mkdir(parents=True, exist_ok=True)
     manifest_path = state_dir / "installation.json"
     projects_carried = _carry_project_registry(previous_vault, state_dir) if previous_vault is not None else False
+    history_carried = _carry_note_history(previous_vault, state_dir) if previous_vault is not None else False
 
     # B16: vectors turn themselves on when local Ollama has the model; an earlier choice is kept.
     from brain_eleven.vault.embeddings import ensure_auto_embed_config
@@ -448,7 +450,11 @@ def install(
         "legacy_v15_commands_removed": sorted(removed_cmds),
         "embeddings": embed_setup,
         **(
-            {"previous_vault": {"path": str(previous_vault), "projects_carried": projects_carried}}
+            {"previous_vault": {
+                "path": str(previous_vault),
+                "projects_carried": projects_carried,
+                **({"history_carried": True} if history_carried else {}),
+            }}
             if previous_vault is not None
             else {}
         ),
@@ -474,6 +480,27 @@ def _previous_install(vault_root: Path) -> tuple[Path | None, dict[str, Any]]:
     if not isinstance(manifest, dict) or not (manifest.get("clients") or manifest.get("skills")):
         return None, {}
     return prev, manifest
+
+
+def _carry_note_history(previous_vault: Path, state_dir: Path) -> bool:
+    """A moved vault keeps its saved note versions; the old copies stay where they are."""
+    if is_v2_vault(previous_vault):
+        return False
+    source = state_dir_for_vault(previous_vault) / "history"
+    if not source.is_dir():
+        return False
+    carried = False
+    for folder in source.iterdir():
+        if not folder.is_dir():
+            continue
+        target = state_dir / "history" / folder.name
+        target.mkdir(parents=True, exist_ok=True)
+        for item in folder.iterdir():
+            if item.name.startswith(".") or (target / item.name).exists():
+                continue
+            shutil.copy2(item, target / item.name)
+            carried = True
+    return carried
 
 
 def _carry_project_registry(previous_vault: Path, state_dir: Path) -> bool:

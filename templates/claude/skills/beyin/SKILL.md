@@ -74,6 +74,11 @@ her zaman aşağıdaki kilitli ve hash kontrollü CLI komutlarını kullan:
 
 ## Düzeltme ve Gizlilik
 
+- Notları serbestçe düzelt, birleştir, sil; eski hâli kendiliğinden saklanır.
+  Silmek: `note-delete "<yol.md>" --expected-hash "<sha256>" --reason "<neden>"`
+  (dönen `backlinks` notlarındaki bağlantıları düzelt).
+  Geri almak: `note-history "<yol.md>"`, sonra `note-restore "<yol.md>" --version "<sürüm>"`;
+  sürüm yazılmazsa son hâl gelir. Yolsuz `note-history` silinen notları listeler.
 - Yanlış veya eskimiş bir notu `note-read` + `note-edit` ile düzelt ya da
   frontmatter'ına `"validity": "rejected"` yaz; bağlama bir daha girmez.
 - Bağlama ve aramaya hiç girmemesi gereken özel notlara `"visibility": "private"`

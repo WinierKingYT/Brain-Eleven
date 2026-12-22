@@ -53,6 +53,11 @@ _EXPORTS: dict[str, str] = {
     "dispatch_hook": "hooks",
     "get_model_cards_text": "hooks",
     "resolve_project_label": "hooks",
+    "deleted_notes": "history",
+    "note_delete": "history",
+    "note_history": "history",
+    "note_restore": "history",
+    "note_version_read": "history",
     "HOOK_SYNC_INTERVAL_S": "index",
     "build_match_excerpt": "index",
     "build_query_context": "index",
@@ -196,9 +201,13 @@ __all__ = [
     "mine_report",
     "normalize_turkish",
     "note_create",
+    "note_delete",
     "note_edit",
+    "note_history",
     "note_lock",
     "note_read",
+    "note_restore",
+    "note_version_read",
     "parse_note",
     "parse_questions_markdown",
     "parse_transcript_jsonl",
@@ -363,6 +372,7 @@ if TYPE_CHECKING:  # static analysers and IDEs see the eager imports
     from .synonyms import SYNONYM_EXPANSION_WEIGHT, expand_query_tokens, load_synonyms
     from .tags import canonicalize_tags, fix_vault_tags, list_tags, load_tag_dictionary
     from .tasks import TaskRevisionConflictError, list_tasks, task_create, task_update
+    from .history import deleted_notes, note_delete, note_history, note_restore, note_version_read
     from .writer import (
         NoteConflictError,
         NoteExistsError,

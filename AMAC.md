@@ -23,8 +23,8 @@ Son ikisi henüz ölçülmüyor. Test, PR ya da özellik sayısı başarı ölç
 ## Not ilkeleri
 
 1. **Serbest yaz, geri alınabilir olsun.** Ajanlar notları yazar, düzeltir, birleştirir ve siler; her
-   değişiklik geri alınabilmelidir. *Bugünkü durum: not geçmişi ve silme komutu yok. Bunlar
-   gelene kadar eskiyen not `yerine` bağıyla değiştirilir.*
+   değişiklik geri alınabilmelidir. *Bugünkü durum: ajanların
+   değişiklikleri `note-restore` ile geri alınır (2.8.0); Obsidian'da elle yapılanlar kaydedilmez.*
 2. **Kimin sözü olduğu belli olsun.** Not, Eleven'ın kararı mı, Eleven'ın fikri mi, yoksa ajanın
    çıkarımı mı, bunu söyler. Notu ajanın yazması bunu değiştirmez. Çelişkide Eleven'ın kararı geçerlidir;
    fikir iş emri değildir. *Bugünkü durum: bunun için ortak bir alan yok; not metninde yazılır.*
