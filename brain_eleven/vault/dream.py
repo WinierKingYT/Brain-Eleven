@@ -563,12 +563,13 @@ def session_start_dream_reminder(
         try:
             with closing(_connect(db_path)) as conn:
                 found = conn.execute(
-                    "SELECT MIN(updated_at) FROM notes WHERE LOWER(COALESCE(note_type,'')) IN ('decision','karar','learning','lesson','mistake')"
-                ).fetchone()
+                    "SELECT updated_at FROM notes WHERE LOWER(COALESCE(note_type,'')) IN ('decision','karar','learning','lesson','mistake')"
+                ).fetchall()
         except Exception:
             return None
-        oldest = _parse_dt(found[0]) if found else None
-        if oldest is None or (stamp - oldest.replace(tzinfo=None)).days < DREAM_REMIND_DAYS:
+        # Hand-written dates may not parse; one bad value must not silence the reminder.
+        dates = [dt for dt in (_parse_dt(row[0]) for row in found) if dt is not None]
+        if not dates or (stamp - min(dates)).days < DREAM_REMIND_DAYS:
             return None
     state["reminded_on"] = today
     _write_state(vault_root, state)

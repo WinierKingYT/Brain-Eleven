@@ -169,3 +169,11 @@ def test_reminder_waits_until_the_oldest_note_is_a_week_old(tmp_path):
     assert session_start_dream_reminder(vault, project="demo", now=datetime(2026, 12, 8, 10, 0, 0)) is None
     msg = session_start_dream_reminder(vault, project="demo", now=datetime(2026, 12, 16, 10, 0, 0))
     assert msg and "henüz hiç" in msg and "beyin-toparla" in msg
+
+
+def test_reminder_survives_a_date_it_cannot_read(tmp_path):
+    vault = tmp_path / "kasa"
+    init_vault(vault)
+    _decision(vault, "Projeler/demo/Elle.md", "Elle", "Elle yazılan tarih.", "01.11.2026")
+    _decision(vault, "Projeler/demo/Eski.md", "Eski", "Eski karar.", "2026-10-01T09:00:00")
+    assert session_start_dream_reminder(vault, project="demo", now=NOW)
