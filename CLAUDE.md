@@ -1,5 +1,9 @@
 # Brain-Eleven v2 — Project Rules
 
+## Purpose
+
+Read [AMAC.md](AMAC.md) before any work: it defines what Brain-Eleven is for, how success is judged, and its limits. Do not start work that does not serve it. Only Eleven approves changes to that page.
+
 ## Source of Truth & Architecture
 
 1. **Obsidian Markdown files are the single source of truth.** Never introduce a shadow memory store (`MemoryStore`), approval queue, or background HTTP service.
