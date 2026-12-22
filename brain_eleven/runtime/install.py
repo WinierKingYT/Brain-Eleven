@@ -9,7 +9,6 @@ import json
 import os
 from pathlib import Path
 import shlex
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -303,14 +302,14 @@ def install(
     previous_clients = previous_manifest.get("clients") if isinstance(previous_manifest.get("clients"), dict) else {}
 
     init_vault(vault_root)
-    if set_default:
-        set_default_vault(vault_root)
-
     state_dir = state_dir_for_vault(vault_root)
     state_dir.mkdir(parents=True, exist_ok=True)
     manifest_path = state_dir / "installation.json"
+    # Carry before the new default is written: if this is interrupted, the next install finds the old vault again.
     projects_carried = _carry_project_registry(previous_vault, state_dir) if previous_vault is not None else False
     history_carried = _carry_note_history(previous_vault, state_dir) if previous_vault is not None else False
+    if set_default:
+        set_default_vault(vault_root)
 
     # B16: vectors turn themselves on when local Ollama has the model; an earlier choice is kept.
     from brain_eleven.vault.embeddings import ensure_auto_embed_config
@@ -489,18 +488,9 @@ def _carry_note_history(previous_vault: Path, state_dir: Path) -> bool:
     source = state_dir_for_vault(previous_vault) / "history"
     if not source.is_dir():
         return False
-    carried = False
-    for folder in source.iterdir():
-        if not folder.is_dir():
-            continue
-        target = state_dir / "history" / folder.name
-        target.mkdir(parents=True, exist_ok=True)
-        for item in folder.iterdir():
-            if item.name.startswith(".") or (target / item.name).exists():
-                continue
-            shutil.copy2(item, target / item.name)
-            carried = True
-    return carried
+    from brain_eleven.vault.history import merge_history
+
+    return merge_history(source, state_dir / "history")
 
 
 def _carry_project_registry(previous_vault: Path, state_dir: Path) -> bool:

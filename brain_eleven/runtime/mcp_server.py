@@ -6,7 +6,7 @@ import json
 import os
 from pathlib import Path
 import sys
-from typing import Any, BinaryIO
+from typing import Any, BinaryIO, Iterator
 
 from brain_eleven import __version__
 from brain_eleven.vault import (
@@ -363,10 +363,33 @@ class BrainMcpServer:
         self._assert_path_in_scope(clean_rel, frontmatter=cur["frontmatter"], for_read=True)
 
     def _assert_version_in_scope(self, rel_path: str, version: str | None) -> dict[str, Any]:
-        """Read one saved version, under the same scope and privacy rules as the live note."""
-        old = note_version_read(self.vault_root, rel_path, version)
-        self._assert_path_in_scope(rel_path, frontmatter=old["frontmatter"], for_read=True)
-        return old
+        """Read one saved version, under the same scope and privacy rules as the live note.
+
+        A version older than one that is private or out of scope is refused too: the note was closed after it.
+        """
+        for item in self._visible_versions(rel_path):
+            if version is None or item["version"] == version:
+                return item
+        raise PermissionError(f"Version is unknown, private or outside server project scope: {rel_path}")
+
+    def _visible_versions(self, rel_path: str) -> Iterator[dict[str, Any]]:
+        """Yield saved versions, newest first, up to the first one this server may not show."""
+        for item in note_history(self.vault_root, rel_path)["versions"]:
+            old = note_version_read(self.vault_root, rel_path, item["version"])
+            try:
+                self._assert_path_in_scope(rel_path, frontmatter=old["frontmatter"], for_read=True)
+            except PermissionError:
+                return
+            yield old
+
+    def _may_show(self, rel_path: str) -> bool:
+        """True when the note at *rel_path* may be named to this client (not private, inside scope)."""
+        try:
+            self._assert_path_in_scope(rel_path)
+            self._assert_current_in_scope(rel_path)
+            return True
+        except (PermissionError, OSError, ValueError):
+            return False
 
     def _summaries(self, rel_paths: list[Any]) -> list[dict[str, str]]:
         paths = [str(p) for p in rel_paths if p]
@@ -461,6 +484,10 @@ class BrainMcpServer:
             note = note_read(self.vault_root, clean_rel)
             self._assert_path_in_scope(clean_rel, frontmatter=note["frontmatter"], for_read=True)
             links = get_note_links(self.vault_root, clean_rel)
+            # Private and out-of-scope neighbours are not named.
+            links["outgoing"] = [i for i in links["outgoing"] if not i.get("target_rel") or self._may_show(i["target_rel"])]
+            links["backlinks"] = [i for i in links["backlinks"] if self._may_show(i["src_rel"])]
+            links["outgoing_count"], links["backlinks_count"] = len(links["outgoing"]), len(links["backlinks"])
             if _concise(args):
                 out_paths = [i.get("target_rel") for i in links.get("outgoing") or [] if i.get("target_rel")]
                 back_paths = [i.get("src_rel") for i in links.get("backlinks") or [] if i.get("src_rel")]
@@ -534,9 +561,10 @@ class BrainMcpServer:
             if args.get("version"):
                 return self._assert_version_in_scope(clean_rel, str(args["version"]))
             res = note_history(self.vault_root, clean_rel)
-            if res["versions"]:
-                self._assert_version_in_scope(clean_rel, res["versions"][0]["version"])
-            return res
+            shown = {v["version"] for v in self._visible_versions(clean_rel)}
+            if res["versions"] and not shown:
+                raise PermissionError(f"Saved versions are private or outside server project scope: {clean_rel}")
+            return {**res, "versions": [v for v in res["versions"] if v["version"] in shown]}
 
         if self.read_only:
             raise PermissionError(f"Write tool disabled in --read-only mode: {name}")
@@ -599,12 +627,14 @@ class BrainMcpServer:
         if name == "brain_note_delete":
             clean_rel = self._assert_path_in_scope(str(args.get("path") or ""))
             self._assert_current_in_scope(clean_rel)
-            return note_delete(
+            res = note_delete(
                 self.vault_root,
                 clean_rel,
                 expected_hash=str(args.get("expected_sha256") or ""),
                 reason=str(args.get("reason") or ""),
             )
+            backlinks = [rel for rel in res.pop("backlinks", []) if self._may_show(rel)]
+            return {**res, "backlinks": backlinks} if backlinks else res
 
         if name == "brain_note_restore":
             clean_rel = self._assert_path_in_scope(str(args.get("path") or ""))

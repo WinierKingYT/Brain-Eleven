@@ -39,6 +39,9 @@ from .writer import (
 # Estimates: the newest versions all stay; older ones thin out to the first of each day, then expire.
 KEEP_RECENT = 20
 KEEP_DAYS = 180
+_STALE_TMP_SECONDS = 3600
+REDACTED_LINE = "[gizli bilgi içeren satır saklanmadı]"
+_PRIVATE_KEY_BLOCK = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|\Z)", re.DOTALL)
 _VERSION_RE = re.compile(r"^(\d{20})-(edit|delete|restore)-([0-9a-f]{12})$")
 # Files the hooks, search and tidy-up expect to exist.
 _PROTECTED = {_norm_rel_fold(p) for p in ("Bilgi/index.md", "Bilgi/Etiketler.md", "Bilgi/Eşanlamlılar.md")}
@@ -85,6 +88,12 @@ def _utc(ns: int) -> datetime:
 
 
 def _prune(folder: Path) -> None:
+    for tmp in folder.glob(".*.tmp"):  # left by a killed process
+        try:
+            if time.time() - tmp.stat().st_mtime > _STALE_TMP_SECONDS:
+                tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
     versions = _versions(folder)
     oldest_kept = datetime.now(timezone.utc) - timedelta(days=KEEP_DAYS)
     days: set[str] = set()
@@ -102,10 +111,37 @@ def _prune(folder: Path) -> None:
             pass
 
 
+def _redact(data: bytes) -> bytes | None:
+    """Return the text without its secret lines, or None when a secret cannot be cut out line by line."""
+    text = _PRIVATE_KEY_BLOCK.sub(REDACTED_LINE, decode_note_bytes(data))
+    text = "".join((REDACTED_LINE + "\n") if has_secret(line) else line for line in text.splitlines(keepends=True))
+    return None if has_secret(text) else text.encode("utf-8")
+
+
+def merge_history(source: Path, target_root: Path) -> bool:
+    """Copy saved versions from another state folder; whole files only, safe to repeat after an interruption."""
+    carried = False
+    for folder in source.iterdir():
+        if not folder.is_dir():
+            continue
+        target = target_root / folder.name
+        target.mkdir(parents=True, exist_ok=True)
+        for _ns, _action, _sha, path in _versions(folder):
+            if not (target / path.name).exists():
+                _write_file(target / path.name, path.read_bytes())
+                carried = True
+        old, new = _read_meta(folder), _read_meta(target)
+        merged = {**old, **new, "reasons": {**(old.get("reasons") or {}), **(new.get("reasons") or {})}}
+        if merged != new and merged.get("path"):
+            _write_file(target / "meta.json", (json.dumps(merged, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
+    return carried
+
+
 def save_version(vault_root: Path, clean_rel: str, data: bytes, action: str, *, reason: str = "") -> str | None:
     """Keep *data* as an old version; the caller holds the note's lock. Return its id.
 
     Returns ``None`` when the text holds a secret: keeping it would undo the edit that removes it.
+    An edit may keep a copy without the secret lines instead (``redact_version``).
     An OSError reaches the caller, so a note is never changed without its old version being safe.
     """
     if has_secret(decode_note_bytes(data)):
@@ -127,6 +163,19 @@ def save_version(vault_root: Path, clean_rel: str, data: bytes, action: str, *, 
     _write_file(folder / f"{version}.md", data)
     _prune(folder)
     return version
+
+
+def redact_version(vault_root: Path, clean_rel: str, data: bytes) -> str | None:
+    """Save the old text of an edit without its secret lines, so a false alarm does not lose the whole note."""
+    cleaned = _redact(data)
+    return save_version(vault_root, clean_rel, cleaned, "edit") if cleaned is not None else None
+
+
+def _load(item: tuple[int, str, str, Path]) -> bytes:
+    data = item[3].read_bytes()
+    if sha256_bytes(data)[:12] != item[2]:
+        raise ValueError(f"Saved version is damaged and was not used: {item[3].stem}")
+    return data
 
 
 def _entry(item: tuple[int, str, str, Path], meta: dict[str, Any]) -> dict[str, Any]:
@@ -170,7 +219,7 @@ def note_version_read(vault: str | Path, rel_path: str | Path, version: str | No
     _, clean_rel = resolve_vault_note(vault_root, rel_path)
     folder = _history_dir(vault_root, clean_rel)
     item = _pick(folder, clean_rel, version)
-    data = item[3].read_bytes()
+    data = _load(item)
     content = decode_note_bytes(data)
     frontmatter, _ = parse_note(content)
     return {
@@ -239,7 +288,12 @@ def note_delete(vault: str | Path, rel_path: str | Path, *, expected_hash: str, 
         version = save_version(vault_root, clean_rel, data, "delete", reason=clean_reason)
         if version is None:
             raise VaultSafetyError("Note holds a secret, so no copy can be kept; remove the secret first, then delete")
-        _unlink_with_retry(target_path)
+        try:
+            _unlink_with_retry(target_path)
+        except OSError:
+            # Nothing was deleted, so do not leave a "delete" copy behind.
+            (_history_dir(vault_root, clean_rel) / f"{version}.md").unlink(missing_ok=True)
+            raise
 
     res: dict[str, Any] = {"status": "DELETED", "path": clean_rel, "version": version, "reason": clean_reason}
     if backlinks:
@@ -261,7 +315,7 @@ def note_restore(vault: str | Path, rel_path: str | Path, version: str | None = 
         if not is_safe_vault_file(vault_root, target_path):
             raise ValueError(f"Unsafe target path: {clean_rel}")
         item = _pick(folder, clean_rel, version)
-        data = item[3].read_bytes()
+        data = _load(item)
         validate_note_content_safe(decode_note_bytes(data))
         new_hash = sha256_bytes(data)
         current = target_path.read_bytes() if target_path.is_file() else None

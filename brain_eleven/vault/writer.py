@@ -782,11 +782,14 @@ def note_edit(
             check_frontmatter(final_fm if isinstance(final_fm, dict) else {})
         payload_bytes = updated_text.encode("utf-8")
         new_hash = sha256_bytes(payload_bytes)
-        saved: str | None = ""
+        history_note = ""
         if new_hash != actual_hash:
-            from .history import save_version
+            from .history import redact_version, save_version
 
             saved = save_version(vault_root, clean_rel, current_bytes, "edit")
+            if saved is None:
+                saved = redact_version(vault_root, clean_rel, current_bytes)
+                history_note = "skipped_secret" if saved is None else "redacted_secret"
         index_stale = _publish_atomic(vault_root, clean_rel, target_path, payload_bytes, actual_hash, new_hash)
 
     res: dict[str, Any] = {
@@ -796,8 +799,8 @@ def note_edit(
         "previous_sha256": actual_hash,
         "size": len(payload_bytes),
     }
-    if saved is None:
-        res["history"] = "skipped_secret"  # the old text held a secret, so it was not kept
+    if history_note:
+        res["history"] = history_note  # the old text held a secret: kept without those lines, or not at all
     if index_stale:
         res["index_stale"] = True
     try:

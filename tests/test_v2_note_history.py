@@ -125,7 +125,14 @@ def test_a_secret_typed_by_hand_is_not_kept(vault):
     with pytest.raises(VaultSafetyError):
         note_delete(vault, REL, expected_hash=_sha(vault), reason="x")
     assert (vault / REL).is_file()
-    assert _set(vault, "# Kamera\n\ntemiz\n")["history"] == "skipped_secret"
+    # The edit keeps the rest of the old text; only the secret line is left out.
+    (vault / REL).write_text(f"# Kamera\n\nuzun el notu\n{secret}\n", encoding="utf-8")
+    assert _set(vault, "# Kamera\n\ntemiz\n")["history"] == "redacted_secret"
+    old = note_version_read(vault, REL)["content"]
+    assert "uzun el notu" in old and history_mod.REDACTED_LINE in old
+    key = "-----BEGIN PRIVATE KEY-----\nCokGizli123AAAA\n-----END PRIVATE KEY-----"
+    (vault / REL).write_text(f"# Kamera\n\n{key}\nson\n", encoding="utf-8")
+    assert _set(vault, "# Kamera\n\nyine temiz\n")["history"] == "redacted_secret"
     kept = [p.read_text(encoding="utf-8") for p in (state_dir_for_vault(vault) / "history").rglob("*") if p.is_file()]
     assert not [t for t in kept if "CokGizli123" in t]
 
@@ -214,3 +221,80 @@ def test_moved_vault_keeps_its_history(tmp_path, vault):
     assert install(moved, home=home)["previous_vault"]["history_carried"] is True
     note_restore(moved, REL)
     assert "izometrik" in (moved / REL).read_text(encoding="utf-8")
+
+
+def test_mcp_does_not_name_hidden_neighbours(vault):
+    for rel, fm in (
+        ("Bilgi/Kavramlar/GizliMaas.md", {"visibility": "private"}),
+        ("Projeler/Beta/BetaSir.md", {"project": "Beta"}),
+        ("Bilgi/Kavramlar/Acik.md", {}),
+    ):
+        note_create(vault, rel, f"# {rel}\n\nbkz [[Kamera]]\n", frontmatter={"title": rel, "type": "note", **fm})
+    server = BrainMcpServer(vault, project="Alpha")
+    links = server._call_tool("brain_links", {"note": REL})
+    named = [b["src_rel"] for b in links["backlinks"] if not b["src_rel"].startswith("Günlük/")]
+    assert named == ["Bilgi/Kavramlar/Acik.md"] and links["backlinks_count"] == len(links["backlinks"])
+    res = server._call_tool("brain_note_delete", {"path": REL, "expected_sha256": _sha(vault), "reason": "x"})
+    assert res["backlinks"] == ["Bilgi/Kavramlar/Acik.md"]
+
+
+def test_mcp_hides_versions_from_before_a_note_was_closed(vault):
+    rel = "Bilgi/Kavramlar/Gunluk.md"
+    note_create(vault, rel, "# G\n\nherkese açık\n", frontmatter={"title": "G", "type": "note"})
+    note_edit(vault, rel, expected_hash=_sha(vault, rel), append="ek")
+    open_id = note_history(vault, rel)["versions"][0]["version"]
+    note_edit(vault, rel, expected_hash=_sha(vault, rel), frontmatter_updates={"visibility": "private"})
+    note_delete(vault, rel, expected_hash=_sha(vault, rel), reason="OZEL-NEDEN")
+    server = BrainMcpServer(vault, project="Alpha")
+    for name in ("brain_note_history", "brain_note_restore"):
+        with pytest.raises(PermissionError):
+            server._call_tool(name, {"path": rel, "version": open_id})
+    # A new public note at the same path shows only its own versions.
+    note_create(vault, rel, "# G\n\nyeni açık not\n", frontmatter={"title": "G", "type": "note"})
+    note_edit(vault, rel, expected_hash=_sha(vault, rel), append="ek")
+    listing = server._call_tool("brain_note_history", {"path": rel})
+    assert len(listing["versions"]) == 1 and "OZEL-NEDEN" not in json.dumps(listing, ensure_ascii=False)
+
+
+def test_interrupted_history_move_finishes_on_the_next_install(tmp_path, vault, monkeypatch):
+    home = tmp_path / "home"
+    home.mkdir()
+    install(vault, home=home)
+    for i in range(3):
+        _set(vault, f"# Kamera\n\nsürüm {i}\n")
+    note_delete(vault, REL, expected_hash=_sha(vault), reason="eski neden")
+    moved = tmp_path / "Yeni" / "Kasa"
+    moved.parent.mkdir()
+    shutil.move(os.fspath(vault), os.fspath(moved))
+    real, calls = history_mod._write_file, []
+
+    def flaky(path, data):
+        calls.append(path)
+        if len(calls) == 2:
+            raise OSError("interrupted")
+        real(path, data)
+
+    monkeypatch.setattr(history_mod, "_write_file", flaky)
+    with pytest.raises(OSError):
+        install(moved, home=home)
+    monkeypatch.setattr(history_mod, "_write_file", real)
+    install(moved, home=home)
+    assert len(note_history(moved, REL)["versions"]) == 4
+    assert deleted_notes(moved)["deleted"][0]["reason"] == "eski neden"
+
+
+def test_damaged_copy_is_refused_and_failed_delete_leaves_nothing(vault, monkeypatch):
+    def locked(_path):
+        raise PermissionError("in use")
+
+    monkeypatch.setattr(history_mod, "_unlink_with_retry", locked)
+    with pytest.raises(PermissionError):
+        note_delete(vault, REL, expected_hash=_sha(vault), reason="x")
+    assert note_history(vault, REL)["versions"] == []
+
+    _set(vault, "# Kamera\n\nyeni\n")
+    copy = next((state_dir_for_vault(vault) / "history").rglob("*-edit-*.md"))
+    copy.write_bytes(copy.read_bytes()[:12])
+    with pytest.raises(ValueError, match="damaged"):
+        note_restore(vault, REL)
+    assert "yeni" in (vault / REL).read_text(encoding="utf-8")
