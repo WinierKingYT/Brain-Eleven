@@ -133,11 +133,12 @@ def test_more_than_ten_retirements_are_deferred(tmp_path):
 
 def test_reminder_once_a_day_and_quiet_after_a_run(tmp_path):
     vault = _vault_with_conflict(tmp_path)
-    msg = session_start_dream_reminder(vault, project="demo", now=NOW)
+    due = datetime(2026, 12, 15, 9, 0, 0)  # the oldest decision note is from 2026-12-08
+    msg = session_start_dream_reminder(vault, project="demo", now=due)
     assert msg and "beyin-toparla" in msg
-    assert session_start_dream_reminder(vault, project="demo", now=NOW) is None
+    assert session_start_dream_reminder(vault, project="demo", now=due) is None
     dream_apply(vault, _write_plan(tmp_path, [{"action": "dokunma", "target": "x", "reason": "yok"}]), now=NOW)
-    later = datetime(2026, 12, 15, 10, 0, 0)
+    later = datetime(2026, 12, 16, 10, 0, 0)
     assert session_start_dream_reminder(vault, project="demo", now=later) is None
     week_later = datetime(2026, 12, 21, 10, 0, 0)
     assert session_start_dream_reminder(vault, project="demo", now=week_later)
@@ -159,3 +160,20 @@ def test_cli_dream_prepare_and_apply(tmp_path, capsys):
     assert json.loads(capsys.readouterr().out)["applied"] == []
     assert main(["--vault", str(vault), "contract"]) == 0
     assert "dream" in capsys.readouterr().out
+
+
+def test_reminder_waits_until_the_oldest_note_is_a_week_old(tmp_path):
+    vault = tmp_path / "kasa"
+    init_vault(vault)
+    _decision(vault, "Projeler/demo/Karar.md", "Karar", "Karar metni.", "2026-12-08T09:00:00")
+    assert session_start_dream_reminder(vault, project="demo", now=datetime(2026, 12, 8, 10, 0, 0)) is None
+    msg = session_start_dream_reminder(vault, project="demo", now=datetime(2026, 12, 16, 10, 0, 0))
+    assert msg and "henüz hiç" in msg and "beyin-toparla" in msg
+
+
+def test_reminder_survives_a_date_it_cannot_read(tmp_path):
+    vault = tmp_path / "kasa"
+    init_vault(vault)
+    _decision(vault, "Projeler/demo/Elle.md", "Elle", "Elle yazılan tarih.", "01.11.2026")
+    _decision(vault, "Projeler/demo/Eski.md", "Eski", "Eski karar.", "2026-10-01T09:00:00")
+    assert session_start_dream_reminder(vault, project="demo", now=NOW)

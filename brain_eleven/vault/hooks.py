@@ -48,7 +48,7 @@ MAX_SUBAGENT_CHARS = 2500
 CODEX_MAX_CONTEXT_TOKENS = 2200
 CODEX_MAX_CONTEXT_BYTES = (CODEX_MAX_CONTEXT_TOKENS - 1) * 3
 LAST_HOOK_BY_CLIENT = "last-hook-by-client.json"
-# B3: room for a standard card essence (Kontrol Listesi + Kaçınılacaklar) per hook (estimates, see NEXT.md)
+# B3: room for a standard card essence (Kontrol Listesi + Kaçınılacaklar) per hook (estimates)
 SESSION_STANDARD_CHARS = 2000
 SUBAGENT_STANDARD_CHARS = 1200
 PROMPT_STANDARD_CHARS = 1200
@@ -1232,11 +1232,18 @@ def _build_session_start_response(vault_root: Path, payload: dict[str, Any], *, 
     return {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": context_text}}
 
 
+# Characters searched from each end of a very long prompt (estimate).
+PROMPT_EDGE_CHARS = 2000
+
+
 def handle_user_prompt(vault: str | Path, payload: dict[str, Any], *, client: str = "claude") -> dict[str, Any]:
     """Inject relevant, non-duplicate vault excerpts for the user's prompt."""
     prompt = payload.get("prompt")
     if not isinstance(prompt, str) or not prompt.strip():
         return {}
+    if len(prompt) > 2 * PROMPT_EDGE_CHARS:
+        # A pasted log or file: the request itself is at the start or the end.
+        prompt = f"{prompt[:PROMPT_EDGE_CHARS]}\n{prompt[-PROMPT_EDGE_CHARS:]}"
     m_tokens = list(dict.fromkeys(meaningful_tokens(prompt)))
     if len(m_tokens) < 2:
         return {}

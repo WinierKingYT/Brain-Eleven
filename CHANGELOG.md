@@ -17,6 +17,19 @@ Paket kayıtlarına (PyPI vb.) yayın yapılmaz.
 
 ## [Yayınlanmadı]
 
+## [2.7.1] - 2026-12-22
+
+Düzeltme sürümü. Hook çıktı sözleşmesi aynı.
+
+### Düzeltildi
+- Gizli anahtar filtresi Google/Gemini, Hugging Face, npm, Discord webhook ve Roblox oturum çerezi biçimlerini, ayrıca `şifre:` / `parola:` ile yazılan parolaları da reddediyor.
+- `task-...`, `risk-...` gibi uzun not adları artık gizli anahtar sanılmıyor.
+- 64 KB'tan büyük girdide hook hata verip hiç not getirmiyordu; sınır 8 MB. Çok uzun mesajda baştaki ve sondaki 2.000 karakter aranır.
+- Yeni kurulan kasa "7 gündür toparlanmadı" demiyor; hatırlatma en eski karar/ders notu 7 günü geçince başlıyor ve gerçek gün sayısını yazıyor.
+
+### Belgeler
+- Amaç sayfası: `AMAC.md` (PR #222). `NEXT.md` kısaltıldı ve boyutu testle sınırlandı.
+
 ## [2.7.0] - 2026-12-15
 
 2.6.0'dan bu yana `v2` dalında birleşen işler (PR #220). Hook çıktı sözleşmesi aynı; fixture, zor ve standart eval sonuçları birebir aynı.
