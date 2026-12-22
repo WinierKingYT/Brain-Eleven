@@ -34,7 +34,7 @@ Not geçmişi ve geri alınabilir silme. Hook çıktı sözleşmesi aynı.
 - MCP `brain_links`, gizli ya da başka projedeki notların adını ve başlığını gösteriyordu; artık göstermiyor.
 
 ### Sınırlar
-- Obsidian'da elle yapılan değişiklik ve silme kaydedilmez. Eski metindeki gizli anahtar satırları kopyaya alınmaz.
+- Obsidian'da elle yapılan değişiklik ve silme kaydedilmez. Eski metindeki gizli anahtar geçen paragraflar kopyaya alınmaz.
 - `Companion/` ile `Bilgi/` altındaki dizin, etiket ve eşanlam dosyaları silinemez, yalnız düzenlenir.
 
 ## [2.7.1] - 2026-12-22

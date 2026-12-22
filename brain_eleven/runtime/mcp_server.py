@@ -375,10 +375,10 @@ class BrainMcpServer:
     def _visible_versions(self, rel_path: str) -> Iterator[dict[str, Any]]:
         """Yield saved versions, newest first, up to the first one this server may not show."""
         for item in note_history(self.vault_root, rel_path)["versions"]:
-            old = note_version_read(self.vault_root, rel_path, item["version"])
             try:
+                old = note_version_read(self.vault_root, rel_path, item["version"])
                 self._assert_path_in_scope(rel_path, frontmatter=old["frontmatter"], for_read=True)
-            except PermissionError:
+            except (PermissionError, OSError, ValueError):  # a damaged copy cannot prove it was public
                 return
             yield old
 
@@ -386,7 +386,8 @@ class BrainMcpServer:
         """True when the note at *rel_path* may be named to this client (not private, inside scope)."""
         try:
             self._assert_path_in_scope(rel_path)
-            self._assert_current_in_scope(rel_path)
+            cur = note_read(self.vault_root, rel_path)  # a note that is gone cannot prove it was public
+            self._assert_path_in_scope(rel_path, frontmatter=cur["frontmatter"], for_read=True)
             return True
         except (PermissionError, OSError, ValueError):
             return False

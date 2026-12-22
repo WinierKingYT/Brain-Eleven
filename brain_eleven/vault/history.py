@@ -40,7 +40,7 @@ from .writer import (
 KEEP_RECENT = 20
 KEEP_DAYS = 180
 _STALE_TMP_SECONDS = 3600
-REDACTED_LINE = "[gizli bilgi içeren satır saklanmadı]"
+REDACTED_LINE = "[gizli bilgi içeren bölüm saklanmadı]"
 _PRIVATE_KEY_BLOCK = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|\Z)", re.DOTALL)
 _VERSION_RE = re.compile(r"^(\d{20})-(edit|delete|restore)-([0-9a-f]{12})$")
 # Files the hooks, search and tidy-up expect to exist.
@@ -112,10 +112,18 @@ def _prune(folder: Path) -> None:
 
 
 def _redact(data: bytes) -> bytes | None:
-    """Return the text without its secret lines, or None when a secret cannot be cut out line by line."""
-    text = _PRIVATE_KEY_BLOCK.sub(REDACTED_LINE, decode_note_bytes(data))
-    text = "".join((REDACTED_LINE + "\n") if has_secret(line) else line for line in text.splitlines(keepends=True))
-    return None if has_secret(text) else text.encode("utf-8")
+    """Return the text without the paragraphs that hold a secret, or None when that is not safe.
+
+    The whole paragraph goes, because a wrapped key continues on the next line. The frontmatter must
+    come through unchanged: it says whether the note is private.
+    """
+    original = decode_note_bytes(data).replace("\r\n", "\n").replace("\r", "\n")
+    text = _PRIVATE_KEY_BLOCK.sub(REDACTED_LINE, original)
+    parts = re.split(r"(\n[ \t]*\n)", text)
+    text = "".join(REDACTED_LINE if has_secret(part) else part for part in parts)
+    if has_secret(text) or parse_note(text)[0] != parse_note(original)[0]:
+        return None
+    return text.encode("utf-8")
 
 
 def merge_history(source: Path, target_root: Path) -> bool:
@@ -141,7 +149,7 @@ def save_version(vault_root: Path, clean_rel: str, data: bytes, action: str, *, 
     """Keep *data* as an old version; the caller holds the note's lock. Return its id.
 
     Returns ``None`` when the text holds a secret: keeping it would undo the edit that removes it.
-    An edit may keep a copy without the secret lines instead (``redact_version``).
+    An edit may keep a copy without the secret paragraphs instead (``redact_version``).
     An OSError reaches the caller, so a note is never changed without its old version being safe.
     """
     if has_secret(decode_note_bytes(data)):
@@ -166,7 +174,7 @@ def save_version(vault_root: Path, clean_rel: str, data: bytes, action: str, *, 
 
 
 def redact_version(vault_root: Path, clean_rel: str, data: bytes) -> str | None:
-    """Save the old text of an edit without its secret lines, so a false alarm does not lose the whole note."""
+    """Save the old text of an edit without its secret paragraphs, so a false alarm does not lose the whole note."""
     cleaned = _redact(data)
     return save_version(vault_root, clean_rel, cleaned, "edit") if cleaned is not None else None
 
@@ -291,9 +299,11 @@ def note_delete(vault: str | Path, rel_path: str | Path, *, expected_hash: str, 
         try:
             _unlink_with_retry(target_path)
         except OSError:
-            # Nothing was deleted, so do not leave a "delete" copy behind.
-            (_history_dir(vault_root, clean_rel) / f"{version}.md").unlink(missing_ok=True)
-            raise
+            # Still there: nothing was deleted, so drop the "delete" copy. Gone (removed by Obsidian or
+            # a sync tool meanwhile): this copy may be the only one left, so keep it.
+            if target_path.exists():
+                (_history_dir(vault_root, clean_rel) / f"{version}.md").unlink(missing_ok=True)
+                raise
 
     res: dict[str, Any] = {"status": "DELETED", "path": clean_rel, "version": version, "reason": clean_reason}
     if backlinks:

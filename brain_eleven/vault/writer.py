@@ -800,7 +800,7 @@ def note_edit(
         "size": len(payload_bytes),
     }
     if history_note:
-        res["history"] = history_note  # the old text held a secret: kept without those lines, or not at all
+        res["history"] = history_note  # the old text held a secret: kept without those paragraphs, or not at all
     if index_stale:
         res["index_stale"] = True
     try:

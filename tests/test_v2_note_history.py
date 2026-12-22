@@ -125,8 +125,8 @@ def test_a_secret_typed_by_hand_is_not_kept(vault):
     with pytest.raises(VaultSafetyError):
         note_delete(vault, REL, expected_hash=_sha(vault), reason="x")
     assert (vault / REL).is_file()
-    # The edit keeps the rest of the old text; only the secret line is left out.
-    (vault / REL).write_text(f"# Kamera\n\nuzun el notu\n{secret}\n", encoding="utf-8")
+    # The edit keeps the rest of the old text; the paragraph with the secret is left out.
+    (vault / REL).write_text(f"# Kamera\n\nuzun el notu\n\n{secret}\nDEVAMCokGizli123\n", encoding="utf-8")
     assert _set(vault, "# Kamera\n\ntemiz\n")["history"] == "redacted_secret"
     old = note_version_read(vault, REL)["content"]
     assert "uzun el notu" in old and history_mod.REDACTED_LINE in old
@@ -293,8 +293,42 @@ def test_damaged_copy_is_refused_and_failed_delete_leaves_nothing(vault, monkeyp
     assert note_history(vault, REL)["versions"] == []
 
     _set(vault, "# Kamera\n\nyeni\n")
-    copy = next((state_dir_for_vault(vault) / "history").rglob("*-edit-*.md"))
+    copy = next((state_dir_for_vault(vault) / "history").rglob(note_history(vault, REL)["versions"][0]["version"] + ".md"))
     copy.write_bytes(copy.read_bytes()[:12])
     with pytest.raises(ValueError, match="damaged"):
         note_restore(vault, REL)
     assert "yeni" in (vault / REL).read_text(encoding="utf-8")
+
+
+def test_no_copy_when_the_secret_sits_in_the_frontmatter(vault):
+    (vault / REL).write_text("---\ntitle: Kamera\nvisibility: private\nnot: 'parola: CokGizli123!'\n---\n\nözel\n", encoding="utf-8")
+    assert _set_public(vault)["history"] == "skipped_secret"
+    assert note_history(vault, REL)["versions"] == []
+
+
+def _set_public(vault):
+    return note_edit(vault, REL, expected_hash=_sha(vault), content="---\ntitle: Kamera\n---\n\naçık\n")
+
+
+def test_note_removed_by_another_program_during_delete_keeps_its_copy(vault, monkeypatch):
+    def already_gone(path):
+        path.unlink()
+        raise FileNotFoundError(path)
+
+    monkeypatch.setattr(history_mod, "_unlink_with_retry", already_gone)
+    assert note_delete(vault, REL, expected_hash=_sha(vault), reason="x")["status"] == "DELETED"
+    note_restore(vault, REL)
+    assert "izometrik" in (vault / REL).read_text(encoding="utf-8")
+
+
+def test_mcp_survives_a_damaged_copy_and_a_neighbour_removed_by_hand(vault):
+    hidden = "Bilgi/Kavramlar/GizliMaas.md"
+    note_create(vault, hidden, "# M\n\nbkz [[Kamera]]\n", frontmatter={"title": "M", "type": "note", "visibility": "private"})
+    for i in range(3):
+        _set(vault, f"# Kamera\n\nsürüm {i}\n")
+    oldest = note_history(vault, REL)["versions"][-1]["version"]
+    next((state_dir_for_vault(vault) / "history").rglob(f"{oldest}.md")).write_bytes(b"x")
+    server = BrainMcpServer(vault, project="Alpha")
+    assert len(server._call_tool("brain_note_history", {"path": REL})["versions"]) == 2
+    (vault / hidden).unlink()
+    assert hidden not in json.dumps(server._call_tool("brain_links", {"note": REL}), ensure_ascii=False)
