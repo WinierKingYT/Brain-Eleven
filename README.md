@@ -4,6 +4,8 @@ Obsidian-first **Markdown second brain** for Claude Code and Codex, built strict
 
 > Legacy v1.5 (FastAPI service + `MemoryStore` + approval queue) is preserved under git tag `v1.5-final`.
 
+Projenin amacı, hedefi ve sınırları: [AMAC.md](AMAC.md).
+
 ## Core Principles
 
 - **Obsidian-first, Markdown is the single source of truth:** Every note, decision, concept, task, receipt, inbox item, and companion card lives in plain `.md` files with YAML frontmatter.
