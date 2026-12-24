@@ -17,7 +17,21 @@ Paket kayıtlarına (PyPI vb.) yayın yapılmaz.
 
 ## [Yayınlanmadı]
 
+## [2.9.1] - 2026-12-24
+
+Gereksiz not azaldı. `context` ve MCP araması değişmedi; yalnız mesajla gelen kanca daha seçici.
+
+### Değişti
+- Mesaj kancası bir notu yalnız mesajın yeterince sözcüğünü karşılıyorsa verir. Ölçüt kasadaki not sayısına bağlı değil. Bağımsız sette alakasız mesaja not gelmesi 63'te 44'ten 23'e, yalnız yanlış not 300'de 114'ten 32'ye indi. Bedeli: doğru not 158'den 145'e, zor sette hit@3 0.744'ten 0.678'e düştü.
+- "Dün ne yaptık", "dün neler yapıldı", "son oturumda ..." soruları o günün iş kaydını getirir; zaman sözü tek başına not getirmez.
+
+### Eklendi
+- `eval-retrieval --set no_answer`: cevabı kasada olmayan 66 mesajla gürültü oranı.
+- `doctor` ve `doctor --ozet` kasa kökünde kalmış devir kartını gösterir.
+
 ### Düzeltildi
+- Gizli anahtar filtresi kalın yazılmış ve tablo içindeki şifreleri de reddeder (`**password:** ...`, `| şifre | ... |`); token sayısı, model adı ve dosya yolu geçen satırlar geçmeye devam eder.
+- `Last-Session.md`, `Threads.md` ve `Kurallar.md` kasa köküne yazılamaz; hata doğru yolu söyler. Var olan kök dosya taşınmaz, silinmez.
 - "← eskisi" satırı ve `replaces` alanı gizli ya da arama kapsamı dışındaki (başka proje) eski notun adını ve yolunu göstermez. Geçersiz ve arşivdeki eski notlar geçmiş olarak görünmeye devam eder.
 
 ## [2.9.0] - 2026-12-24
