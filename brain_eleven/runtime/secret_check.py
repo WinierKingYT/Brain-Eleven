@@ -24,6 +24,18 @@ _SECRET_PATTERNS = (
         r"(?!https?://|\$\{|argon2|bcrypt|scrypt|pbkdf2|sha-?\d)"
         r"(?=[^\s'\"`]{0,200}\d)(?=[^\s'\"`]{0,200}[^\W\d_])[^\s'\"`]{8,}"
     ),
+    # Bold/marked English labels ("**password:** value"); value must mix letters and digits.
+    re.compile(
+        r"(?i)(?<![^\W_])(?:password|passwd|secret|token|api[_ -]?key)[*_]{0,3}\s{0,5}[:=][*_]{0,3}\s{0,5}['\"`]?"
+        r"(?!https?://|\$\{|argon2|bcrypt|scrypt|pbkdf2|sha-?\d)"
+        r"(?=[^\s'\"`]{0,200}\d)(?=[^\s'\"`]{0,200}[^\W\d_])[^\s'\"`]{8,}"
+    ),
+    # Markdown table: label cell, then a value cell with mixed letters and digits.
+    re.compile(
+        r"(?i)\|\s*[*_`]{0,3}(?:[şs]ifre(?:m|s[iıİ])?|parola(?:m|s[iıİ])?|password|passwd|secret|token|api[_ -]?key)[*_`]{0,3}\s*\|\s*['\"`]?"
+        r"(?!https?://|\$\{|argon2|bcrypt|scrypt|pbkdf2|sha-?\d)"
+        r"(?=[^\s|'\"`]{0,200}\d)(?=[^\s|'\"`]{0,200}[^\W\d_])[^\s|'\"`]{8,}"
+    ),
 )
 
 
