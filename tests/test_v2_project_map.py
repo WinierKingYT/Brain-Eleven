@@ -189,3 +189,53 @@ def test_g17_compact_doctor_fix_context_and_contract(tmp_path, capsys):
     by_name = {c["name"]: c for c in contract["commands"]}
     assert by_name["map"]["flags"] == ["--all"]
     assert "--fix" in by_name["doctor"]["flags"]
+
+
+def test_receipts_section_and_decision_learning_first(tmp_path):
+    vault = tmp_path / "kasa"
+    init_vault(vault)
+    note_create(
+        vault,
+        "Projeler/Alpha/KararX.md",
+        "# Karar X\n\nMimari karar.",
+        frontmatter={"title": "Karar X", "type": "decision", "project": "Alpha", "updated_at": "2026-12-10T10:00:00"},
+    )
+    write_learning(vault, "Alpha Ders", "Proje içi ders.", project="Alpha")
+    for i in range(1, 8):
+        note_create(
+            vault,
+            f"Sonuçlar/kayit-{i}.md",
+            f"# Kayıt {i}\n\nİş yapıldı {i}.",
+            frontmatter={
+                "title": f"Kayıt {i}",
+                "type": "receipt",
+                "project": "Alpha",
+                "updated_at": f"2026-12-0{i}T10:00:00",
+            },
+            allow_similar=True,
+        )
+    note_create(
+        vault,
+        "Projeler/Alpha/Baglayan.md",
+        "# Bağlayan\n\n[[KararX]] ve [[Sonuçlar/kayit-7]] ile bağlı.",
+        frontmatter={"title": "Bağlayan", "type": "note", "project": "Alpha", "updated_at": "2026-12-11T10:00:00"},
+        allow_similar=True,
+    )
+
+    first = generate_project_map(vault, "Alpha")
+    body = note_read(vault, first["path"])["body"]
+
+    linked_at = body.index("## En Çok Bağlananlar")
+    receipts_at = body.index("## Son İş Kayıtları")
+    assert body.index("## Kararlar") < linked_at
+    assert body.index("## Öğrenimler") < linked_at
+    assert linked_at < receipts_at
+    receipts = body[receipts_at:]
+    for i in range(3, 8):
+        assert f"Kayıt {i}" in receipts
+    assert "Kayıt 1" not in body and "Kayıt 2" not in body
+    assert "*(+2 kayıt daha)*" in body
+    assert "Kayıt" not in body[:receipts_at]
+    assert "Karar X" in body[linked_at:receipts_at]
+
+    assert generate_project_map(vault, "Alpha")["status"] == "UNCHANGED"
