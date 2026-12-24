@@ -623,7 +623,7 @@ class BrainMcpServer:
 
         if name == "brain_note_edit":
             check_not_root_card(resolve_vault_note(self.vault_root, str(args.get("path") or ""))[1])
-            clean_rel =self._assert_path_in_scope(str(args.get("path") or ""))
+            clean_rel = self._assert_path_in_scope(str(args.get("path") or ""))
             if not self.allow_all_projects:
                 cur = note_read(self.vault_root, clean_rel)
                 self._assert_path_in_scope(clean_rel, frontmatter=cur["frontmatter"])

@@ -1488,6 +1488,7 @@ def search_notes(
     }
     allowed_meta: dict[str, tuple[sqlite3.Row, str]] = {}
     body_map: dict[str, tuple[str, str, str]] = {}
+    vector_hits: set[str] = set()
 
     conn = _connect(db_path)
     try:
@@ -1643,6 +1644,7 @@ def search_notes(
             if vec_meta.get("vector") == "on" and vec_ranked:
                 kw_paths = [row["rel_path"] for _, row, _, _ in kw_results]
                 vec_paths = [rp for rp, _ in vec_ranked]
+                vector_hits = set(vec_paths)
                 fused_raw = rrf_fuse(kw_paths, vec_paths, k=RRF_K, scale=RRF_SCALE)
                 fused_paths = [rp for rp, _ in fused_raw[: max(limit * 2, VECTOR_TOP_K)]]
                 missing_bodies = [rp for rp in fused_paths if rp not in body_map]
@@ -1695,6 +1697,7 @@ def search_notes(
                 "updated_at": row["updated_at"],
                 "body": body_text,
                 **({"soz": soz} if soz else {}),
+                **({"vector_hit": True} if row["rel_path"] in vector_hits else {}),
             }
         )
     return results

@@ -31,7 +31,7 @@ from .compact import _split_sections, companion_compact
 from .frontmatter import decode_note_bytes, parse_note, read_note_text, soz_suffix
 from .index import HOOK_SYNC_INTERVAL_S, build_match_excerpt, index_db_path, search_notes, sync_vault, sync_vault_if_needed
 from .paths import is_safe_vault_file, is_v2_vault, state_dir_for_vault, validate_vault_root
-from .search_text import meaningful_tokens, normalize_turkish
+from .search_text import meaningful_tokens, normalize_turkish, token_matches, tokenize
 from .standard_usage import record_usage, rule_file_slug, standard_slug_from_rel
 from .standards import essence_from_body, is_ambiguous_match, matching_standards, standard_list
 from .tasks import list_tasks
@@ -40,6 +40,16 @@ MAX_SESSION_START_CHARS = 9500
 MAX_PROMPT_CHARS = 3500
 # Minimum keyword score for a UserPromptSubmit hit (scale depends on index.TERM_SCORING).
 HOOK_MIN_SCORE = 1.2
+# The score above is idf-based and drifts with vault size; this gate looks only at the prompt and the one note (values measured).
+HOOK_MIN_COVERAGE = 0.33
+HOOK_TITLE_WEIGHT = 0.25
+HOOK_MIN_MATCHED = 2
+_GATE_SUFFIX = re.compile(r"(?<=\w)['’]\w+")
+_GATE_QUESTION_WORDS = frozenset(
+    "kac kaci kacinci kacta kaca neydi nedir neler neyi nerde nereden nasildi hangisi kimin kimdi misin misiniz "
+    "miyim miyiz midir musun muyum muydu miydi ettik etti etmistim etmistik yaptik yaptim yapmistik yapmistim "
+    "hale getir geri tamam devam oner".split()
+)
 # B15: SessionStart/SubagentStart find model cards through the index instead of reading every note.
 MODEL_CARDS_FROM_INDEX = True
 MAX_SUBAGENT_CHARS = 2500
@@ -1236,6 +1246,39 @@ def _build_session_start_response(vault_root: Path, payload: dict[str, Any], *, 
 PROMPT_EDGE_CHARS = 2000
 
 
+def prompt_gate_terms(prompt: str) -> list[str]:
+    """Prompt words the relevance gate counts: no apostrophe suffixes, no question/narration words."""
+    words = meaningful_tokens(_GATE_SUFFIX.sub("", prompt))
+    return [w for w in dict.fromkeys(words) if w not in _GATE_QUESTION_WORDS]
+
+
+def passes_prompt_gate(variants: list[list[str]], title: str, body: str) -> bool:
+    """True when the note covers enough of the prompt; *variants* holds each counted word with its synonyms."""
+    if not variants:
+        return False
+
+    def _index(text: str) -> tuple[set[str], dict[str, list[str]]]:
+        # Every partial token_matches needs the same first 3 letters, so bucket by them.
+        words = set(tokenize(text))
+        stems: dict[str, list[str]] = {}
+        for word in words:
+            stems.setdefault(word[:3], []).append(word)
+        return words, stems
+
+    def _best(group: list[str], index: tuple[set[str], dict[str, list[str]]]) -> float:
+        words, stems = index
+        if any(q in words for q in group):
+            return 1.0
+        return max((token_matches(q, w) for q in group for w in stems.get(q[:3], ())), default=0.0)
+
+    title_index, note_index = _index(title), _index(f"{title}\n{body}")
+    found = [_best(group, note_index) for group in variants]
+    if len(variants) == 1:
+        return found[0] == 1.0
+    total = sum(g * g for g in found) + HOOK_TITLE_WEIGHT * sum(_best(group, title_index) ** 2 for group in variants)
+    return sum(g > 0 for g in found) >= HOOK_MIN_MATCHED and total / len(variants) >= HOOK_MIN_COVERAGE
+
+
 def handle_user_prompt(vault: str | Path, payload: dict[str, Any], *, client: str = "claude") -> dict[str, Any]:
     """Inject relevant, non-duplicate vault excerpts for the user's prompt."""
     prompt = payload.get("prompt")
@@ -1293,12 +1336,18 @@ def handle_user_prompt(vault: str | Path, payload: dict[str, Any], *, client: st
 
     weighted_m, _ = expand_query_tokens(m_tokens, vault=vault_root)
     excerpt_tokens = [tok for tok, _, _ in weighted_m] if weighted_m else m_tokens
+    gate_terms = prompt_gate_terms(prompt)
+    _, synonyms_of = expand_query_tokens(gate_terms, vault=vault_root)
+    gate_variants = [[term, *synonyms_of.get(term, [])] for term in gate_terms]
     for hit in hits:
         if len(blocks) >= 3:
             break
         rel_path = hit["rel_path"]
         sha = hit["sha256"]
         if injected.get(rel_path) == sha:
+            continue
+        # A hit above the vector similarity floor stands on that evidence, with or without shared words.
+        if not hit.get("vector_hit") and not passes_prompt_gate(gate_variants, hit["title"], hit["body"]):
             continue
         excerpt = build_match_excerpt(hit["body"], excerpt_tokens, max_chars=700)
         if not excerpt:

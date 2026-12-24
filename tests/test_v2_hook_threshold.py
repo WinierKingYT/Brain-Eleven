@@ -1,0 +1,126 @@
+"""Vault-size-independent relevance gate of the prompt hook."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from brain_eleven.runtime.retrieval_eval import DEFAULT_FIXTURE_VAULT, DEFAULT_NO_ANSWER_CASES, evaluate_no_answer_cases, run_retrieval_eval
+from brain_eleven.vault import (
+    dispatch_hook,
+    enable_embeddings,
+    init_vault,
+    note_create,
+    search_notes,
+    set_embed_fn_override,
+    sync_embeddings,
+    sync_vault,
+)
+from brain_eleven.vault import hooks
+
+NOTE = "Bilgi/Kavramlar/Zurafa-Bakimi.md"
+BODY = "# Zürafa Bakımı\n\nZürafa barınağında akasya yaprağı verilir, su yalağı her sabah yıkanır.\n"
+RELEVANT = "zürafa barınağında akasya yaprağı"
+IRRELEVANT = "balkon boyası hangi mevsimde sürülür, akasya gölgesinde kahvaltı masası kurulur mu"
+
+
+@pytest.fixture(autouse=True)
+def isolated(tmp_path, monkeypatch):
+    monkeypatch.setenv("BRAIN_ELEVEN_STATE_DIR", str(tmp_path / "state"))
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    set_embed_fn_override(None)
+    yield
+    set_embed_fn_override(None)
+
+
+def _vault(tmp_path: Path) -> Path:
+    vault = tmp_path / "kasa"
+    init_vault(vault)
+    note_create(vault, NOTE, BODY, allow_similar=True)
+    return vault
+
+
+def _ask(vault: Path, prompt: str, sid: str) -> str:
+    out = dispatch_hook(vault, "claude", "UserPromptSubmit", {"session_id": sid, "prompt": prompt})
+    return str((out.get("hookSpecificOutput") or {}).get("additionalContext") or "")
+
+
+def _v(*tokens: str) -> list[list[str]]:
+    return [[t] for t in tokens]
+
+
+def test_apostrophe_suffix_and_question_words_leave_the_count():
+    assert hooks.prompt_gate_terms("17'ye kadar BES’teki birikim kaç") == ["17", "bes", "birikim"]
+    assert hooks.prompt_gate_terms("neydi nasıldı hangisi devam") == []
+
+
+def test_gate_boundaries():
+    keep = hooks.passes_prompt_gate
+    body = "elma armut"
+    others = ("qqq", "www", "eee", "rrr", "ttt")
+    assert keep(_v("elma", "armut", *others[:4]), "", body)  # 2/6 = 0.333
+    assert not keep(_v("elma", "armut", *others), "", body)  # 2/7 = 0.286
+    assert keep(_v("elma", "armut", *others), "elma armut", body)  # title bonus: 2.5/7
+    assert not keep(_v("elma", "qqq"), "elma", body)  # one matched token is not enough
+    assert keep(_v("elma"), "", body)
+    assert not keep(_v("elmalar"), "", body)  # single token must match fully
+    assert not keep([], "elma", body)
+    assert keep([["apple", "elma"], ["armut"]], "", body)  # synonym variant counts for its token
+
+
+def test_relevant_kept_irrelevant_dropped_and_unchanged_by_300_notes(tmp_path):
+    vault = _vault(tmp_path)
+    before = [NOTE[:-3] in _ask(vault, q, f"a{i}") for i, q in enumerate((RELEVANT, IRRELEVANT))]
+    assert before == [True, False]
+    filler = vault / "Bilgi" / "Kavramlar"
+    for i in range(300):
+        (filler / f"Dolgu-{i:03d}.md").write_text(f"# Dolgu {i}\n\nkelime{i} metin{i} paragraf{i}\n", encoding="utf-8")
+    sync_vault(vault)
+    after = [NOTE[:-3] in _ask(vault, q, f"b{i}") for i, q in enumerate((RELEVANT, IRRELEVANT))]
+    assert after == before
+
+
+def test_synonym_question_passes(tmp_path):
+    vault = _vault(tmp_path)
+    (vault / "Bilgi" / "Eşanlamlılar.md").write_text("- zurafa | giraffe\n- akasya | acacia\n", encoding="utf-8")
+    assert NOTE[:-3] in _ask(vault, "giraffe acacia feeding schedule", "syn")
+
+
+def test_vector_hit_is_kept_and_default_results_unchanged(tmp_path):
+    vault = _vault(tmp_path)
+    plain = search_notes(vault, RELEVANT)
+    assert plain and all("vector_hit" not in h for h in plain)
+
+    set_embed_fn_override(
+        lambda texts, model, dims, timeout: [
+            [1.0, 0.0] if ("akasya" in t.lower() or "uzun boyunlu" in t.lower()) else [0.0, 1.0] for t in texts
+        ]
+    )
+    enable_embeddings(vault, model="fake-embed", dims=2)
+    sync_embeddings(vault)
+    query = "uzun boyunlu misafirimizin menüsü"
+    hits = {h["rel_path"]: h for h in search_notes(vault, query)}
+    assert hits[NOTE]["vector_hit"] is True
+    assert NOTE[:-3] in _ask(vault, query, "sem")
+
+
+def test_hard_set_hit_at_3():
+    assert run_retrieval_eval(case_set="hard")["sets"]["hard"]["hook"]["hit_at_3"] >= 0.67
+
+
+def test_fixture_set_and_dev_noise(monkeypatch):
+    fixture = run_retrieval_eval(case_set="fixture")["sets"]["fixture"]
+    assert fixture["hook"]["hit_at_3"] == 1.0
+
+    cases = json.loads(DEFAULT_NO_ANSWER_CASES.read_text(encoding="utf-8-sig"))["cases"]
+    dev = [c for c in cases if c["split"] == "dev"]
+
+    def noise() -> float:
+        return evaluate_no_answer_cases(DEFAULT_FIXTURE_VAULT, dev)["hook"]["noise_rate"]
+
+    gated = noise()
+    monkeypatch.setattr(hooks, "passes_prompt_gate", lambda *a: True)
+    assert gated < noise()
