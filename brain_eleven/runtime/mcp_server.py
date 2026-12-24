@@ -28,6 +28,7 @@ from brain_eleven.vault import (
     write_learning,
     write_receipt,
 )
+from brain_eleven.vault.frontmatter import SOZ_LABELS
 from brain_eleven.vault.index import _norm_rel_fold, closest_notes, note_summaries
 from brain_eleven.vault.writer import NoteNotFoundError
 from brain_eleven.vault.paths import resolve_vault_note, validate_vault_root
@@ -59,6 +60,11 @@ _RESPONSE_FORMAT: dict[str, Any] = {
     "type": "string",
     "enum": ["concise", "detailed"],
     "description": "concise: only title, description and path per note; detailed (default): full output",
+}
+_SOZ_PROP: dict[str, Any] = {
+    "type": "string",
+    "enum": list(SOZ_LABELS),
+    "description": "whose word: owner's decision, owner's idea, or agent's inference",
 }
 _DESCRIPTION_PROP: dict[str, Any] = {"type": "string", "description": "optional one-line description, max 160 chars"}
 
@@ -203,6 +209,7 @@ def _tool_definitions(*, read_only: bool) -> list[dict[str, Any]]:
                             "content": {"type": "string"},
                             "frontmatter": {"type": "object"},
                             "description": _DESCRIPTION_PROP,
+                            "soz": _SOZ_PROP,
                             "allow_similar": {"type": "boolean"},
                         },
                         "required": ["path"],
@@ -286,6 +293,7 @@ def _tool_definitions(*, read_only: bool) -> list[dict[str, Any]]:
                             "trace_id": {"type": "string"},
                             "allow_similar": {"type": "boolean"},
                             "description": _DESCRIPTION_PROP,
+                            "soz": _SOZ_PROP,
                         },
                         "required": ["title", "content"],
                     },
@@ -392,13 +400,23 @@ class BrainMcpServer:
         except (PermissionError, OSError, ValueError):
             return False
 
+    def _show_kept(self, res: dict[str, Any]) -> dict[str, Any]:
+        """Name only the kept decisions this client may see; with none left, the warning goes too."""
+        if "kept_decisions" not in res:
+            return res
+        shown = [rel for rel in res["kept_decisions"] if self._may_show(rel)]
+        if shown:
+            return {**res, "kept_decisions": shown}
+        return {k: v for k, v in res.items() if k not in ("kept_decisions", "soz_warning")}
+
     def _summaries(self, rel_paths: list[Any]) -> list[dict[str, str]]:
         paths = [str(p) for p in rel_paths if p]
         info = note_summaries(self.vault_root, paths)
         out = []
         for rel in dict.fromkeys(paths):
             meta = info.get(rel, {})
-            out.append({"title": meta.get("title", ""), "description": meta.get("description", ""), "rel_path": rel})
+            item = {"title": meta.get("title", ""), "description": meta.get("description", ""), "rel_path": rel}
+            out.append({**item, "soz": meta["soz"]} if meta.get("soz") else item)
         return out
 
     def _call_tool(self, name: str, args: dict[str, Any]) -> Any:
@@ -575,12 +593,13 @@ class BrainMcpServer:
             if fm is not None and not isinstance(fm, dict):
                 raise ValueError("frontmatter must be an object")
             content = str(args.get("content") or "")
-            if args.get("description"):
+            extra = {k: str(args[k]) for k in ("description", "soz") if args.get(k)}
+            if extra:
                 if fm is None:
                     from brain_eleven.vault.frontmatter import parse_note
 
                     fm, content = parse_note(content)
-                fm = {**fm, "description": str(args["description"])}
+                fm = {**fm, **extra}
             clean_rel = self._assert_path_in_scope(str(args.get("path") or ""), frontmatter=fm)
             res = note_create(
                 self.vault_root,
@@ -599,7 +618,7 @@ class BrainMcpServer:
                         "if it builds on it."
                     ),
                 }
-            return res
+            return self._show_kept(res)
 
         if name == "brain_note_edit":
             clean_rel = self._assert_path_in_scope(str(args.get("path") or ""))
@@ -609,7 +628,7 @@ class BrainMcpServer:
             fm_up = args.get("frontmatter")
             if fm_up is not None and not isinstance(fm_up, dict):
                 raise ValueError("frontmatter must be an object")
-            return note_edit(
+            res = note_edit(
                 self.vault_root,
                 clean_rel,
                 expected_hash=str(args.get("expected_sha256") or ""),
@@ -624,6 +643,7 @@ class BrainMcpServer:
                 if self.allow_all_projects
                 else (lambda fm: self._assert_path_in_scope(clean_rel, frontmatter=fm)),
             )
+            return self._show_kept(res)
 
         if name == "brain_note_delete":
             clean_rel = self._assert_path_in_scope(str(args.get("path") or ""))
@@ -668,6 +688,7 @@ class BrainMcpServer:
                 allow_similar=bool(args.get("allow_similar", False)),
                 client=self.client,
                 description=str(args.get("description") or ""),
+                soz=str(args.get("soz") or ""),
             )
 
         if name == "brain_ask":

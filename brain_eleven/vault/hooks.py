@@ -28,7 +28,7 @@ from brain_eleven.runtime.secret_check import contains_secret
 from brain_eleven.runtime.path_safety import replace_with_retry
 
 from .compact import _split_sections, companion_compact
-from .frontmatter import decode_note_bytes, parse_note, read_note_text
+from .frontmatter import decode_note_bytes, parse_note, read_note_text, soz_suffix
 from .index import HOOK_SYNC_INTERVAL_S, build_match_excerpt, index_db_path, search_notes, sync_vault, sync_vault_if_needed
 from .paths import is_safe_vault_file, is_v2_vault, state_dir_for_vault, validate_vault_root
 from .search_text import meaningful_tokens, normalize_turkish
@@ -1307,7 +1307,7 @@ def handle_user_prompt(vault: str | Path, payload: dict[str, Any], *, client: st
         if _is_secret_line(link_target):
             continue
         safe_title = "[redacted]" if _is_secret_line(hit["title"]) else hit["title"]
-        header_line = f"### [[{link_target}]] ({safe_title})"
+        header_line = f"### [[{link_target}]] ({safe_title}){soz_suffix(hit.get('soz', ''))}"
         block = f"{header_line}\n{excerpt}"
 
         sep = 2 if blocks else 0

@@ -27,8 +27,8 @@ from brain_eleven.runtime.capture_safety import contains_any_secret
 from brain_eleven.runtime.path_safety import is_reparse_or_symlink, replace_with_retry
 from brain_eleven.runtime.secret_check import contains_secret
 
-from .frontmatter import decode_note_bytes, extract_title, parse_note, render_note, validate_description, validate_trace_id
-from .index import _is_similarity_eligible, _norm_rel_fold, find_similar_notes, update_note_in_index
+from .frontmatter import SOZ_DECISION, decode_note_bytes, extract_title, note_soz, parse_note, render_note, validate_description, validate_soz, validate_trace_id
+from .index import _is_similarity_eligible, _norm_rel_fold, find_similar_notes, protected_decisions, update_note_in_index
 from .paths import is_safe_vault_file, resolve_vault_note, state_dir_for_vault, validate_vault_root
 
 _PROCESS_LOCKS: dict[str, threading.Lock] = {}
@@ -526,6 +526,23 @@ def note_read(vault: str | Path, rel_path: str | Path) -> dict[str, Any]:
     }
 
 
+def _decision_warning(vault_root: Path, clean_rel: str, frontmatter: dict[str, Any]) -> dict[str, Any]:
+    """Tell the writer at once when `yerine` names an owner decision this note may not hide."""
+    if not frontmatter.get("yerine"):
+        return {}
+    try:
+        kept = protected_decisions(vault_root, clean_rel)
+    except (sqlite3.Error, OSError):
+        return {}
+    if not kept:
+        return {}
+    return {
+        "soz_warning": "Eleven'ın kararı (kept_decisions) aramada kalır, bu not onun yerine geçmez. "
+        'Yeni kararı Eleven verdiyse bu nota "soz": "eleven-karar" yaz.',
+        "kept_decisions": kept,
+    }
+
+
 def _normalize_text(text: str) -> str:
     clean = text.replace("\r\n", "\n").replace("\r", "\n")
     if clean and not clean.endswith("\n"):
@@ -558,6 +575,7 @@ def note_create(
         eff_fm = dict(parsed_fm)
     if "description" in eff_fm:
         validate_description(eff_fm["description"])
+    validate_soz(eff_fm.get("soz"))
 
     if eff_fm.get("tags") and _norm_rel_fold(clean_rel) != "bilgi/etiketler.md":
         from .tags import canonicalize_tags
@@ -629,6 +647,7 @@ def note_create(
     }
     if similar_links:
         res["similar_to"] = similar_links
+    res.update(_decision_warning(vault_root, clean_rel, eff_fm))
     if index_stale:
         res["index_stale"] = True
     try:
@@ -777,9 +796,12 @@ def note_edit(
             updated_text = render_note(merged, orig_body)
 
         validate_note_content_safe(updated_text)
+        final_fm, _ = parse_note(updated_text)
+        soz_given = "soz" in (eff_updates or {}) or content is not None or replace_old is not None
+        if soz_given and final_fm.get("soz") != orig_fm.get("soz"):
+            validate_soz(final_fm.get("soz"))  # an old hand-written value never blocks another edit
         if check_frontmatter is not None:
-            final_fm, _ = parse_note(updated_text)
-            check_frontmatter(final_fm if isinstance(final_fm, dict) else {})
+            check_frontmatter(final_fm)
         payload_bytes = updated_text.encode("utf-8")
         new_hash = sha256_bytes(payload_bytes)
         history_note = ""
@@ -797,8 +819,18 @@ def note_edit(
         "path": clean_rel,
         "sha256": new_hash,
         "previous_sha256": actual_hash,
+        **_decision_warning(vault_root, clean_rel, final_fm),
         "size": len(payload_bytes),
     }
+    if note_soz(orig_fm) == SOZ_DECISION and (
+        note_soz(final_fm) != SOZ_DECISION
+        or (str(final_fm.get("validity") or "").strip().lower() == "rejected" != orig_fm.get("validity"))
+    ):
+        res.pop("kept_decisions", None)
+        res["soz_warning"] = (
+            "Bu not Eleven'ın kararıydı; bu düzenleme onu geçersiz kıldı ya da etiketini değiştirdi. "
+            "Eleven istemediyse `note-restore` ile geri al."
+        )
     if history_note:
         res["history"] = history_note  # the old text held a secret: kept without those paragraphs, or not at all
     if index_stale:

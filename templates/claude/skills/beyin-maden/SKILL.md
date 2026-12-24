@@ -25,11 +25,13 @@ Amaç: Tamamlanan oturum transkriptlerinden gürültü ve sır üretmeden yalnı
        "body": "En fazla 600 karakter kalıcı özet veya soru",
        "project": "<proje-adı veya boş>",
        "evidence": "Özette birebir geçen en fazla 200 karakter alıntı",
-       "confidence": "low | medium | high"
+       "confidence": "low | medium | high",
+       "soz": "eleven-karar | eleven-fikir | ajan"
      }
    ]
    ```
    - `evidence` alanı `mine prepare` çıktısından birebir alıntı olmalıdır; tahmine dayalı kanıt yazma.
+   - `soz`: kararı ya da fikri Eleven söylediyse `eleven-karar` / `eleven-fikir`, ajan söylediyse `ajan`. İlk ikisinde `evidence` bir `[Kullanıcı n]` satırından olmalı (`[Otomatik n]` Eleven'ın yazdığı değildir); değilse not `ajan` olarak yazılır (`soz_lowered`).
    - Emin olmadığın çıkarımlara `low` ver (otomatik elenir).
    - İşe yarayan bir teknik `technique`; bir standarda aitse `"standard": "<slug>"` ekle: karta değil, o standardın `Denemeler.md` "Aday Farklar" bölümüne düşer (`standard-record <slug> --promote <no>` ile karta taşınır).
 3. **Doğrula ve kasaya işle:**

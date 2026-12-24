@@ -23,7 +23,18 @@ import unicodedata
 from brain_eleven.runtime.capture_safety import contains_any_secret
 from brain_eleven.runtime.secret_check import contains_secret
 
-from .frontmatter import decode_note_bytes, extract_links, extract_title, first_meaningful_sentence, note_description, parse_note, validate_trace_id
+from .frontmatter import (
+    SOZ_DECISION,
+    decode_note_bytes,
+    extract_links,
+    extract_title,
+    first_meaningful_sentence,
+    note_description,
+    note_soz,
+    parse_note,
+    soz_suffix,
+    validate_trace_id,
+)
 from .paths import is_safe_vault_file, resolve_vault_note, state_dir_for_vault, validate_vault_root
 from .search_text import meaningful_tokens, normalize_turkish, token_matches, tokenize
 
@@ -940,6 +951,50 @@ IMPLICIT_REPLACE = True
 _IMPLICIT_REPLACE_TYPES = ("decision", "learning")
 
 
+def _row_soz(frontmatter_json: Any) -> str:
+    try:
+        return note_soz(json.loads(frontmatter_json or "{}"))
+    except (json.JSONDecodeError, TypeError):
+        return ""
+
+
+def _soz_map(conn: sqlite3.Connection, rel_paths: list[str]) -> dict[str, str]:
+    """``{rel_path: soz}`` for the notes that state whose word they are."""
+    wanted = list(dict.fromkeys(rel_paths))
+    out: dict[str, str] = {}
+    for start in range(0, len(wanted), _SQL_CHUNK):
+        batch = wanted[start : start + _SQL_CHUNK]
+        placeholders = ",".join("?" for _ in batch)
+        for row in conn.execute(f"SELECT rel_path, frontmatter_json FROM notes WHERE rel_path IN ({placeholders})", batch):
+            soz = _row_soz(row["frontmatter_json"])
+            if soz:
+                out[row["rel_path"]] = soz
+    return out
+
+
+def _split_decision_edges(
+    conn: sqlite3.Connection, edges: list[tuple[str, str]]
+) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
+    """2.9.0: ``(kept, blocked)`` replace edges. Only another decision of the owner's may hide the owner's decision."""
+    soz = _soz_map(conn, [p for edge in edges for p in edge]) if edges else {}
+    kept: list[tuple[str, str]] = []
+    blocked: list[tuple[str, str]] = []
+    for src, dst in edges:
+        bad = src != dst and soz.get(dst) == SOZ_DECISION and soz.get(src) != SOZ_DECISION
+        (blocked if bad else kept).append((src, dst))
+    return kept, blocked
+
+
+def protected_decisions(vault: str | Path, rel_path: str) -> list[str]:
+    """The owner's decisions that *rel_path* names in `yerine` but may not replace (it is not one itself)."""
+    db_path = index_db_path(validate_vault_root(vault))
+    if not db_path.is_file():
+        return []
+    with closing(_connect(db_path)) as conn:
+        edges = [e for e in _replaces_edges(conn, live_only=False) if e[0] == rel_path]
+        return sorted(dst for _, dst in _split_decision_edges(conn, edges)[1])
+
+
 def _fm_date(frontmatter_json: Any) -> str:
     try:
         fm = json.loads(frontmatter_json or "{}")
@@ -957,7 +1012,7 @@ def _fm_date(frontmatter_json: Any) -> str:
 # B19: the implicit edges are computed when the index changes and kept in `meta`, so a search reads one row
 # instead of loading and normalizing every decision/learning note. Any note write drops the row; a reader
 # that finds no row computes the edges itself, so a missed refresh only costs time, never correctness.
-_IMPLICIT_CACHE_KEY = "implicit_replace_edges_v1"
+_IMPLICIT_CACHE_KEY = "implicit_replace_edges_v2"
 
 
 def _implicit_replace_edges(conn: sqlite3.Connection) -> list[tuple[str, str]]:
@@ -1007,6 +1062,7 @@ def _compute_implicit_replace_edges(conn: sqlite3.Connection) -> list[tuple[str,
     except sqlite3.Error:
         return None
     groups: dict[tuple[str, str, str, str], list[tuple[str, str]]] = {}
+    decisions = {str(r["rel_path"]) for r in rows if _row_soz(r["frontmatter_json"]) == SOZ_DECISION}
     for row in rows:
         title_key = " ".join(normalize_turkish(str(row["title"] or "")).split())
         if not title_key:
@@ -1022,10 +1078,14 @@ def _compute_implicit_replace_edges(conn: sqlite3.Connection) -> list[tuple[str,
         if len(members) < 2:
             continue
         members.sort(key=lambda m: (m[0], m[1]))
+        # The owner's decisions are versions of each other only; a newer agent note neither hides nor revives one.
+        decided = [m for m in members if m[1] in decisions]
+        if len(decided) > 1 and decided[-1][0] != decided[-2][0]:
+            edges.extend((decided[-1][1], rel) for _, rel in decided[:-1])
         newest_stamp, newest_rel = members[-1]
         if members[-2][0] == newest_stamp:
             continue  # two notes share the newest date: no version order, hide nothing
-        edges.extend((newest_rel, rel) for stamp, rel in members[:-1])
+        edges.extend((newest_rel, rel) for _, rel in members[:-1] if rel not in decisions)
     return edges
 
 
@@ -1040,6 +1100,7 @@ def replaced_notes_of(vault: str | Path, rel_paths: list[str]) -> dict[str, list
     if not db_path.is_file():
         return out
     with closing(_connect(db_path)) as conn:
+        found: list[sqlite3.Row] = []
         for start in range(0, len(wanted), _SQL_CHUNK):
             batch = wanted[start : start + _SQL_CHUNK]
             placeholders = ",".join("?" for _ in batch)
@@ -1051,6 +1112,10 @@ def replaced_notes_of(vault: str | Path, rel_paths: list[str]) -> dict[str, list
                 """,
                 batch,
             ):
+                found.append(row)
+        blocked = set(_split_decision_edges(conn, [(r["src_rel"], r["target_rel"]) for r in found])[1])
+        for row in found:
+            if (row["src_rel"], row["target_rel"]) not in blocked:
                 out.setdefault(row["src_rel"], []).append({"rel_path": row["target_rel"], "title": _safe_meta(row["title"])})
         wanted_set = set(wanted)
         implicit = [(src, dst) for src, dst in _implicit_replace_edges(conn) if src in wanted_set]
@@ -1110,7 +1175,7 @@ def _replaced_paths(conn: sqlite3.Connection) -> set[str]:
     Self-replacement and notes inside a `yerine` cycle are never hidden, so a wrong
     relation can't make every version disappear; doctor reports both.
     """
-    edges = _replaces_edges(conn, live_only=True)
+    edges, _ = _split_decision_edges(conn, _replaces_edges(conn, live_only=True))
     in_cycle = {node for cycle in _replace_cycles(edges) for node in cycle}
     hidden = {dst for src, dst in edges if src != dst and dst not in in_cycle}
     # B14: an explicit `yerine` link always wins; the implicit rule never hides a note another note replaces
@@ -1121,14 +1186,16 @@ def _replaced_paths(conn: sqlite3.Connection) -> set[str]:
 
 
 def replace_relation_problems(vault: str | Path) -> dict[str, list[Any]]:
-    """B9 doctor check: notes that replace themselves and cycles among `yerine` relations."""
+    """B9 doctor check: notes that replace themselves, `yerine` cycles, and links that may not hide a decision."""
     vault_root = validate_vault_root(vault)
     db_path = index_db_path(vault_root)
     if not db_path.is_file():
-        return {"self": [], "cycles": []}
+        return {"self": [], "cycles": [], "decisions": []}
     with closing(_connect(db_path)) as conn:
         edges = _replaces_edges(conn, live_only=False)
+        blocked = _split_decision_edges(conn, _replaces_edges(conn, live_only=True))[1]
     return {
+        "decisions": [{"new": src, "decision": dst} for src, dst in sorted(blocked)],
         "self": sorted({src for src, dst in edges if src == dst}),
         "cycles": _replace_cycles(edges),
     }
@@ -1162,6 +1229,9 @@ def _recency_tiebreak(items: list[tuple[Any, ...]]) -> list[tuple[Any, ...]]:
         for i in range(len(out) - 1):
             hi, lo = out[i], out[i + 1]
             if hi[0] <= 0 or lo[0] < hi[0] * (1.0 - RECENCY_TIE_RATIO):
+                continue
+            # A newer note may not step over the owner's decision unless it is one too.
+            if _row_soz(hi[1]["frontmatter_json"]) == SOZ_DECISION != _row_soz(lo[1]["frontmatter_json"]):
                 continue
             if str(lo[1]["updated_at"] or "") > str(hi[1]["updated_at"] or "") and _recency_peers(hi, lo):
                 out[i], out[i + 1] = lo, hi
@@ -1587,6 +1657,7 @@ def search_notes(
 
     results: list[dict[str, Any]] = []
     for score, row, note_project, body_text in kw_results[:limit]:
+        soz = _row_soz(row["frontmatter_json"])
         results.append(
             {
                 "rel_path": row["rel_path"],
@@ -1600,6 +1671,7 @@ def search_notes(
                 "sha256": row["sha256"],
                 "updated_at": row["updated_at"],
                 "body": body_text,
+                **({"soz": soz} if soz else {}),
             }
         )
     return results
@@ -1902,7 +1974,7 @@ def build_query_context(
     primary_selected: list[dict[str, Any]] = []
     for hit in hits:
         link_target = re.sub(r"\.md$", "", hit["rel_path"], flags=re.IGNORECASE)
-        header = f"### [[{link_target}]] ({hit['title']})"
+        header = f"### [[{link_target}]] ({hit['title']}){soz_suffix(hit.get('soz', ''))}"
         hit_meta = {k: v for k, v in hit.items() if k != "body"}
         older = older_by_hit.get(hit["rel_path"]) or []
         if older:
@@ -1955,7 +2027,8 @@ def build_query_context(
                     t_target = re.sub(r"\.md$", "", t_rel, flags=re.IGNORECASE)
                     src_target = re.sub(r"\.md$", "", src_rel, flags=re.IGNORECASE)
                     t_title = _safe_meta(row["title"])
-                    header = f"### [[{t_target}]] ({t_title}) *(via [[{src_target}]])*"
+                    t_soz = _row_soz(row["frontmatter_json"])
+                    header = f"### [[{t_target}]] ({t_title}) *(via [[{src_target}]])*{soz_suffix(t_soz)}"
                     hit_meta = {
                         "rel_path": t_rel,
                         "title": t_title,
@@ -1968,6 +2041,7 @@ def build_query_context(
                         "sha256": row["sha256"],
                         "updated_at": row["updated_at"],
                         "via_link": src_rel,
+                        **({"soz": t_soz} if t_soz else {}),
                     }
                     if not _append_block(header, row["body"], hit_meta, max_excerpt=500):
                         break
@@ -2194,6 +2268,8 @@ def note_summaries(vault: str | Path, rel_paths: list[str]) -> dict[str, dict[st
                     "\n".join(_scrub_secret_lines(row["body"]))
                 )
                 out[row["rel_path"]] = {"title": _safe_meta(row["title"]), "description": _safe_meta(desc)}
+                if note_soz(fm):
+                    out[row["rel_path"]]["soz"] = note_soz(fm)
     return out
 
 

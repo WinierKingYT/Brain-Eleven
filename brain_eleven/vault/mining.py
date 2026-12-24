@@ -18,6 +18,7 @@ from brain_eleven.runtime.secret_check import contains_secret
 from brain_eleven.runtime.token_estimate import ConservativeTokenEstimator
 from brain_eleven.runtime.path_safety import replace_with_retry
 
+from .frontmatter import SOZ_DECISION, note_soz, soz_section_line, validate_soz
 from .index import (
     _connect,
     _ensure_schema,
@@ -477,6 +478,7 @@ def parse_transcript_jsonl(
 
     turns: list[dict[str, str]] = []
     current_user = ""
+    current_auto = False
     current_assistant_final = ""
     decisions: list[str] = []
     tool_errors: list[str] = []
@@ -499,7 +501,8 @@ def parse_transcript_jsonl(
     def _flush_turn() -> None:
         nonlocal current_user, current_assistant_final
         if current_user or current_assistant_final:
-            turns.append({"user": current_user, "assistant": current_assistant_final})
+            label = "Otomatik" if current_auto else "Kullanıcı"
+            turns.append({"user": current_user, "assistant": current_assistant_final, "label": label})
             current_user = ""
             current_assistant_final = ""
 
@@ -552,7 +555,13 @@ def parse_transcript_jsonl(
                 for er in errs:
                     _add_error(er)
                 safe_texts = [_clean_line(t) for t in texts if t.strip() and not _has_secret(t)]
-                current_user = " ".join(safe_texts).strip()
+                # Not typed by the owner: harness text, a compaction summary, a sub-agent's prompt.
+                typed = [t for t in safe_texts if not t.casefold().startswith((*_TRANSCRIPT_NOISE_PREFIXES, "<task-notification"))]
+                current_auto = not typed or any(
+                    entry.get(k) is True for k in ("isMeta", "isCompactSummary", "isSidechain")
+                )
+                # One message can hold the owner's text and harness blocks: keep only what was typed.
+                current_user = " ".join(typed or safe_texts).strip()
                 continue
 
             if etype == "assistant" or (not etype and role == "assistant"):
@@ -619,7 +628,7 @@ def parse_transcript_jsonl(
     for idx, tr in enumerate(turns, start=1):
         parts: list[str] = []
         if tr["user"]:
-            parts.append(f"[Kullanıcı {idx}] {tr['user']}")
+            parts.append(f"[{tr['label']} {idx}] {tr['user']}")
         if tr["assistant"]:
             parts.append(f"[Asistan {idx}] {tr['assistant']}")
         if not parts:
@@ -743,6 +752,10 @@ def mine_prepare(
     }
 
 
+_MIN_OWNER_EVIDENCE_CHARS = 4  # "evet" counts, a stray letter does not
+_OWNER_LINE = re.compile(r"\[Kullanıcı \d+\] ")
+
+
 def _norm_ws_fold(text: str) -> str:
     return " ".join((text or "").split()).casefold()
 
@@ -786,8 +799,13 @@ def _validate_apply_items(raw_payload: Any, job_project: str) -> list[dict[str, 
         standard = _clean_line(str(item.get("standard") or ""))
         if standard and kind != "technique":
             raise ValueError(f"Öğe #{idx}: `standard` alanı yalnız `technique` için")
+        try:
+            soz = validate_soz(item.get("soz"))
+        except ValueError as exc:
+            raise ValueError(f"Öğe #{idx} {exc}") from None
         validated.append(
             {
+                "soz": soz,
                 "kind": kind,
                 "title": title,
                 "body": body,
@@ -846,6 +864,8 @@ def mine_apply(
     else:
         extract_text = parse_transcript_jsonl(job["transcript_path"])["extract_text"]
     norm_extract = _norm_ws_fold(extract_text)
+    # Only what the owner typed can be the owner's word; one line per message in the extract.
+    owner_lines = [_norm_ws_fold(ln) for ln in extract_text.splitlines() if _OWNER_LINE.match(ln)]
 
     stamp = now if now is not None else _local_now()
     date_str = stamp.strftime("%Y-%m-%d")
@@ -857,6 +877,7 @@ def mine_apply(
     questions: list[dict[str, Any]] = []
     candidates: list[dict[str, str]] = []
     dropped: list[dict[str, str]] = []
+    soz_lowered: list[str] = []
 
     for it in items:
         if it["confidence"] == "low":
@@ -869,6 +890,13 @@ def mine_apply(
         if _has_secret(it["title"]) or _has_secret(it["body"]) or _has_secret(it["evidence"]):
             dropped.append({"title": it["title"], "reason": "secret_detected"})
             continue
+
+        soz = it["soz"]
+        if soz.startswith("eleven-") and (
+            len(norm_ev) < _MIN_OWNER_EVIDENCE_CHARS or not any(norm_ev in ln for ln in owner_lines)
+        ):
+            soz = "ajan"
+            soz_lowered.append(it["title"])
 
         item_proj = it["project"]
         if it["kind"] == "question":
@@ -905,14 +933,18 @@ def mine_apply(
             continue
 
         similar = find_similar_notes(vault_root, it["title"], it["body"], project=item_proj, limit=1)
-        if similar:
-            target_rel = similar[0]["rel_path"]
-            cur = note_read(vault_root, target_rel)
+        cur = note_read(vault_root, similar[0]["rel_path"]) if similar else None
+        # The owner's decision goes into another decision note or its own, never into a note of someone else's.
+        if cur is not None and (soz != SOZ_DECISION or note_soz(cur["frontmatter"]) == SOZ_DECISION):
+            target_rel = cur["path"]
             ek = (
                 f"## Ek Kanıt ({date_str})\n\n{it['body']}\n\n"
                 f"> Kanıt: {it['evidence']}\n"
                 f"- Maden: {miner_author} ({session_hash})\n"
             )
+            soz_line = soz_section_line(note_soz(cur["frontmatter"]), soz)
+            if soz_line:
+                ek += f"{soz_line}\n"
             note_edit(vault_root, target_rel, expected_hash=cur["sha256"], append=ek)
             updated.append(target_rel)
         else:
@@ -929,6 +961,7 @@ def mine_apply(
                 mined_from=session_hash,
                 scope="project" if item_proj else "shared",
                 log_daily=False,
+                soz=soz,
             )
             created.append(w_res["path"])
 
@@ -976,6 +1009,7 @@ def mine_apply(
         "questions": questions,
         "candidates": candidates,
         "dropped": dropped,
+        "soz_lowered": soz_lowered,
         "summary": summary_text,
         "daily_note": daily_rel,
     }
