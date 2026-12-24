@@ -19,8 +19,8 @@ def test_dev_set_catch_and_false_alarm_rates():
     other = [c for c in cases if c["expected"] == "degil"]
     caught = sum(looks_lasting(c["text"]) for c in lasting)
     false = sum(looks_lasting(c["text"]) for c in other)
-    assert caught / len(lasting) >= 0.70
-    assert false / len(other) <= 0.10
+    assert caught / len(lasting) >= 0.80
+    assert false / len(other) <= 0.05
 
 
 @pytest.mark.parametrize("text", [
@@ -89,3 +89,21 @@ def test_title_limit_empty_title_and_empty_project():
     assert shlex.split(hint["command"])[4] == "bundan sonra"
     hint = build_hint("çünkü '''", project="p", receipt_path="r.md")
     assert shlex.split(hint["command"])[4] == "çünkü"
+
+
+def test_unsafe_vault_path_gives_no_command():
+    for bad in ('C:/a"b', "C:/a$(b)", "C:/a`b", "C:/%TEMP%"):
+        assert build_hint("Karar: x", project="p", receipt_path="r.md", vault=bad) is None
+
+
+@pytest.mark.parametrize("text,lasting", [
+    ("Eklenti gizli sekmede çalışmıyor", True),
+    ("Eklenti gizli sekmede calismiyor", True),
+    ("Fiyatlar kuruş olarak saklanır", True),
+    ("Testler geçiyor, CI bekliyor", False),
+    ("2.4.1 birleşti: boş liste hata vermiyor", False),
+    ("Sayfa eklendi, artık donmuyor", False),
+    ("Kapı açılmıyor, yarın bakılacak", False),
+])
+def test_rule_clauses_against_status_and_release_notes(text, lasting):
+    assert looks_lasting(text) is lasting
