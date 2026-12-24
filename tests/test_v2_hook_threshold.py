@@ -188,6 +188,39 @@ def test_past_we_verbs_give_dated_evidence(verb):
     assert hooks.past_work_span(prompt, parse_temporal(prompt)) is not None
 
 
+@pytest.mark.parametrize(
+    "prompt, day",
+    [
+        ("dün ne yaptım", "23"),
+        ("dün ne yapıldı", "23"),
+        ("dün neler yapıldı", "23"),
+        ("dün hangi işler bitti", "23"),
+        ("dünkü iş özeti", "23"),
+        ("bugün yapılanları özetle", "24"),
+        ("geçen hafta yaptıklarımızı özetle", "17"),
+    ],
+)
+def test_work_report_questions_reach_the_dated_receipt(tmp_path, prompt, day):
+    vault = _vault(tmp_path)
+    receipt = f"Sonuçlar/2026-12-{day}-kilit.md"
+    note_create(vault, receipt, "# Kilit\n\nDosya kilidi onarıldı.\n", frontmatter={"type": "receipt"}, allow_similar=True)
+    with fixed_today("2026-12-24"):
+        assert receipt[:-3] in _ask(vault, prompt, "work")
+
+
+@pytest.mark.parametrize("prompt", ["bugün balığa çıkılır mı", "bu hafta sonu ne pişirsem"])
+def test_small_talk_with_a_date_stays_without_evidence(prompt):
+    assert hooks.past_work_span(prompt, parse_temporal(prompt)) is None
+
+
+@pytest.mark.parametrize(
+    "noun", "lastik jimnastik beklenmedik tanıdık düdük karakteristik didaktik realistik haptik antarktik".split()
+)
+def test_more_nouns_are_not_past_verbs(noun):
+    prompt = f"bugün {noun} alalım"
+    assert hooks.past_work_span(prompt, parse_temporal(prompt)) is None
+
+
 def test_vector_mark_stays_out_of_context_and_cli(tmp_path, capsys):
     vault = _vault(tmp_path)
     set_embed_fn_override(lambda texts, model, dims, timeout: [[1.0, 0.0] for _ in texts])

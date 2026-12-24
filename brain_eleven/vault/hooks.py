@@ -56,8 +56,11 @@ _PAST_WE_VERB = re.compile(r".(?:[pctkfhs]t|[aeioubdgjlmnrvyz]d)[iu]k$")
 # Nouns and adjectives that fit the harmony anyway.
 _NOT_PAST_WE = frozenset(
     "plastik fantastik elastik mistik taktik optik periyodik melodik metodik sporadik lojistik istatistik "
-    "akustik turistik artistik sofistik balistik domestik sadik findik sandik".split()
+    "akustik turistik artistik sofistik balistik domestik sadik findik sandik lastik jimnastik beklenmedik tanidik "
+    "duduk karakteristik didaktik realistik haptik antarktik".split()
 )
+# Work-report words ("what was done", "summarise") that also ask for past work; a closed list, not any past verb.
+_WORK_REPORT_WORD = re.compile(r"(?:yaptim|yaptiklar\w*|yapildi|yapilan(?:lar\w*)?|bitti|bitirdim|ozet(?:i|ini|le|ler|leyin)?)$")
 _GATE_SUFFIX = re.compile(r"(?<=\w)['’]\w+")
 _GATE_QUESTION_WORDS = frozenset(
     "kac kaci kacinci kacta kaca neydi nedir neler neyi nerde nereden nasildi hangisi kimin kimdi misin misiniz "
@@ -1277,7 +1280,9 @@ def past_work_span(prompt: str, span: TemporalSpan | None) -> TemporalSpan | Non
     """*span* only when the prompt asks what was done then; a bare time phrase ("this weekend") does not."""
     if span is None:
         return None
-    if span.kind == "last_session" or any(w not in _NOT_PAST_WE and _PAST_WE_VERB.search(w) for w in tokenize(prompt)):
+    if span.kind == "last_session" or any(
+        _WORK_REPORT_WORD.match(w) or (w not in _NOT_PAST_WE and _PAST_WE_VERB.search(w)) for w in tokenize(prompt)
+    ):
         return span
     return None
 

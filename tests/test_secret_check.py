@@ -43,6 +43,16 @@ def test_task_name_passes():
         "| secret | secret_check.py:24 |",
         "**token:** claude-opus-4-5-20261101",
         "| api key | src/brain_eleven/runtime/check2.py |",
+        "| password | src/auth2.py |",
+        "| şifre | brain_eleven/runtime/secret_check2.py |",
+        "| password | auth.py:L123 |",
+        "**password:** auth.py:L123",
+        "**password:** **src/auth2.py**",
+        "| parola | task-20261224-124154-sifre-filtresi |",
+        "**password:** task-20261224-124154",
+        "| token | **claude-opus-4-5** |",
+        "| token | **2026-12-24T10:00** |",
+        "| token | **128k/200k** |",
     ],
 )
 def test_ordinary_note_lines_pass(line):
@@ -61,6 +71,11 @@ def test_ordinary_note_lines_pass(line):
         "| token | 9f8a7b6c5d4e3f2a1b0c |",
         "**api key:** Zx81QmPl0aVn44TyRe",
         "| secret | 550e8400-e29b-41d4-a716-446655440000 |",
+        "| token | **9f8a7b6c5d4e3f2a1b0c** |",
+        "**token:** **9f8a7b6c5d4e3f2a1b0c**",
+        "| şifre | **Kedi1234!x** |",
+        "| password | **Kedi1234.x** |",
+        "**password:** task-Kedi1234!x",
     ],
 )
 def test_credential_lines_rejected(line):
