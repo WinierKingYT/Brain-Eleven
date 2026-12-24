@@ -1716,6 +1716,15 @@ def handle_stop_or_end(vault: str | Path, event: str, payload: dict[str, Any], *
     project = resolve_project_label(vault_root, cwd)
     state_path, sess = _load_session_state(vault_root, client, session_id, project)
 
+    if event == "SessionEnd":
+        # Daily vault backup: a detached process, never waited for; fail-open.
+        try:
+            from brain_eleven.runtime import backup as _backup
+
+            _backup.baslat_arka_planda(vault_root)
+        except Exception:
+            pass
+
     try:
         from .mining import enqueue_mining_job
 

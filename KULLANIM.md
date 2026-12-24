@@ -9,6 +9,7 @@ kilitler ve oturum durumları kasanın dışında (`~/.brain-eleven/state/`) tut
 ```powershell
 .\kur.ps1 -Kasa "C:\Yol\Brain-Eleven-Kasa"          # yalnız Claude Code
 .\kur.ps1 -Kasa "C:\Yol\Brain-Eleven-Kasa" -Codex   # Claude Code ve Codex
+.\kur.ps1 -Kasa "C:\Yol\Brain-Eleven-Kasa" -Antigravity   # Claude Code ve Antigravity
 ```
 
 Betik kasayı hazırlar, hook'ları ve becerileri kurar, dizini eşitler ve kısa bir durum özetiyle
@@ -39,6 +40,18 @@ Ajana doğal dille söyleyebileceklerin (beceriler):
 
 Hızlı not: `python -m brain_eleven yakala ekle "<bağlantı, dosya ya da metin>"`. Windows'ta
 `yakala kur` bunun için `Ctrl+Alt+B` kısayolu ekler.
+
+## Günlük yedek
+
+Kasan özel bir GitHub deposuna bağlı bir git deposuysa her gün kendiliğinden yedeklenebilir:
+
+```powershell
+python -m brain_eleven yedek ac      # aç (kapatmak için: kapat)
+python -m brain_eleven yedek durum   # son yedek ne zaman, durduysa neden
+python -m brain_eleven yedek simdi   # beklemeden yedekle
+```
+
+Depo özel değilse ya da bir dosyada şifre görürse göndermez, nedenini `yedek durum` yazar.
 
 ## Durumu kontrol etmek
 

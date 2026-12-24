@@ -35,6 +35,8 @@ from brain_eleven.vault.paths import resolve_vault_note, validate_vault_root
 from brain_eleven.vault.search_text import normalize_turkish
 from brain_eleven.vault.standard_usage import record_usage, standard_slug_from_rel, usage_source
 
+RECEIPT_CLIENTS = ["claude", "manual", "orchestra", "codex", "antigravity", "opencode", "gemini"]
+
 SUPPORTED_PROTOCOL_VERSIONS: tuple[str, ...] = (
     "2025-11-25",
     "2025-06-18",
@@ -271,6 +273,7 @@ def _tool_definitions(*, read_only: bool) -> list[dict[str, Any]]:
                             "event_id": {"type": "string"},
                             "trace_id": {"type": "string"},
                             "description": _DESCRIPTION_PROP,
+                            "client": {"type": "string", "enum": list(RECEIPT_CLIENTS)},
                         },
                         "required": ["summary"],
                     },
@@ -666,13 +669,19 @@ class BrainMcpServer:
             return note_restore(self.vault_root, clean_rel, old["version"])
 
         if name == "brain_receipt":
+            receipt_client = self.client
+            if args.get("client") is not None:
+                requested = str(args.get("client"))
+                if requested not in RECEIPT_CLIENTS:
+                    raise ValueError(f"client must be one of: {', '.join(RECEIPT_CLIENTS)}")
+                receipt_client = requested
             return write_receipt(
                 self.vault_root,
                 str(args.get("summary") or ""),
                 project=self.project or "",
                 next_step=args.get("next_step"),
                 sources=args.get("sources"),
-                client=self.client,
+                client=receipt_client,
                 event_id=args.get("event_id"),
                 trace_id=args.get("trace_id"),
                 description=str(args.get("description") or ""),

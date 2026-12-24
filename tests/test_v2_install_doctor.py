@@ -413,3 +413,218 @@ def test_b12_install_codex_hooks_idempotent_uninstall_and_doctor(isolated_env, c
     uninstall(vault, home=home)
     restored = json.loads(codex_hooks.read_text(encoding="utf-8"))
     assert restored == {"description": "mine", "hooks": {"Stop": [user_hook]}}
+
+
+def _ag_summary(vault, home):
+    from brain_eleven.vault.doctor import format_doctor_summary
+
+    return format_doctor_summary(doctor(vault, home=home))
+
+
+def test_doctor_antigravity_missing_file_changes_nothing_and_no_suggestion_without_gemini(isolated_env):
+    vault, home, _ = isolated_env
+    install(vault, home=home, set_default=False)
+    result = doctor(vault, home=home)
+    assert result["clients"]["antigravity"]["state"] == "eksik"
+    assert result["status"] == "READY"
+    assert result["advice"] == []
+    summary = _ag_summary(vault, home)
+    assert "Antigravity" not in summary
+    assert not (home / ".gemini").exists()
+
+
+def test_doctor_antigravity_gemini_cli_alone_is_not_antigravity(isolated_env):
+    vault, home, _ = isolated_env
+    install(vault, home=home, set_default=False)
+    (home / ".gemini" / "config").mkdir(parents=True)
+    assert "install --client antigravity" not in _ag_summary(vault, home)
+
+
+def test_doctor_antigravity_missing_entry_with_antigravity_in_use_suggests_install(isolated_env):
+    vault, home, _ = isolated_env
+    install(vault, home=home, set_default=False)
+    (home / ".gemini" / "antigravity-cli").mkdir(parents=True)
+    result = doctor(vault, home=home)
+    assert result["clients"]["antigravity"]["state"] == "eksik"
+    assert result["advice"] == []
+    summary = _ag_summary(vault, home)
+    assert "Antigravity hook'ları: eksik" in summary
+    assert "install --client antigravity" in summary
+
+
+def test_doctor_antigravity_installed_state(isolated_env):
+    vault, home, _ = isolated_env
+    install(vault, home=home, clients=("claude", "antigravity"))
+    result = doctor(vault, home=home)
+    assert result["clients"]["antigravity"]["state"] == "kurulu"
+    assert result["advice"] == []
+    summary = _ag_summary(vault, home)
+    assert "Antigravity hook'ları: kurulu" in summary
+    assert "install --client antigravity" not in summary
+
+
+def test_doctor_antigravity_broken_json_and_modified_entry_are_bozuk_and_untouched(isolated_env):
+    from brain_eleven.runtime import antigravity_hook as ag
+
+    vault, home, _ = isolated_env
+    install(vault, home=home, clients=("claude", "antigravity"))
+    path = ag.hooks_path(home)
+
+    path.write_text("{ not json", encoding="utf-8")
+    before = path.read_bytes()
+    result = doctor(vault, home=home)
+    assert result["clients"]["antigravity"]["state"] == "dosya_bozuk"
+    assert any(str(path) in a for a in result["advice"])
+    summary = _ag_summary(vault, home)
+    assert "Antigravity hook'ları: hooks.json okunamıyor" in summary and str(path) in summary
+    # install refuses such a file, so it must not be the advice
+    assert "install --client antigravity" not in summary + " ".join(result["advice"])
+    assert path.read_bytes() == before
+
+    path.write_text("[1, 2]", encoding="utf-8")
+    before = path.read_bytes()
+    assert doctor(vault, home=home)["clients"]["antigravity"]["state"] == "dosya_bozuk"
+    assert path.read_bytes() == before
+
+    doc = {"strict-engineering": {"x": 1}, ag.ENTRY_NAME: {"SessionStart": []}}
+    path.write_text(json.dumps(doc), encoding="utf-8")
+    before = path.read_bytes()
+    assert doctor(vault, home=home)["clients"]["antigravity"]["state"] == "bozuk"
+    assert path.read_bytes() == before
+
+
+def test_doctor_antigravity_user_fields_disabled_and_other_vault_are_not_bozuk(isolated_env, tmp_path):
+    from brain_eleven.runtime import antigravity_hook as ag
+
+    vault, home, _ = isolated_env
+    install(vault, home=home, clients=("claude", "antigravity"))
+    path = ag.hooks_path(home)
+    original = path.read_text(encoding="utf-8")
+
+    def state_after(change):
+        doc = json.loads(original)
+        change(doc[ag.ENTRY_NAME])
+        path.write_text(json.dumps(doc), encoding="utf-8")
+        result = doctor(vault, home=home)
+        summary = _ag_summary(vault, home)
+        asks = "install --client antigravity" in summary or any("Antigravity" in a for a in result["advice"])
+        return result["clients"]["antigravity"]["state"], summary, asks
+
+    def user_fields(entry):
+        entry["note"] = "x"
+        entry["Stop"][0]["timeout"] = 30
+        entry["Stop"].append({"type": "command", "command": "echo benim"})
+
+    state, _, asks = state_after(user_fields)
+    assert (state, asks) == ("kurulu", False)
+    state, summary, asks = state_after(lambda e: e.update(enabled=False))
+    assert (state, asks) == ("kapali", False) and "Antigravity hook'ları: kurulu, sen kapatmışsın" in summary
+    state, _, asks = state_after(lambda e: e["Stop"][0].update(command=e["Stop"][0]["command"].replace("launcher.py", "eski/launcher.py")))
+    assert (state, asks) == ("bozuk", True)
+    state, _, asks = state_after(lambda e: e.pop("PreInvocation"))
+    assert (state, asks) == ("bozuk", True)
+
+    other = tmp_path / "kasa2"
+    init_vault(other)
+    install(other, home=home, clients=("antigravity",), set_default=False)
+    assert doctor(vault, home=home)["clients"]["antigravity"]["state"] == "baska_kasa"
+    summary = _ag_summary(vault, home)
+    assert "Antigravity hook'ları: başka bir kasaya bağlı" in summary and "install --client antigravity" not in summary
+
+
+def test_doctor_antigravity_state_does_not_depend_on_the_running_python(isolated_env, tmp_path, monkeypatch):
+    from brain_eleven.runtime import antigravity_hook as ag
+    from brain_eleven.runtime import install as install_module
+
+    vault, home, _ = isolated_env
+    python = tmp_path / "Py thon" / "python.exe"
+    python.parent.mkdir()
+    python.write_text("")
+    with monkeypatch.context() as patch:
+        patch.setattr(install_module, "hook_python", lambda: str(python))
+        ag.install_hooks(vault, home=home)
+    assert ag.entry_state(vault, home=home) == "kurulu"
+    python.unlink()  # that Python was removed: the hook cannot run any more
+    assert ag.entry_state(vault, home=home) == "bozuk"
+
+
+def test_install_says_the_entry_stays_disabled(isolated_env):
+    from brain_eleven.runtime import antigravity_hook as ag
+
+    vault, home, _ = isolated_env
+    assert "uyari" not in ag.install_hooks(vault, home=home)
+    path = ag.hooks_path(home)
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    doc[ag.ENTRY_NAME]["enabled"] = False
+    path.write_text(json.dumps(doc), encoding="utf-8")
+    for _ in range(2):
+        assert "enabled" in install(vault, home=home, clients=("antigravity",), set_default=False)["antigravity"]["uyari"]
+
+
+def test_cli_uninstall_with_broken_antigravity_file_still_removes_claude_and_codex(isolated_env, capsys):
+    from brain_eleven.runtime import antigravity_hook as ag
+
+    vault, home, _ = isolated_env
+    install(vault, home=home, clients=("claude", "codex", "antigravity"), set_default=False)
+    path = ag.hooks_path(home)
+    for broken in ("", "{bozuk"):
+        path.write_text(broken, encoding="utf-8")
+        assert main(["--vault", str(vault), "uninstall", "--home", str(home)]) == 0
+        out = json.loads(capsys.readouterr().out)
+        assert out["status"] == "UNINSTALLED" and out["antigravity"]["status"] == "ERROR"
+        assert path.read_text(encoding="utf-8") == broken
+    for client_file in (home / ".claude" / "settings.json", home / ".codex" / "hooks.json"):
+        assert "launcher.py" not in client_file.read_text(encoding="utf-8")
+
+
+def test_cli_install_with_broken_antigravity_file_installs_nothing(isolated_env, capsys):
+    from brain_eleven.runtime import antigravity_hook as ag
+
+    vault, home, _ = isolated_env
+    path = ag.hooks_path(home)
+    path.parent.mkdir(parents=True)
+    path.write_text("", encoding="utf-8")
+    assert main(["--vault", str(vault), "install", "--home", str(home), "--client", "claude", "--client", "antigravity"]) == 2
+    assert path.read_text(encoding="utf-8") == "" and not (home / ".claude").exists()
+
+
+def test_cli_install_antigravity_keeps_foreign_entry_and_uninstall_removes_only_own(isolated_env, capsys):
+    from brain_eleven.runtime import antigravity_hook as ag
+
+    vault, home, _ = isolated_env
+    v, h = str(vault), str(home)
+    path = ag.hooks_path(home)
+    path.parent.mkdir(parents=True)
+    foreign = {"x": 1, "SessionStart": []}
+    path.write_text(json.dumps({"strict-engineering": foreign}), encoding="utf-8")
+    assert main(["--vault", v, "install", "--home", h, "--client", "claude", "--client", "antigravity"]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["clients"] == ["claude", "antigravity"]
+    assert "antigravity" in out
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    assert ag.ENTRY_NAME in doc
+    assert doc["strict-engineering"] == foreign
+    claude = json.loads((home / ".claude" / "settings.json").read_text(encoding="utf-8"))
+    assert claude["hooks"]
+
+    assert main(["--vault", v, "uninstall", "--home", h]) == 0
+    capsys.readouterr()
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    assert ag.ENTRY_NAME not in doc
+    assert doc["strict-engineering"] == foreign
+
+
+def test_cli_install_without_client_does_not_create_antigravity_hooks(isolated_env, capsys):
+    from brain_eleven.runtime import antigravity_hook as ag
+
+    vault, home, _ = isolated_env
+    assert main(["--vault", str(vault), "install", "--home", str(home)]) == 0
+    capsys.readouterr()
+    assert not ag.hooks_path(home).exists()
+
+
+def test_cli_install_antigravity_then_doctor_reports_kurulu(isolated_env, capsys):
+    vault, home, _ = isolated_env
+    assert main(["--vault", str(vault), "install", "--home", str(home), "--client", "antigravity"]) == 0
+    capsys.readouterr()
+    assert doctor(vault, home=home)["clients"]["antigravity"]["state"] == "kurulu"

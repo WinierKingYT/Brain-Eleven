@@ -21,6 +21,7 @@ MAX_HOOK_INPUT_BYTES = 8 * 1024 * 1024
 ALL_EVENTS = (
     "SessionStart",
     "UserPromptSubmit",
+    "PreInvocation",
     "PreCompact",
     "Stop",
     "SessionEnd",
@@ -42,16 +43,38 @@ def _emit(client: str, result: dict) -> None:
     print(json.dumps(result, ensure_ascii=True), flush=True)
 
 
+def _main_antigravity(args: argparse.Namespace) -> int:
+    """Antigravity: always one line of valid JSON on stdout and exit code 0."""
+    result: dict = {}
+    try:
+        raw = sys.stdin.buffer.read(MAX_HOOK_INPUT_BYTES + 1)
+        if len(raw) <= MAX_HOOK_INPUT_BYTES:
+            payload = json.loads(raw)
+            if isinstance(payload, dict):
+                from brain_eleven.runtime import antigravity_hook
+
+                result = antigravity_hook.run(args.vault, args.event, payload)
+    except Exception:
+        result = {}
+    if not isinstance(result, dict):
+        result = {}
+    print(json.dumps(result, ensure_ascii=True), flush=True)
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m brain_eleven.runtime.launcher")
     parser.add_argument("--vault", required=True)
-    parser.add_argument("--client", default="claude", choices=["claude", "codex"])
+    parser.add_argument("--client", default="claude", choices=["claude", "codex", "antigravity"])
     parser.add_argument("--event", required=True, choices=list(ALL_EVENTS))
     args = parser.parse_args(argv)
 
     if os.environ.get("BRAIN_ELEVEN_MODE", "").strip().lower() == "orchestra":
         _emit(args.client, {})
         return 0
+
+    if args.client == "antigravity":
+        return _main_antigravity(args)
 
     try:
         raw = sys.stdin.buffer.read(MAX_HOOK_INPUT_BYTES + 1)

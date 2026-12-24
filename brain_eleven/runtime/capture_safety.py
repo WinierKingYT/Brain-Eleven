@@ -68,9 +68,12 @@ _AUTHORIZATION_VALUE = re.compile(
     re.IGNORECASE,
 )
 _SESSION_SECRET = re.compile(
-    r"(?:\b(?:session(?:_id)?|sid|access_token|auth(?:_token)?)\s*[:=]\s*"
-    r"[^\s;,\r\n]{12,}|\bcookie\s*:\s*[^\r\n]*\b"
-    r"(?:session|sid|access_token|auth(?:_token)?)=[^\s;,\r\n]{12,})",
+    r"\b(?:session(?:_id)?|sid|access_token|auth(?:_token)?)\s*[:=]\s*[^\s;,\r\n]{12,}",
+    re.IGNORECASE,
+)
+_COOKIE_SECRET = re.compile(
+    r"\bcookie\s*:\s*(?:(?!\bcookie\s*:)[^\r\n])*\b"  # stops at the next "cookie:", so one long line stays fast
+    r"(?:session|sid|access_token|auth(?:_token)?)=[^\s;,\r\n]{12,}",
     re.IGNORECASE,
 )
 _CONNECTION_SECRET = re.compile(
@@ -112,6 +115,7 @@ def contains_any_secret(content: str) -> bool:
             _PASSWORD_ASSIGNMENT,
             _AUTHORIZATION_VALUE,
             _SESSION_SECRET,
+            _COOKIE_SECRET,
             _CONNECTION_SECRET,
         )
     )

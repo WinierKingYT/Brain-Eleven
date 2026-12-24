@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shlex
 import subprocess
 import sys
@@ -100,11 +101,12 @@ def hook_python() -> str:
     return str(executable)
 
 
-def hook_command(vault: str | Path, client: str, event: str) -> str:
+def hook_command(vault: str | Path, client: str, event: str, python: str | None = None) -> str:
     launcher = Path(__file__).with_name("launcher.py").resolve()
-    args = [hook_python(), str(launcher), "--vault", str(Path(vault).resolve()), "--client", client, "--event", event]
+    args = [python or hook_python(), str(launcher), "--vault", str(Path(vault).resolve()), "--client", client, "--event", event]
     if os.name == "nt":
-        return subprocess.list2cmdline(args)
+        # list2cmdline quotes only for spaces; cmd.exe also splits on & and friends.
+        return " ".join(f'"{a}"' if re.search(r"[&|<>()^%!,;=']", a) and " " not in a else subprocess.list2cmdline([a]) for a in args)
     return shlex.join(args)
 
 
@@ -283,6 +285,8 @@ def install(
 ) -> dict[str, Any]:
     """Initialize v2 vault & out-of-vault state, then install Claude Code hooks and v2 skills."""
     vault_root = validate_vault_root(vault)
+    want_antigravity = "antigravity" in clients
+    clients = tuple(c for c in clients if c != "antigravity")
     for client in clients:
         if client not in CLIENT_EVENTS:
             raise ValueError(f"Unsupported client for v2: {client}")
@@ -294,6 +298,11 @@ def install(
         if not isinstance(before, dict):
             raise ValueError("Invalid client configuration")
         before_docs[client] = before
+
+    if want_antigravity:
+        from brain_eleven.runtime import antigravity_hook
+
+        antigravity_hook.load_hooks(home)  # an unreadable file must stop the install before anything is written
 
     legacy = _load_legacy_v15_manifest(home, legacy_manifest)
     legacy_clients = legacy.get("clients") if isinstance(legacy.get("clients"), dict) else {}
@@ -436,12 +445,17 @@ def install(
                 except (OSError, UnicodeDecodeError):
                     continue
 
+    antigravity: dict[str, Any] = {}
+    if want_antigravity:
+        antigravity = antigravity_hook.install_hooks(vault_root, home=home)
+
     return {
         "status": "INSTALLED",
         "version": __version__,
         "vault": str(vault_root),
         "state_dir": str(state_dir),
-        "clients": list(clients),
+        "clients": [*clients, *(["antigravity"] if want_antigravity else [])],
+        **({"antigravity": antigravity} if want_antigravity else {}),
         "hook_trust": "CLIENT_REVIEW_REQUIRED",
         **({"codex_trust": "Codex'te `/hooks` ekranında Brain hook'larını güvenilir işaretle."} if "codex" in clients else {}),
         "skills": sorted(skills),
@@ -513,6 +527,20 @@ def _carry_project_registry(previous_vault: Path, state_dir: Path) -> bool:
 
 def uninstall(vault: str | Path, *, home: str | Path | None = None) -> dict[str, Any]:
     """Remove only Brain-Eleven-owned hooks and unmodified skills; preserve vault notes."""
+    result = _uninstall_core(vault, home=home)
+    try:
+        from brain_eleven.runtime import antigravity_hook
+
+        ag = antigravity_hook.uninstall_hooks(vault, home=home)
+        if ag.get("status") != "ABSENT":
+            result["antigravity"] = ag
+    except (OSError, ValueError) as exc:
+        result["antigravity"] = {"status": "ERROR", "error": type(exc).__name__}
+    return result
+
+
+def _uninstall_core(vault: str | Path, *, home: str | Path | None = None) -> dict[str, Any]:
+    """Claude/Codex part of uninstall."""
     vault_root = validate_vault_root(vault)
     state_dir = state_dir_for_vault(vault_root)
     manifest_path = state_dir / "installation.json"

@@ -17,6 +17,26 @@ Paket kayıtlarına (PyPI vb.) yayın yapılmaz.
 
 ## [Yayınlanmadı]
 
+## [2.10.0] - 2026-12-24
+
+Kasa kendiliğinden yedeklenir; Antigravity de bağlanabilir.
+
+### Eklendi
+- Günlük yedek: `yedek ac|kapat|durum|simdi`. Açıksa oturum bitince, günde en çok bir kez, kasanın kendi git deposunu ayrı bir işlemle commit edip push'lar; kanca beklemez. Kapalı gelir.
+  - Uzak deponun özel olduğu doğrulanamazsa göndermez. Zorla push, birleştirme, rebase yapmaz; uzak dal ilerideyse durur.
+  - Göndereceği içeriği (push edilmemiş eski commit'ler dahil) şifre ve anahtar için tarar, tam taradığını gönderir. Bulursa durur, dosyayı ve ne yapılacağını söyler, değeri yazmaz.
+  - İnternet yoksa sessizce sonraki güne kalır.
+- `doctor --ozet` son yedeğin tarihini gösterir; 3 günü geçerse ya da yedek durduysa nedeniyle uyarır.
+- Antigravity: `install --client antigravity`, `.\kur.ps1 -Antigravity`. Oturum başında devir kartı, ilk mesajda ilgili not gelir. `hooks.json` içindeki başka girdilere dokunulmaz.
+- `receipt --client` (ve MCP `brain_receipt`): `codex`, `antigravity`, `opencode`, `gemini`.
+
+### Değişti
+- Şifre süzgeci daha çok anahtar biçimi tanır (`sk-proj-`, `sk-ant-`, `github_pat_`, `glpat-`, Telegram, Azure, PuTTY, `BÜYÜK_HARF_TOKEN=` satırları).
+
+### Bilinen sınırlar
+- Yedekte kod dosyalarında (`.js`, `.css` gibi) yalnız biçimi belli anahtarlar aranır.
+- Kasanın içindeki ayrı bir git deposunun notları yedeklenmez; `yedek durum` bunu yazar.
+
 ## [2.9.1] - 2026-12-24
 
 Gereksiz not azaldı. `context` ve MCP araması değişmedi; yalnız mesajla gelen kanca daha seçici.

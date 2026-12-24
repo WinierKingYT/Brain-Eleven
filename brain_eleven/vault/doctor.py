@@ -156,6 +156,18 @@ def _codex_health(state_dir: Path, manifest: dict[str, Any], home: str | Path | 
     }
 
 
+def _antigravity_health(vault_root: Path, home: str | Path | None) -> dict[str, Any]:
+    """Read-only state of our own entry in Antigravity's hooks.json (``entry_state``). Never raises, never writes."""
+    path_text = ""
+    try:
+        from brain_eleven.runtime import antigravity_hook as ag
+
+        path_text = str(ag.hooks_path(home))
+        return {"state": ag.entry_state(vault_root, home=home), "path": path_text, "in_use": ag.in_use(home)}
+    except Exception:
+        return {"state": "bozuk", "path": path_text}
+
+
 def _long_standard_essences(vault_root: Path) -> list[dict[str, Any]]:
     """B3: standard cards whose essence (Kontrol Listesi + Kaçınılacaklar) exceeds the hook budget (fail-open)."""
     try:
@@ -245,6 +257,15 @@ def _data_sufficiency_safe(vault_root: Path, index_ok: bool) -> dict[str, Any]:
         return data_sufficiency(vault_root, synced=True)
     except Exception:
         return {}
+
+
+def _backup_lines_safe(vault_root: Any) -> list[str]:
+    try:
+        from brain_eleven.runtime.backup import ozet_satirlari
+
+        return list(ozet_satirlari(vault_root))
+    except Exception:
+        return []
 
 
 def doctor(
@@ -420,6 +441,15 @@ def doctor(
                 "Codex hook'ları kurulu ama hiç çalışmadı: Codex'te `/hooks` ekranında Brain hook'larını güvenilir işaretle."
             )
 
+    ag_health = _antigravity_health(vault_root, home)
+    clients_health["antigravity"] = ag_health
+    if ag_health["state"] == "dosya_bozuk":
+        advice.append(f'Antigravity hooks.json okunamıyor, elle düzeltilmeli: {ag_health["path"]}')
+    elif ag_health["state"] == "bozuk":
+        advice.append(
+            f'Antigravity hook girdisi bozuk; run `python -m brain_eleven --vault "{vault_root}" install --client antigravity`.'
+        )
+
     home_root = Path(home) if home else Path.home()
     skills_dir = home_root / ".claude" / "skills"
     installed_skills = [name for name in SKILLS if (skills_dir / name / "SKILL.md").is_file()]
@@ -566,6 +596,7 @@ def doctor(
         "advice": advice,
         "standard_usage": _standard_usage_safe(vault_root),
         "data_sufficiency": _data_sufficiency_safe(vault_root, index_ok),
+        "backup": _backup_lines_safe(vault_root),
     }
     if maps_regenerated is not None:
         result["maps_regenerated"] = maps_regenerated
@@ -594,6 +625,8 @@ def format_doctor_summary(result: dict[str, Any]) -> str:
     clients = result.get("clients") or {}
     claude = clients.get("claude") or {}
     codex = clients.get("codex")
+    ag = clients.get("antigravity") or {}
+    ag_state = str(ag.get("state") or "eksik")
     skills = result.get("skills") or {}
     missing_skills = list(skills.get("missing") or [])
     total_skills = len(skills.get("installed") or []) + len(missing_skills)
@@ -629,6 +662,9 @@ def format_doctor_summary(result: dict[str, Any]) -> str:
         else:
             codex_state = "kurulu, çalışıyor"
         lines.append(f"Codex hook'ları: {codex_state}")
+    ag_words = {"kapali": "kurulu, sen kapatmışsın", "baska_kasa": "başka bir kasaya bağlı", "dosya_bozuk": "hooks.json okunamıyor"}
+    if ag_state != "eksik" or ag.get("in_use"):
+        lines.append(f"Antigravity hook'ları: {ag_words.get(ag_state, ag_state)}")
     lines.append(f"Beceriler: {total_skills - len(missing_skills)}/{total_skills}")
     labels = [str(x) for x in result.get("project_labels") or [] if str(x)]
     if labels:
@@ -675,6 +711,10 @@ def format_doctor_summary(result: dict[str, Any]) -> str:
         steps.append(f"Codex kurulumunu yenile: {base} install --client codex")
     elif codex is not None and not codex.get("last_seen"):
         steps.append("Codex'te /hooks ekranında Brain hook'larını güvenilir işaretle.")
+    if ag_state == "dosya_bozuk":
+        steps.append(f"Antigravity'nin hook dosyası bozuk ya da boş; aç ve düzelt (biz dokunmadık): {ag.get('path')}")
+    elif ag_state == "bozuk" or (ag_state == "eksik" and ag.get("in_use")):
+        steps.append(f"Antigravity hook'larını kur: {base} install --client antigravity")
     if last_hook.get("status") == "ERROR" and last_hook.get("error") == "VaultMissing":
         if (result.get("vault") or {}).get("valid"):
             steps.append("Son hook kasayı bulamamıştı; kasa şimdi yerinde. Claude Code'u yeniden başlat, sürerse bu özeti ajana göster.")
@@ -693,6 +733,8 @@ def format_doctor_summary(result: dict[str, Any]) -> str:
 
     owner_markers = ("install", "init-vault", "/hooks", "Last hook", "ollama pull", "index sync failed", "Proje klasörü bulunamadı", "Kasa kökünde devir kartı")
     upkeep = [a for a in (result.get("advice") or []) if not any(m in a for m in owner_markers)]
+
+    lines.extend(str(x) for x in (result.get("backup") or []))
 
     if steps:
         lines.append("")
