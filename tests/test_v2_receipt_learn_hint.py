@@ -4,7 +4,7 @@ import shlex
 import pytest
 
 from brain_eleven.__main__ import main
-from brain_eleven.vault import write_receipt
+from brain_eleven.vault import write_learning, write_receipt
 
 LASTING = "Karar: Redux yerine Zustand kullanılacak"
 
@@ -35,3 +35,10 @@ def test_filled_command_writes_one_sourced_note(vault, capsys, summary, project)
     out = json.loads(capsys.readouterr().out)
     note = (vault / out["path"]).read_text(encoding="utf-8")
     assert res["path"] in note and "soz: ajan" in note
+
+
+def test_project_name_survives_and_unfilled_command_is_refused(vault):
+    command = shlex.split(write_receipt(vault, LASTING, project="C# & R+D (yeni)")["learn_hint"]["command"])
+    assert command[command.index("--project") + 1] == "C# & R+D (yeni)"
+    with pytest.raises(ValueError):
+        write_learning(vault, command[4], command[5])

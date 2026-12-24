@@ -17,6 +17,24 @@ Paket kayıtlarına (PyPI vb.) yayın yapılmaz.
 
 ## [Yayınlanmadı]
 
+## [2.12.0] - 2026-12-25
+
+İş kaydından kalıcı bilgiye.
+
+### Eklendi
+- `receipt` (ve MCP `brain_receipt`): kayıtta karar ya da ders görünüyorsa sonuçta `learn_hint` çıkar: tek satır soru ve hazır `learn` komutu. Kendiliğinden not yazmaz.
+
+### Değişti
+- Proje haritasında karar ve dersler en üstte; iş kayıtları kendi bölümünde, en yeni 5 tane.
+
+### Düzeltildi
+- Yedek, zip (docx, xlsx dahil) ve gzip dosyalarının içini de tarar; açamadığında göndermez.
+- Yedek, yalnız harften oluşan `DB_PASSWORD=...` satırını da yakalar.
+- Yedek, şirket içine açık (`INTERNAL`) GitHub deposunu özel saymaz.
+
+### Bilinen sınırlar
+- İpucu sözcük kalıplarıyla çıkar: görülmemiş örneklerde kalıcı bilgilerin %40'ını yakaladı, yanlış alarm vermedi. PDF, 7z, rar ve bz2 dosyalarının sıkıştırılmış içi taranmaz.
+
 ## [2.11.0] - 2026-12-24
 
 Aynı düzeltmeyi ikinci kez söyletmemek için hatırlatma.

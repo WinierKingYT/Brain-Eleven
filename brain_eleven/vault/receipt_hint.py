@@ -37,6 +37,7 @@ _PATTERNS = tuple(
     )
 )
 _TITLE_MAX = 60
+PLACEHOLDER = "<dersi buraya yaz>"
 
 
 def _fold(text: str) -> str:
@@ -63,8 +64,8 @@ def build_hint(summary: str, *, project: str, receipt_path: str) -> dict | None:
     if not looks_lasting(summary):
         return None
     title = _clean(summary)[:_TITLE_MAX].strip() or "Ders"
-    parts = ["python -m brain_eleven learn", f'"{title}"', '"<dersi buraya yaz>"']
-    proj = _clean(project)
+    parts = ["python -m brain_eleven learn", f'"{title}"', f'"{PLACEHOLDER}"']
+    proj = _clean(project, "#+&(),")  # harmless inside double quotes in every shell
     if proj:
         parts.append(f'--project "{proj}"')
     parts.append(f'--source "{_clean(receipt_path, "/")}"')

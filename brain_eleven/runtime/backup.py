@@ -103,9 +103,10 @@ _CODE_SECRET = re.compile(
 _ENV_SECRET = re.compile(
     r"""(?<![A-Za-z0-9_])[A-Z0-9_]{0,60}(?:TOKEN|KEY|SECRET|PASSWORD)=["'`]?""" + _NOT_AN_ENV_VALUE + _MIXED_VALUE
 )
-# DB_PASSWORD=word alone on a line: letters only count too.
+# DB_PASSWORD=word alone on a line: letters only count too, except the usual sample values.
 _ENV_PASSWORD = re.compile(
-    r"""(?im)^[ \t]*(?:export[ \t]+)?[A-Z0-9_]{0,60}(?:PASSWORD|PASSWD|PWD)=(?P<q>["']?)[^\W\d_]{8,}(?P=q)[ \t]*\r?$"""
+    r"""(?im)^[ \t]*(?:export[ \t]+)?(?:[A-Z0-9_]{0,60}_)?(?:PASSWORD|PASSWD|PWD)=(?P<q>["']?)"""
+    r"""(?!(?:postgres|(?:my|your|the)?(?:password|passwd)|kullanici|parolan[ıi]z|[şs]ifreni[zn]|de[ğg]i[şs]tir\w*)\b)[^\W\d_]{8,}(?P=q)[ \t]*\r?$"""
 )
 
 # What people write where a secret would stand. Must cover the whole matched value.
@@ -388,7 +389,7 @@ def _unpacked(data: bytes, budget: list[int] | None = None) -> Iterator[tuple[st
         return inner
 
     try:
-        if data[:4] == b"PK\x03\x04":
+        if data[:4] == b"PK\x03\x04" or zipfile.is_zipfile(io.BytesIO(data)):  # also with bytes before the archive
             with zipfile.ZipFile(io.BytesIO(data)) as archive:
                 files = []
                 for info in archive.infolist():
@@ -470,7 +471,7 @@ def _scan_unpushed(vault: Path, ref: str | None, head: str = "HEAD", tree: str =
             try:
                 inside = any(_has_secret(inner, {name}) for name, inner in _unpacked(content))
             except ValueError:
-                return _hit("okunamadi", "Sıkıştırılmış dosyanın içi taranamıyor, yedek alınmadı", names[sha])
+                return _hit("okunamadi", "Sıkıştırılmış dosyanın içi taranamıyor, yedek alınmadı (yedekte gerekmiyorsa .gitignore'a ekle)", names[sha])
             if inside or _has_secret(content, paths.get(sha, set()) | {names[sha]}):
                 rel = names[sha] or f"commit {sha[:10]}"
                 advice = _secret_advice(vault, ref, head, rel, not names[sha] or sha in in_history)
