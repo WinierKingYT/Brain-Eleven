@@ -12,6 +12,7 @@ from typing import Any
 
 from . import __version__
 from .runtime.cli_output import use_utf8_stdout
+from .runtime.mcp_server import RECEIPT_CLIENTS
 from .vault import get_default_vault, state_dir_for_vault
 
 
@@ -50,7 +51,7 @@ def _build_contract_payload() -> dict[str, object]:
                 "name": "receipt",
                 "args": ["<summary>"],
                 "flags": ["--next", "--source", "--project-root", "--project", "--client", "--event-id", "--trace-id", "--description"],
-                "clients": ["claude", "manual", "orchestra"],
+                "clients": list(RECEIPT_CLIENTS),
             },
             {
                 "name": "standard-init",
@@ -126,6 +127,7 @@ def _build_contract_payload() -> dict[str, object]:
                 "actions": ["add", "liste", "arsivle", "geri-al", "tasi"],
                 "flags": ["--label", "--client-project", "--ozet"],
             },
+            {"name": "yedek", "args": ["<ac|kapat|durum|simdi>"]},
             {"name": "exam", "args": ["<build>"], "flags": ["--dry-run", "--json"]},
             {
                 "name": "embed",
@@ -325,7 +327,7 @@ def main(argv: list[str] | None = None) -> int:
     rcpt_cmd.add_argument("--source", action="append", default=[])
     rcpt_cmd.add_argument("--project-root", default=None)
     rcpt_cmd.add_argument("--project", default=None)
-    rcpt_cmd.add_argument("--client", default="manual", choices=["claude", "manual", "orchestra"])
+    rcpt_cmd.add_argument("--client", default="manual", choices=RECEIPT_CLIENTS)
     rcpt_cmd.add_argument("--event-id", default=None)
     rcpt_cmd.add_argument("--trace-id", default=None)
     rcpt_cmd.add_argument("--description", default="", help="one-line note description (max 160 chars)")
@@ -395,13 +397,16 @@ def main(argv: list[str] | None = None) -> int:
     install_cmd.add_argument(
         "--client",
         action="append",
-        choices=["claude", "codex"],
+        choices=["claude", "codex", "antigravity"],
         default=None,
         help="hook client(s) to install (repeatable; default: claude)",
     )
 
     uninstall_cmd = sub.add_parser("uninstall", help="remove Brain-Eleven hooks and unmodified skills")
     uninstall_cmd.add_argument("--home", default=None)
+
+    yedek_cmd = sub.add_parser("yedek", help="daily vault git backup: ac, kapat, durum, simdi")
+    yedek_cmd.add_argument("action", choices=["ac", "kapat", "durum", "simdi"])
 
     doc_cmd = sub.add_parser("doctor", help="check v2 vault, SQLite index, quality, hooks, and skills")
     doc_cmd.add_argument("--home", default=None)
@@ -960,6 +965,10 @@ def main(argv: list[str] | None = None) -> int:
                     proj_label = str(entry.get("project_label") or Path(args.root).resolve().name)
                     ensure_project_companion_files(vault, proj_label)
                     result = {**entry, "status": "ENROLLED", "project_status": entry.get("status")}
+            elif args.command == "yedek":
+                from .runtime import backup as _backup
+
+                result = getattr(_backup, args.action)(vault)
             elif args.command == "karne":
                 from .vault import get_model_cards_text, resolve_project_label
 
@@ -1247,6 +1256,8 @@ def main(argv: list[str] | None = None) -> int:
         else:
             print(json.dumps(result, ensure_ascii=False, indent=2))
         if args.command == "doctor" and result.get("status") != "READY":
+            return 1
+        if args.command == "yedek" and result.get("status") in _backup.STOPPED:
             return 1
         return 0
     except (ValueError, OSError, sqlite3.Error, RuntimeError, OverflowError) as exc:

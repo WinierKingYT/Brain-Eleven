@@ -3,11 +3,13 @@
 #   .\kur.ps1 -Kasa "C:\Yol\Brain-Eleven-Kasa"
 #   .\kur.ps1 -Kasa "C:\Yol\Brain-Eleven-Kasa" -Guncelle
 #   .\kur.ps1 -Kasa "C:\Yol\Brain-Eleven-Kasa" -Codex   (Codex hook'larını da kurar)
+#   .\kur.ps1 -Kasa "C:\Yol\Brain-Eleven-Kasa" -Antigravity   (Antigravity hook'unu da kurar)
 # Sonda kısa Türkçe durum özeti (doctor --ozet) ve kalan adımlar yazılır.
 param(
     [string]$Kasa,
     [switch]$Guncelle,
     [switch]$Codex,
+    [switch]$Antigravity,
     [string]$Dal = 'v2',
     [switch]$PthAtla
 )
@@ -97,6 +99,10 @@ try {
     Calistir python @('-m', 'brain_eleven', 'init-vault', $tamKasa)
     $kurArgs = @('-m', 'brain_eleven', '--vault', $tamKasa, 'install')
     if ($Codex) { $kurArgs += @('--client', 'claude', '--client', 'codex') }
+    if ($Antigravity) {
+        if (-not $Codex) { $kurArgs += @('--client', 'claude') }
+        $kurArgs += @('--client', 'antigravity')
+    }
     Calistir python $kurArgs
     Calistir python @('-m', 'brain_eleven', '--vault', $tamKasa, 'sync')
     # doctor: 0 hazır, 1 dikkat gerekiyor (kurulum yine tamam, kalan adımlar özette), 2 hata.

@@ -317,6 +317,10 @@
    "clients": [
     "claude",
     "manual",
+    "codex",
+    "antigravity",
+    "opencode",
+    "gemini",
     "orchestra"
    ],
    "flags": [
@@ -558,6 +562,7 @@
    "version"
   ],
   "brain_receipt": [
+   "client",
    "description",
    "event_id",
    "next_step",

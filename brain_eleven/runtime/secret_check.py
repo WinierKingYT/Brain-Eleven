@@ -21,19 +21,41 @@ _PASSWORD_VALUE_START = (
 )
 
 
-_SECRET_PATTERNS = (
-    re.compile(r"\b(?:sk|rk|pk)_[A-Za-z0-9_-]{16,}\b"),
-    re.compile(r"\bgh[pousr]_[A-Za-z0-9_]{20,}\b"),
-    re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{16,}\b"),
-    re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
-    re.compile(r"(?i)\b(?:api[_ -]?key|secret|password|passwd|token|credential|aws[_ -]?secret[_ -]?access[_ -]?key)\s*[:=]\s*['\"]?[^\s'\"]{12,}"),
+# Start of a key. An escaped newline or a URL escape right before it also counts ("\\nsk-...", "%3Dsk-...").
+_B = r"(?:(?<![A-Za-z0-9])|(?<=\\[nrt])|(?<=%[0-9A-Fa-f]{2}))"
+_PEM_HEADER = r"-----BEGIN (?:[A-Z0-9]{2,12} ){0,3}PRIVATE KEY(?: BLOCK)?-----"
+
+# Keys known by their own shape: precise enough for program code too.
+KEY_PATTERNS = (
+    re.compile(_B + r"gh[pousr]_[A-Za-z0-9_]{20,}"),
+    re.compile(_B + r"xox[baprs]-[A-Za-z0-9-]{16,}"),
+    re.compile(_B + r"(?:AKIA|ASIA)(?![0-9A-Z]{9}EXAMPLE)[0-9A-Z]{16}\b"),
+    re.compile(_B + r"[sr]k_(?:live|test)_[A-Za-z0-9]{16,}"),  # Stripe
+    re.compile(r"(?<![0-9])\d{8,10}:AA[A-Za-z0-9_-]{32,}"),  # Telegram bot
+    re.compile(r"(?i)\b(?:Account|SharedAccess)Key=[A-Za-z0-9+/]{40,}"),  # Azure
+    re.compile(r"\bPrivate-Lines: \d"),  # PuTTY .ppk
+    # A key block with a body; the bare header is also a string constant in crypto libraries.
+    re.compile(_PEM_HEADER + r"[\s\S]{0,200}?[A-Za-z0-9+/]{40}"),
+    # OpenAI, Anthropic, OpenRouter; a digit is required so a worded placeholder passes.
+    re.compile(_B + r"sk-(?:(?:proj|ant|svcacct|admin|or)-(?=[A-Za-z_-]{0,200}\d)[A-Za-z0-9_-]{20,}|(?=[A-Za-z]{0,200}\d)[A-Za-z0-9]{32,})"),
+    re.compile(_B + r"github_pat_[A-Za-z0-9_]{20,}"),
+    re.compile(_B + r"glpat-[A-Za-z0-9_-]{20,}"),
+    re.compile(_B + r"(?:gsk_|whsec_|GOCSPX-|pypi-AgE)[A-Za-z0-9_-]{24,}"),  # Groq, Stripe webhook, Google OAuth, PyPI
+    re.compile(_B + r"xapp-\d-[A-Za-z0-9-]{20,}"),
+    re.compile(_B + r"SG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}"),  # SendGrid
     re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b"),
-    re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"),
-    re.compile(r"(?<![A-Za-z0-9])AIza[0-9A-Za-z_-]{30,}"),  # Google / Gemini
-    re.compile(r"(?<![A-Za-z0-9])hf_[A-Za-z0-9]{30,}"),  # Hugging Face
-    re.compile(r"(?<![A-Za-z0-9])npm_[A-Za-z0-9]{30,}"),
+    re.compile(_B + r"AIza[0-9A-Za-z_-]{30,}"),  # Google / Gemini
+    re.compile(_B + r"hf_[A-Za-z0-9]{30,}"),  # Hugging Face
+    re.compile(_B + r"npm_[A-Za-z0-9]{30,}"),
     re.compile(r"(?i)discord(?:app)?\.com/api/(?:v\d+/)?webhooks/\d{15,}/[A-Za-z0-9_-]{30,}"),
     re.compile(r"_\|WARNING:-DO-NOT-SHARE-THIS"),  # Roblox login cookie
+)
+
+# A label or a loose prefix followed by some value: right for notes, but in program code these are ordinary expressions.
+LABEL_PATTERNS = (
+    re.compile(r"\b(?:sk|rk|pk)_[A-Za-z0-9_-]{16,}\b"),
+    re.compile(_PEM_HEADER),
+    re.compile(r"(?i)\b(?:api[_ -]?key|secret|password|passwd|token|credential|aws[_ -]?secret[_ -]?access[_ -]?key)\s*[:=]\s*['\"]?[^\s'\"]{12,}"),
     # Turkish labels. The value must mix letters and digits, so prose such as "parola: kullanıcıdan alınır" passes.
     re.compile(
         r"(?i)(?<![^\W_])(?:[şs]ifre|parola)(?:m|s[iıİ])?[*_]{0,3}\s{0,5}[:=][*_]{0,3}\s{0,5}['\"`]?"
@@ -60,6 +82,9 @@ _SECRET_PATTERNS = (
         r"[a-z0-9_+=-]{16,200}(?=\.?(?:[\s|'\"`*,;)\]]|$))"
     ),
 )
+
+
+_SECRET_PATTERNS = KEY_PATTERNS + LABEL_PATTERNS
 
 
 def contains_secret(text: str) -> bool:

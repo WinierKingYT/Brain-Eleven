@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 """Adversarial coverage for the deterministic canonical capture safety gate."""
 
+import time
+
 import pytest
 
 from brain_eleven.runtime.capture_safety import (
     CaptureSafetyError,
     POLICY_NAME,
+    _COOKIE_SECRET,
     contains_any_secret,
     evaluate_capture,
     require_safe_capture,
@@ -130,3 +133,14 @@ def test_vault_write_rejects_common_key_formats(content):
 )
 def test_vault_write_allows_ordinary_slugs_and_prose(content):
     validate_note_content_safe(content)
+
+
+def test_long_line_of_cookie_labels_stays_fast():
+    start = time.perf_counter()
+    assert not contains_any_secret("cookie: x; " * 20_000)
+    assert time.perf_counter() - start < 2.0
+    assert contains_any_secret("cookie: x; " * 50 + "session=" + "abcdefgh" * 3)
+
+
+def test_cookie_value_after_a_name_ending_in_cookie_is_caught():
+    assert _COOKIE_SECRET.search("cookie: a_cookie: sid=" + "abcdefgh" * 2)

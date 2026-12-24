@@ -105,3 +105,23 @@ def test_long_input_stays_fast(unit):
     start = time.perf_counter()
     contains_secret(text)
     assert time.perf_counter() - start < 2.0
+
+
+_BODY = "Ab1" * 16
+
+
+@pytest.mark.parametrize(
+    "prefix",
+    ["sk-proj-", "sk-ant-api03-", "sk-", "github_pat_", "glpat-", "gsk_", "GOCSPX-", "xapp-1-", "ASIA", "-----BEGIN ENCRYPTED "],
+)
+def test_known_key_prefixes_rejected(prefix):
+    tail = {"ASIA": "ABCDEFGH12345678", "-----BEGIN ENCRYPTED ": "PRIVATE KEY-----"}.get(prefix, _BODY)
+    assert contains_secret(f"anahtar {prefix}{tail} burada")
+
+
+@pytest.mark.parametrize(
+    "line",
+    ["sk-ant-your-api-key-goes-here-please", "task-20261224-124154-sifre-filtresi-ve-uzun-bir-ad", '"apiKey": "openai"', "risk-proj-2026-uzun-bir-proje-adi-burada"],
+)
+def test_key_prefix_lookalikes_pass(line):
+    assert not contains_secret(line)
