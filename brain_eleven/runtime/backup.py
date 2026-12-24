@@ -105,8 +105,8 @@ _ENV_SECRET = re.compile(
 )
 # DB_PASSWORD=word alone on a line: letters only count too, except the usual sample values.
 _ENV_PASSWORD = re.compile(
-    r"""(?im)^[ \t]*(?:export[ \t]+)?(?:[A-Z0-9_]{0,60}_)?(?:PASSWORD|PASSWD|PWD)=(?P<q>["']?)"""
-    r"""(?!(?:postgres|(?:my|your|the)?(?:password|passwd)|kullanici|parolan[ıi]z|[şs]ifreni[zn]|de[ğg]i[şs]tir\w*)\b)[^\W\d_]{8,}(?P=q)[ \t]*\r?$"""
+    r"""(?im)^[ \t]*(?:export[ \t]+)?(?!OLDPWD=)[A-Z0-9_]{0,60}(?:PASSWORD|PASSWD|PWD)=(?P<q>["']?)"""
+    r"""(?!(?:postgres|(?:my|your|the)?(?:password|passwd)|kullanici|parolan[ıi]z|[şs]ifreni[zn]|de[ğg]i[şs]tir(?:in(?:iz)?|ilecek)?)\b)[^\W\d_]{8,}(?P=q)[ \t]*\r?$"""
 )
 
 # What people write where a secret would stand. Must cover the whole matched value.
@@ -389,15 +389,15 @@ def _unpacked(data: bytes, budget: list[int] | None = None) -> Iterator[tuple[st
         return inner
 
     try:
-        if data[:4] == b"PK\x03\x04" or zipfile.is_zipfile(io.BytesIO(data)):  # also with bytes before the archive
+        if data[:3] == b"\x1f\x8b\x08":
+            with gzip.GzipFile(fileobj=io.BytesIO(data)) as stream:
+                files = [("icerik.txt", read(stream))]
+        elif data[:4] == b"PK\x03\x04" or zipfile.is_zipfile(io.BytesIO(data)):  # also with bytes before the archive
             with zipfile.ZipFile(io.BytesIO(data)) as archive:
                 files = []
                 for info in archive.infolist():
                     with archive.open(info) as stream:
                         files.append((info.filename, read(stream)))
-        elif data[:3] == b"\x1f\x8b\x08":
-            with gzip.GzipFile(fileobj=io.BytesIO(data)) as stream:
-                files = [("icerik.txt", read(stream))]
         else:
             return
     except (zipfile.BadZipFile, NotImplementedError, RuntimeError, OSError, EOFError, zlib.error, lzma.LZMAError) as exc:

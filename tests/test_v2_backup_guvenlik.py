@@ -7,6 +7,7 @@ import http.server
 import io
 import json
 import os
+import random
 import shlex
 import shutil
 import subprocess
@@ -934,6 +935,7 @@ def _zip(**files: bytes) -> bytes:
 
 @pytest.mark.parametrize("packed", [
     lambda note: _zip(belge=note), lambda note: _zip(ic=_zip(belge=note)), lambda note: b"\n" + _zip(belge=note), gzip.compress,
+    lambda note: gzip.compress(_zip(belge=note, resim=random.Random(1).randbytes(60_000))),
 ])
 def test_sikistirilmis_dosyanin_ici_taranir(env, packed):
     vault, _, _ = env
@@ -960,7 +962,7 @@ def test_acilamayan_sikistirilmis_dosya_durdurur(env, monkeypatch):
 
 def test_yalniz_harften_sifre_satiri():
     word = "kediler" + "uyuyor"
-    for line in (f"DB_PASSWORD={word}", f"export DB_PASSWORD='{word}'", f"db_password={word}\r\n", f"# not\nSMTP_PWD={word}"):
+    for line in (f"DB_PASSWORD={word}", f"export DB_PASSWORD='{word}'", f"db_password={word}\r\n", f"# not\nSMTP_PWD={word}", f"PGPASSWORD={word}", "DB_PASSWORD=degistir" + word):
         assert backup._has_secret(line.encode(), {"n.md"}), line
     for line in ("DB_PASSWORD=changeme", "DB_PASSWORD=${DB_PASSWORD}", "PWD=/home/kedi", "DB_PASSWORD=kedilerim yazan satir", "POSTGRES_PASSWORD=postgres", "DB_PASSWORD=yourpassword", "DB_PASSWORD=değiştirin", "OLDPWD=kullaniciadi", "pwd: kediler"):
         assert not backup._has_secret(line.encode(), {"n.md"}), line
