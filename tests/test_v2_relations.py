@@ -133,3 +133,31 @@ def test_similar_exists_offers_three_options_and_cli_relations(tmp_path, capsys)
     capsys.readouterr()
     fm_links = get_note_links(vault, "Bilgi/Kavramlar/Dagitim2.md")["outgoing"]
     assert any(item["relation"] == "replaces" for item in fm_links)
+
+
+@pytest.mark.parametrize(
+    "old_rel, old_fm, project, all_projects, named",
+    [
+        ("Bilgi/Kavramlar/Eski.md", {"visibility": "private"}, None, True, False),
+        ("Projeler/baska/Eski.md", {"project": "baska"}, "demo", False, False),
+        ("Projeler/baska/Eski.md", {"project": "baska"}, None, False, False),
+        ("Projeler/baska/Eski.md", {"project": "baska"}, None, True, True),
+        ("Projeler/baska/Eski.md", {"project": "baska", "scope": "shared"}, "demo", False, True),
+        ("Projeler/demo/Eski.md", {"project": "demo", "validity": "rejected"}, "demo", False, True),
+        ("Arşiv/Eski.md", {}, "demo", False, True),
+    ],
+)
+def test_context_names_only_old_notes_the_caller_may_see(tmp_path, old_rel, old_fm, project, all_projects, named):
+    vault = _vault(tmp_path)
+    note_create(vault, old_rel, "# Saklı Başlık\n\neski içerik.", frontmatter=old_fm, allow_similar=True)
+    note_create(
+        vault,
+        "Bilgi/Kavramlar/Yeni.md",
+        "# Kuyruk Yeni\n\nkuyrukayari on iki.",
+        frontmatter={"yerine": f"[[{old_rel[:-3]}]]"},
+        allow_similar=True,
+    )
+    ctx = build_query_context(vault, "kuyrukayari", project=project, all_projects=all_projects)
+    assert [h["rel_path"] for h in ctx["hits"]] == ["Bilgi/Kavramlar/Yeni.md"]
+    assert ("Saklı Başlık" in ctx["text"]) is named
+    assert ctx["hits"][0].get("replaces", []) == ([old_rel] if named else [])

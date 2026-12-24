@@ -1089,8 +1089,13 @@ def _compute_implicit_replace_edges(conn: sqlite3.Connection) -> list[tuple[str,
     return edges
 
 
-def replaced_notes_of(vault: str | Path, rel_paths: list[str]) -> dict[str, list[dict[str, str]]]:
-    """B9: ``{new_rel: [{"rel_path", "title"}]}`` for the notes each given note replaces (`yerine`)."""
+def replaced_notes_of(
+    vault: str | Path, rel_paths: list[str], *, project: str | None = None, all_projects: bool = False
+) -> dict[str, list[dict[str, str]]]:
+    """B9: ``{new_rel: [{"rel_path", "title"}]}`` for the notes each given note replaces (`yerine`).
+
+    Private notes and notes outside the caller's scope are not named; rejected and archived ones are history.
+    """
     wanted = [p for p in dict.fromkeys(rel_paths) if p]
     out: dict[str, list[dict[str, str]]] = {}
     if not wanted:
@@ -1099,6 +1104,18 @@ def replaced_notes_of(vault: str | Path, rel_paths: list[str]) -> dict[str, list
     db_path = index_db_path(vault_root)
     if not db_path.is_file():
         return out
+    project_norm = normalize_turkish(project) if project else ""
+
+    def _nameable(row: sqlite3.Row | None) -> bool:
+        return row is not None and _row_in_scope(
+            row,
+            project_norm=project_norm,
+            all_projects=all_projects,
+            include_archive=True,
+            include_daily=True,
+            include_rejected=True,
+        )
+
     with closing(_connect(db_path)) as conn:
         found: list[sqlite3.Row] = []
         for start in range(0, len(wanted), _SQL_CHUNK):
@@ -1106,7 +1123,9 @@ def replaced_notes_of(vault: str | Path, rel_paths: list[str]) -> dict[str, list
             placeholders = ",".join("?" for _ in batch)
             for row in conn.execute(
                 f"""
-                SELECT l.src_rel, l.target_rel, n.title FROM links l JOIN notes n ON n.rel_path = l.target_rel
+                SELECT l.src_rel, l.target_rel, n.rel_path, n.title, n.project, n.visibility, n.validity,
+                       n.frontmatter_json
+                FROM links l JOIN notes n ON n.rel_path = l.target_rel
                 WHERE l.relation = 'replaces' AND l.src_rel IN ({placeholders}) AND l.target_rel != l.src_rel
                 ORDER BY l.src_rel, l.target_rel
                 """,
@@ -1115,15 +1134,19 @@ def replaced_notes_of(vault: str | Path, rel_paths: list[str]) -> dict[str, list
                 found.append(row)
         blocked = set(_split_decision_edges(conn, [(r["src_rel"], r["target_rel"]) for r in found])[1])
         for row in found:
-            if (row["src_rel"], row["target_rel"]) not in blocked:
+            if (row["src_rel"], row["target_rel"]) not in blocked and _nameable(row):
                 out.setdefault(row["src_rel"], []).append({"rel_path": row["target_rel"], "title": _safe_meta(row["title"])})
         wanted_set = set(wanted)
         implicit = [(src, dst) for src, dst in _implicit_replace_edges(conn) if src in wanted_set]
         for src, dst in sorted(implicit):
             if any(o["rel_path"] == dst for o in out.get(src, [])):
                 continue
-            t_row = conn.execute("SELECT title FROM notes WHERE rel_path = ?", (dst,)).fetchone()
-            out.setdefault(src, []).append({"rel_path": dst, "title": _safe_meta(t_row["title"] if t_row else "")})
+            t_row = conn.execute(
+                "SELECT rel_path, title, project, visibility, validity, frontmatter_json FROM notes WHERE rel_path = ?",
+                (dst,),
+            ).fetchone()
+            if _nameable(t_row):
+                out.setdefault(src, []).append({"rel_path": dst, "title": _safe_meta(t_row["title"])})
     return out
 
 
@@ -1765,8 +1788,9 @@ def _row_in_scope(
     all_projects: bool,
     include_archive: bool = False,
     include_daily: bool = False,
+    include_rejected: bool = False,
 ) -> bool:
-    if row["visibility"] == "private" or row["validity"] == "rejected":
+    if row["visibility"] == "private" or (row["validity"] == "rejected" and not include_rejected):
         return False
     rel_folded = _norm_rel_fold(row["rel_path"])
     if not include_archive and rel_folded.startswith("arşiv/"):
@@ -1970,7 +1994,11 @@ def build_query_context(
         selected.append(hit_meta)
         return True
 
-    older_by_hit = replaced_notes_of(vault, [h["rel_path"] for h in hits]) if hits else {}
+    older_by_hit = (
+        replaced_notes_of(vault, [h["rel_path"] for h in hits], project=project, all_projects=all_projects)
+        if hits
+        else {}
+    )
     primary_selected: list[dict[str, Any]] = []
     for hit in hits:
         link_target = re.sub(r"\.md$", "", hit["rel_path"], flags=re.IGNORECASE)
