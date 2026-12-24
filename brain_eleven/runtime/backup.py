@@ -10,12 +10,18 @@ scanned for secrets, and exactly that commit id is pushed. A found value is neve
 from __future__ import annotations
 
 import argparse
+import gzip
+import io
 import json
+import lzma
 import os
 import re
 import shutil
 import subprocess
 import sys
+import zipfile
+import zlib
+from collections.abc import Iterator
 from contextlib import suppress
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -35,6 +41,8 @@ GH_TIMEOUT_S = 20.0
 SLOW_TIMEOUT_S = 600.0  # staging or reading a big vault for the first time takes minutes
 MAX_BLOB_BYTES = 100 * 1024 * 1024  # GitHub refuses bigger files anyway
 BATCH_BYTES = 32 * 1024 * 1024
+MAX_UNPACKED_BYTES = 200 * 1024 * 1024  # of one archive, nested ones included
+MAX_UNPACKED_FILES = 10_000
 COMMIT_MESSAGE = "Brain-Eleven: otomatik yedek"
 
 # Statuses where the backup stopped and needs the owner (shown by ozet_satirlari, exit code 1 in the CLI).
@@ -94,6 +102,10 @@ _CODE_SECRET = re.compile(
 # DB_SECRET=value as in an .env file.
 _ENV_SECRET = re.compile(
     r"""(?<![A-Za-z0-9_])[A-Z0-9_]{0,60}(?:TOKEN|KEY|SECRET|PASSWORD)=["'`]?""" + _NOT_AN_ENV_VALUE + _MIXED_VALUE
+)
+# DB_PASSWORD=word alone on a line: letters only count too.
+_ENV_PASSWORD = re.compile(
+    r"""(?im)^[ \t]*(?:export[ \t]+)?[A-Z0-9_]{0,60}(?:PASSWORD|PASSWD|PWD)=(?P<q>["']?)[^\W\d_]{8,}(?P=q)[ \t]*\r?$"""
 )
 
 # What people write where a secret would stand. Must cover the whole matched value.
@@ -263,11 +275,11 @@ def _net(vault: Path, *args: str, timeout: float = NETWORK_TIMEOUT_S) -> int:
 
 def _gh_repo_private(slug: str) -> bool | None:
     """The only gh call: True only when GitHub says the repository is private, None when gh got no answer."""
-    code, out = _run(["gh", "repo", "view", f"github.com/{slug}", "--json", "isPrivate"], None, GH_TIMEOUT_S)
+    code, out = _run(["gh", "repo", "view", f"github.com/{slug}", "--json", "visibility"], None, GH_TIMEOUT_S)
     if code != 0:
         return False if code == -2 else None
     try:
-        return json.loads(out.decode("utf-8", errors="replace")).get("isPrivate") is True
+        return json.loads(out.decode("utf-8", errors="replace")).get("visibility") == "PRIVATE"  # INTERNAL is open to a whole company
     except (ValueError, AttributeError):
         return False
 
@@ -352,12 +364,46 @@ def _has_secret(data: bytes, paths: set[str]) -> bool:
     patterns = (*KEY_PATTERNS, *_VALUE_PATTERNS)
     suffixes = {Path(rel).suffix.lower() for rel in paths}
     if suffixes - _CODE_SUFFIXES - {".json"}:
-        patterns += (*LABEL_PATTERNS, *_CAPTURE_PATTERNS, *_JSON_PATTERNS, _FALLBACK_SECRET, _ENV_SECRET)
+        patterns += (*LABEL_PATTERNS, *_CAPTURE_PATTERNS, *_JSON_PATTERNS, _FALLBACK_SECRET, _ENV_SECRET, _ENV_PASSWORD)
     elif ".json" in suffixes:
         patterns += (*_JSON_PATTERNS, _FALLBACK_SECRET)
     if suffixes & _CODE_SUFFIXES:
         patterns += (_CODE_SECRET,)
     return any(not _is_placeholder(m) for text in _texts(data) for pattern in patterns for m in pattern.finditer(text))
+
+
+def _unpacked(data: bytes, budget: list[int] | None = None) -> Iterator[tuple[str, bytes]]:
+    """Files inside a zip (docx, xlsx, epub too) or gzip, archives in archives included. ValueError: cannot be read.
+
+    shortcut: other packed formats (pdf streams, 7z, rar) are only searched as raw bytes; add one when the vault holds it.
+    """
+    budget = budget if budget is not None else [MAX_UNPACKED_BYTES, MAX_UNPACKED_FILES]
+
+    def read(stream: Any) -> bytes:
+        inner = stream.read(budget[0] + 1)
+        budget[0] -= len(inner)
+        budget[1] -= 1
+        if min(budget) < 0:
+            raise ValueError("too big")
+        return inner
+
+    try:
+        if data[:4] == b"PK\x03\x04":
+            with zipfile.ZipFile(io.BytesIO(data)) as archive:
+                files = []
+                for info in archive.infolist():
+                    with archive.open(info) as stream:
+                        files.append((info.filename, read(stream)))
+        elif data[:3] == b"\x1f\x8b\x08":
+            with gzip.GzipFile(fileobj=io.BytesIO(data)) as stream:
+                files = [("icerik.txt", read(stream))]
+        else:
+            return
+    except (zipfile.BadZipFile, NotImplementedError, RuntimeError, OSError, EOFError, zlib.error, lzma.LZMAError) as exc:
+        raise ValueError("unreadable archive") from exc
+    for name, inner in files:
+        yield name, inner
+        yield from _unpacked(inner, budget)
 
 
 def _read_or_stop(vault: Path, *args: str) -> str:
@@ -421,7 +467,11 @@ def _scan_unpushed(vault: Path, ref: str | None, head: str = "HEAD", tree: str =
             content = data[start : pos - 1]
             if len(content) < 4096 and all(p.search(content) for p in _LFS_LINES):
                 return _hit("okunamadi", "Git LFS dosyasının asıl içeriği taranamıyor, yedek alınmadı", names[sha])
-            if _has_secret(content, paths.get(sha, set()) | {names[sha]}):
+            try:
+                inside = any(_has_secret(inner, {name}) for name, inner in _unpacked(content))
+            except ValueError:
+                return _hit("okunamadi", "Sıkıştırılmış dosyanın içi taranamıyor, yedek alınmadı", names[sha])
+            if inside or _has_secret(content, paths.get(sha, set()) | {names[sha]}):
                 rel = names[sha] or f"commit {sha[:10]}"
                 advice = _secret_advice(vault, ref, head, rel, not names[sha] or sha in in_history)
                 return _result("gizli_anahtar", f"Gizli anahtar benzeri içerik bulundu: {_shown(rel)}. {advice}", **{"not": rel})

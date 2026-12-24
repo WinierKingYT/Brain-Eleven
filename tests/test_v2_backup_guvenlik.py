@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import gzip
 import http.server
+import io
 import json
 import os
 import shlex
@@ -11,6 +13,7 @@ import subprocess
 import sys
 import threading
 import time
+import zipfile
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -734,10 +737,11 @@ def test_gh_cevap_vermeyince(env, monkeypatch, gh_code, ls_remote, expected):
     assert any("durdu" in x for x in backup.ozet_satirlari(vault, NOW)) is (expected != "ertelendi")
 
 
-def test_acik_depo_cevrimdisi_sayilmaz(env, monkeypatch):
+@pytest.mark.parametrize("visibility", [b'{"visibility": "PUBLIC"}', b'{"visibility": "INTERNAL"}', b'{"isPrivate": true}'])
+def test_acik_depo_cevrimdisi_sayilmaz(env, monkeypatch, visibility):
     vault, _, _ = env
     _git(vault, "remote", "set-url", "origin", "https://github.com/o/r.git")
-    calls = _fake_net(monkeypatch, (0, b'{"isPrivate": false}'), 128)
+    calls = _fake_net(monkeypatch, (0, visibility), 128)
     assert backup.simdi(vault, NOW)["status"] == "ozel_dogrulanamadi"
     assert len(calls) == 1
 
@@ -918,3 +922,45 @@ def test_uzun_tek_satir_hizli():
         start = time.perf_counter()
         backup._has_secret((unit * 100_000)[:400_000].encode(), {"n.md", "a.json", "a.js"})
         assert time.perf_counter() - start < 4, unit
+
+
+def _zip(**files: bytes) -> bytes:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        for name, data in files.items():
+            archive.writestr(name, data)
+    return buffer.getvalue()
+
+
+@pytest.mark.parametrize("packed", [
+    lambda note: _zip(belge=note), lambda note: _zip(ic=_zip(belge=note)), gzip.compress,
+])
+def test_sikistirilmis_dosyanin_ici_taranir(env, packed):
+    vault, _, _ = env
+    (vault / "ek.docx").write_bytes(packed(b"duz yazi\n" * 50))
+    assert backup.simdi(vault, NOW)["status"] == "tamam"
+    (vault / "ek.docx").write_bytes(packed(b"duz yazi\n" * 50 + f"api_key = {SECRET}".encode()))
+    result = backup.simdi(vault, NOW)
+    assert (result["status"], result.get("not")) == ("gizli_anahtar", "ek.docx")
+
+
+def test_acilamayan_sikistirilmis_dosya_durdurur(env, monkeypatch):
+    vault, _, _ = env
+    whole = _zip(belge=b"duz yazi\n" * 50)
+    encrypted = bytearray(whole)
+    encrypted[6] |= 1
+    encrypted[whole.index(b"PK\x01\x02") + 8] |= 1
+    for data in (whole[:-30], bytes(encrypted), gzip.compress(b"a" * 100)[:-12]):
+        (vault / "ek.zip").write_bytes(data)
+        assert backup.simdi(vault, NOW)["status"] == "okunamadi"
+    (vault / "ek.zip").write_bytes(whole)
+    monkeypatch.setattr(backup, "MAX_UNPACKED_BYTES", 100)
+    assert backup.simdi(vault, NOW)["status"] == "okunamadi"
+
+
+def test_yalniz_harften_sifre_satiri():
+    word = "kediler" + "uyuyor"
+    for line in (f"DB_PASSWORD={word}", f"export DB_PASSWORD='{word}'", f"db_password={word}\r\n", f"# not\nSMTP_PWD={word}"):
+        assert backup._has_secret(line.encode(), {"n.md"}), line
+    for line in ("DB_PASSWORD=changeme", "DB_PASSWORD=${DB_PASSWORD}", "PWD=/home/kedi", "DB_PASSWORD=kedilerim yazan satir", "pwd: kediler"):
+        assert not backup._has_secret(line.encode(), {"n.md"}), line
