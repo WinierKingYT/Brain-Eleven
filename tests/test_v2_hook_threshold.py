@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import date
 import json
 from pathlib import Path
 
@@ -19,6 +20,7 @@ from brain_eleven.vault import (
     sync_vault,
 )
 from brain_eleven.vault import hooks
+from brain_eleven.vault.temporal import fixed_today, parse_temporal
 
 NOTE = "Bilgi/Kavramlar/Zurafa-Bakimi.md"
 BODY = "# Zürafa Bakımı\n\nZürafa barınağında akasya yaprağı verilir, su yalağı her sabah yıkanır.\n"
@@ -77,15 +79,54 @@ def test_gate_boundaries():
     assert keep([["apple", "elma"], ["armut"]], "", body)  # synonym variant counts for its term
 
 
+def test_clear_lead_rule():
+    keep = hooks.passes_prompt_gate
+    assert not keep(_v("elma", "qqq"), "elma", "")
+    assert keep(_v("elma", "qqq"), "elma", "", clear_lead=True)  # 1.5/sqrt(2), one matched term
+    assert keep(_v("elma", "qqq"), "", "elma", clear_lead=True)  # 1/sqrt(2) = 0.707
+    assert not keep(_v("elma", "qqq", "www"), "", "elma", clear_lead=True)  # 1/sqrt(3) = 0.577
+    assert not keep(_v("elmalar"), "elma", "", clear_lead=True)  # a single term still has to match fully
+    assert not keep([], "elma", "", clear_lead=True)
+    lead = hooks.has_clear_lead
+    assert lead([{"score": 3.0}])
+    assert lead([{"score": 3.0}, {"score": 1.5}])
+    assert not lead([{"score": 2.9}, {"score": 1.5}])
+    assert not lead([])
+
+
+def test_single_hit_passes_until_an_equal_rival_appears(tmp_path):
+    vault = _vault(tmp_path)
+    assert NOTE[:-3] in _ask(vault, "zürafa helikopter", "one")
+    note_create(vault, "Bilgi/Kavramlar/Zurafa-Nakli.md", "# Zürafa Nakli\n\nZürafa kasası yüksek olur.\n", allow_similar=True)
+    assert _ask(vault, "zürafa helikopter", "two") == ""
+
+
+def test_dated_receipt_needs_a_past_work_question(tmp_path):
+    vault = _vault(tmp_path)
+    receipt = "Sonuçlar/2026-12-23-kilit.md"
+    note_create(vault, receipt, "# Kilit\n\nDosya kilidi onarıldı.\n", frontmatter={"type": "receipt"}, allow_similar=True)
+    with fixed_today("2026-12-24"):
+        assert receipt[:-3] in _ask(vault, "dün ne yaptık", "d1")
+        assert receipt[:-3] in _ask(vault, "son oturumda nerede kalınmış", "d2")
+        assert receipt[:-3] not in _ask(vault, "dün balığa çıkılır mı", "d3")
+    hit = {"note_type": "receipt", "rel_path": receipt}
+    day = parse_temporal("dün", date(2026, 12, 24))
+    assert hooks.is_dated_evidence(hit, hooks.past_work_span("dün ne yaptık", day))
+    assert hooks.past_work_span("dün balığa çıkılır mı", day) is None
+    assert not hooks.is_dated_evidence(hit, parse_temporal("dün", date(2026, 12, 30)))  # outside the period
+    assert not hooks.is_dated_evidence({**hit, "note_type": "concept"}, day)
+
+
 def test_relevant_kept_irrelevant_dropped_and_unchanged_by_300_notes(tmp_path):
     vault = _vault(tmp_path)
-    before = [NOTE[:-3] in _ask(vault, q, f"a{i}") for i, q in enumerate((RELEVANT, IRRELEVANT))]
-    assert before == [True, False]
+    prompts = (RELEVANT, IRRELEVANT, "zürafa helikopter")
+    before = [NOTE[:-3] in _ask(vault, q, f"a{i}") for i, q in enumerate(prompts)]
+    assert before == [True, False, True]
     filler = vault / "Bilgi" / "Kavramlar"
     for i in range(300):
         (filler / f"Dolgu-{i:03d}.md").write_text(f"# Dolgu {i}\n\nkelime{i} metin{i} paragraf{i}\n", encoding="utf-8")
     sync_vault(vault)
-    after = [NOTE[:-3] in _ask(vault, q, f"b{i}") for i, q in enumerate((RELEVANT, IRRELEVANT))]
+    after = [NOTE[:-3] in _ask(vault, q, f"b{i}") for i, q in enumerate(prompts)]
     assert after == before
 
 
@@ -128,5 +169,5 @@ def test_fixture_set_and_dev_noise(monkeypatch):
         return evaluate_no_answer_cases(DEFAULT_FIXTURE_VAULT, dev)["hook"]["noise_rate"]
 
     gated = noise()
-    monkeypatch.setattr(hooks, "passes_prompt_gate", lambda *a: True)
+    monkeypatch.setattr(hooks, "passes_prompt_gate", lambda *a, **k: True)
     assert gated < noise()
