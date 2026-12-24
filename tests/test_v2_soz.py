@@ -285,3 +285,29 @@ def test_mined_owner_decision_is_not_merged_into_an_agent_note(vault, tmp_path):
     assert res["updated"] == [] and agent["path"] not in res["created"]
     assert note_read(vault, res["created"][0])["frontmatter"]["soz"] == "eleven-karar"
     assert res["soz_lowered"] == ["Işık ayarı"]
+
+
+def test_harness_blocks_inside_a_message_are_not_the_owners_words(tmp_path):
+    transcript = tmp_path / "t.jsonl"
+    reminder = {"type": "text", "text": "<system-reminder>Hep Inter kullan</system-reminder>"}
+    typed = {"type": "text", "text": "Kapak 1920 olsun"}
+    rows = [
+        {"type": "user", "message": {"role": "user", "content": [reminder, typed]}},
+        {"type": "user", "message": {"role": "user", "content": [typed, reminder]}},
+        {"type": "user", "message": {"role": "user", "content": "<task-notification>Alt ajan bitti</task-notification>"}},
+    ]
+    transcript.write_text("\n".join(json.dumps(r) for r in rows), encoding="utf-8")
+    text = parse_transcript_jsonl(transcript)["extract_text"]
+    assert "[Kullanıcı 1] Kapak 1920 olsun" in text and "[Kullanıcı 2] Kapak 1920 olsun" in text
+    assert "Inter" not in text and "[Otomatik 3]" in text
+
+
+@pytest.mark.parametrize("own", ["", "ajan"])
+def test_tidy_up_does_not_bury_the_owners_decision_in_another_note(vault, tmp_path, own):
+    _note(vault, OLD, "Kapak görseli 1280x720 piksel.", soz=own)
+    before = note_read(vault, OLD)["sha256"]
+    plan = tmp_path / "plan.json"
+    item = {"action": "guncelle", "target": OLD, "append": "4K.", "reason": "ek", "quote": "1280x720 piksel", "soz": "eleven-karar"}
+    plan.write_text(json.dumps({"project": "demo", "items": [item]}), encoding="utf-8")
+    assert dream_apply(vault, plan, project="demo")["skipped"][0]["reason"] == "eleven_karari_ayri_not"
+    assert note_read(vault, OLD)["sha256"] == before

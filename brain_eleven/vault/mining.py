@@ -555,11 +555,13 @@ def parse_transcript_jsonl(
                 for er in errs:
                     _add_error(er)
                 safe_texts = [_clean_line(t) for t in texts if t.strip() and not _has_secret(t)]
-                current_user = " ".join(safe_texts).strip()
                 # Not typed by the owner: harness text, a compaction summary, a sub-agent's prompt.
-                current_auto = any(
+                typed = [t for t in safe_texts if not t.casefold().startswith((*_TRANSCRIPT_NOISE_PREFIXES, "<task-notification"))]
+                current_auto = not typed or any(
                     entry.get(k) is True for k in ("isMeta", "isCompactSummary", "isSidechain")
-                ) or current_user.casefold().startswith(_TRANSCRIPT_NOISE_PREFIXES)
+                )
+                # One message can hold the owner's text and harness blocks: keep only what was typed.
+                current_user = " ".join(typed or safe_texts).strip()
                 continue
 
             if etype == "assistant" or (not etype and role == "assistant"):

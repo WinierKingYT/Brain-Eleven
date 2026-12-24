@@ -507,6 +507,10 @@ def dream_apply(
             elif action == "guncelle":
                 cur = note_read(vault_root, item["target"])
                 own = note_soz(cur["frontmatter"])
+                if item["soz"] == SOZ_DECISION != own:
+                    # Buried in another note the decision would have no label and no protection.
+                    skipped.append({"index": item["index"], "action": action, "target": item["target"], "reason": "eleven_karari_ayri_not"})
+                    continue
                 line = soz_section_line(own, item["soz"]) if own else ""
                 text = f"{item['append']}\n\n{line}" if line else item["append"]
                 note_edit(vault_root, item["target"], expected_hash=cur["sha256"], append=text)

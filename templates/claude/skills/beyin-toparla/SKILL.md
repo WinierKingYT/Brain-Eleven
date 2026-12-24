@@ -19,7 +19,7 @@ Amaç: Son günlerin oturum özetlerini, maden notlarını, açık soruları ve 
    - `action`: `ekle` | `guncelle` | `birlestir` | `eskit` | `dokunma`
    - `target`: notun yolu (`ekle` için `path` + `content` + `soz`: `eleven-karar` | `eleven-fikir` | `ajan`)
    - `new`: `eskit` ve `birlestir` için yerine geçen notun yolu
-   - `append`: `guncelle` için eklenecek metin (`soz` yazmazsan ek ajanın çıkarımı sayılır)
+   - `append`: `guncelle` için eklenecek metin (`soz` yazmazsan ek ajanın çıkarımı sayılır; Eleven'ın kararı başka türden bir nota eklenmez, `ekle` ile kendi notunu aç)
    - `reason`: kısa gerekçe
    - `quote`: hedef ya da yeni nottan birebir alıntı (`dokunma` hariç zorunlu)
    Emin değilsen `dokunma` seç. `soz: eleven-karar` olan not yalnız başka bir `eleven-karar` notuyla eskir; değilse madde atlanır (`eleven_karari`).
