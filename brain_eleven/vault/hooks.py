@@ -51,7 +51,13 @@ HOOK_LEAD_RATIO = 2.0
 HOOK_LEAD_MIN_GATE_SCORE = 0.60
 # For "what did we do yesterday" the note's date is the evidence, not shared words.
 _DATED_NOTE_TYPES = frozenset({"receipt", "session_card"})
-_PAST_WE_VERB = re.compile(r"..[dt][iu]k$")  # "yaptik", "duzelttik"
+# Consonant harmony: "-tik" follows a voiceless consonant, "-dik" a vowel or voiced one ("artik", "pratik" are not verbs).
+_PAST_WE_VERB = re.compile(r".(?:[pctkfhs]t|[aeioubdgjlmnrvyz]d)[iu]k$")
+# Nouns and adjectives that fit the harmony anyway.
+_NOT_PAST_WE = frozenset(
+    "plastik fantastik elastik mistik taktik optik periyodik melodik metodik sporadik lojistik istatistik "
+    "akustik turistik artistik sofistik balistik domestik sadik findik sandik".split()
+)
 _GATE_SUFFIX = re.compile(r"(?<=\w)['’]\w+")
 _GATE_QUESTION_WORDS = frozenset(
     "kac kaci kacinci kacta kaca neydi nedir neler neyi nerde nereden nasildi hangisi kimin kimdi misin misiniz "
@@ -1271,7 +1277,7 @@ def past_work_span(prompt: str, span: TemporalSpan | None) -> TemporalSpan | Non
     """*span* only when the prompt asks what was done then; a bare time phrase ("this weekend") does not."""
     if span is None:
         return None
-    if span.kind == "last_session" or any(_PAST_WE_VERB.search(w) for w in tokenize(prompt)):
+    if span.kind == "last_session" or any(w not in _NOT_PAST_WE and _PAST_WE_VERB.search(w) for w in tokenize(prompt)):
         return span
     return None
 
@@ -1352,6 +1358,7 @@ def handle_user_prompt(vault: str | Path, payload: dict[str, Any], *, client: st
         auto_sync=False,
         vector_timeout=EMBED_HOOK_TIMEOUT_S,
         vector_min_sim=HOOK_VECTOR_MIN_SIM,
+        mark_vector_hits=True,
     )
     # B3: essence of a standard the prompt names strongly (tags/domain/title), once per session.
     std_text = ""

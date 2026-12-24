@@ -1408,6 +1408,7 @@ def search_notes(
     vector_timeout: float | None = None,
     vector_min_sim: float | None = None,
     meta_out: dict[str, Any] | None = None,
+    mark_vector_hits: bool = False,
 ) -> list[dict[str, Any]]:
     """Search indexed vault notes with Turkish-aware prefix matching, project scoping, and optional hybrid vectors."""
     clean_trace_id = validate_trace_id(trace_id) if trace_id is not None else None
@@ -1697,7 +1698,7 @@ def search_notes(
                 "updated_at": row["updated_at"],
                 "body": body_text,
                 **({"soz": soz} if soz else {}),
-                **({"vector_hit": True} if row["rel_path"] in vector_hits else {}),
+                **({"vector_hit": True} if mark_vector_hits and row["rel_path"] in vector_hits else {}),
             }
         )
     return results

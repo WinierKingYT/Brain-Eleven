@@ -9,7 +9,9 @@ from pathlib import Path
 import pytest
 
 from brain_eleven.runtime.retrieval_eval import DEFAULT_FIXTURE_VAULT, DEFAULT_NO_ANSWER_CASES, evaluate_no_answer_cases, run_retrieval_eval
+from brain_eleven.__main__ import main
 from brain_eleven.vault import (
+    build_query_context,
     dispatch_hook,
     enable_embeddings,
     init_vault,
@@ -149,7 +151,7 @@ def test_vector_hit_is_kept_and_default_results_unchanged(tmp_path):
     enable_embeddings(vault, model="fake-embed", dims=2)
     sync_embeddings(vault)
     query = "uzun boyunlu misafirimizin menüsü"
-    hits = {h["rel_path"]: h for h in search_notes(vault, query)}
+    hits = {h["rel_path"]: h for h in search_notes(vault, query, mark_vector_hits=True)}
     assert hits[NOTE]["vector_hit"] is True
     assert NOTE[:-3] in _ask(vault, query, "sem")
 
@@ -171,3 +173,30 @@ def test_fixture_set_and_dev_noise(monkeypatch):
     gated = noise()
     monkeypatch.setattr(hooks, "passes_prompt_gate", lambda *a, **k: True)
     assert gated < noise()
+
+
+@pytest.mark.parametrize("subject", ["artık balığa çıkılır mı", "otomatik testleri çalıştır", "matematik ödevi",
+                                     "pratik yemek tarifi", "kritik hava uyarısı", "plastik kutular", "periyodik tablo"])
+def test_words_ending_like_a_past_verb_give_no_dated_evidence(subject):
+    prompt = f"bugün {subject}"
+    assert hooks.past_work_span(prompt, parse_temporal(prompt)) is None
+
+
+@pytest.mark.parametrize("verb", ["yaptık", "ettik", "düzelttik", "bitirdik", "konuştuk", "ekledik", "çözdük"])
+def test_past_we_verbs_give_dated_evidence(verb):
+    prompt = f"bugün ne {verb}"
+    assert hooks.past_work_span(prompt, parse_temporal(prompt)) is not None
+
+
+def test_vector_mark_stays_out_of_context_and_cli(tmp_path, capsys):
+    vault = _vault(tmp_path)
+    set_embed_fn_override(lambda texts, model, dims, timeout: [[1.0, 0.0] for _ in texts])
+    enable_embeddings(vault, model="fake-embed", dims=2)
+    sync_embeddings(vault)
+    context = build_query_context(vault, RELEVANT)
+    assert context["vector"] == "on" and context["hits"]
+    assert all("vector_hit" not in h for h in context["hits"])
+    capsys.readouterr()
+    assert main(["--vault", str(vault), "search", RELEVANT]) == 0
+    hits = json.loads(capsys.readouterr().out)["hits"]
+    assert hits and all("vector_hit" not in h for h in hits)

@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from brain_eleven.runtime.mcp_server import BrainMcpServer
-from brain_eleven.vault import doctor, init_vault, note_create, note_edit, note_read
+from brain_eleven.vault import doctor, init_vault, note_create, note_delete, note_edit, note_read, note_restore, sync_vault
 from brain_eleven.vault.doctor import format_doctor_summary
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -112,3 +112,14 @@ def test_doctor_without_root_cards_has_empty_list(vault, tmp_path):
     res = doctor(vault, home=home)
     assert res["root_cards"] == []
     assert "devir kartı" not in format_doctor_summary(res)
+
+
+def test_restore_brings_a_deleted_root_card_back(vault):
+    # Accepted: restore is undo, so it may recreate a card that create/edit refuse.
+    card = vault / "Threads.md"
+    card.write_text("# Eski kart\n", encoding="utf-8")
+    sync_vault(vault)
+    note_delete(vault, "Threads.md", expected_hash=note_read(vault, "Threads.md")["sha256"], reason="kök kart")
+    assert not card.exists()
+    assert note_restore(vault, "Threads.md")["status"] == "RESTORED"
+    assert card.read_text(encoding="utf-8") == "# Eski kart\n"

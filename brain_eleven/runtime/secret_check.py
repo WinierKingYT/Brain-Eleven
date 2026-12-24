@@ -24,17 +24,26 @@ _SECRET_PATTERNS = (
         r"(?!https?://|\$\{|argon2|bcrypt|scrypt|pbkdf2|sha-?\d)"
         r"(?=[^\s'\"`]{0,200}\d)(?=[^\s'\"`]{0,200}[^\W\d_])[^\s'\"`]{8,}"
     ),
-    # Bold/marked English labels ("**password:** value"); value must mix letters and digits.
+    # Bold/marked "password:" labels; value must mix letters and digits and not be a file:line reference.
     re.compile(
-        r"(?i)(?<![^\W_])(?:password|passwd|secret|token|api[_ -]?key)[*_]{0,3}\s{0,5}[:=][*_]{0,3}\s{0,5}['\"`]?"
-        r"(?!https?://|\$\{|argon2|bcrypt|scrypt|pbkdf2|sha-?\d)"
+        r"(?i)(?<![^\W_])(?:password|passwd)[*_`]{0,3}\s{0,5}[:=][*_`]{0,3}\s{0,5}['\"`]?"
+        r"(?!https?://|\$\{|argon2|bcrypt|scrypt|pbkdf2|sha-?\d|[\w./\\-]{1,200}\.[a-z]{1,6}:\d)"
         r"(?=[^\s'\"`]{0,200}\d)(?=[^\s'\"`]{0,200}[^\W\d_])[^\s'\"`]{8,}"
     ),
-    # Markdown table: label cell, then a value cell with mixed letters and digits.
+    # Markdown table: a cell ending in a password label, then a value cell like the one above.
     re.compile(
-        r"(?i)\|\s*[*_`]{0,3}(?:[şs]ifre(?:m|s[iıİ])?|parola(?:m|s[iıİ])?|password|passwd|secret|token|api[_ -]?key)[*_`]{0,3}\s*\|\s*['\"`]?"
-        r"(?!https?://|\$\{|argon2|bcrypt|scrypt|pbkdf2|sha-?\d)"
+        r"(?i)\|[^|\n]{0,40}?(?<![^\W_])(?:[şs]ifre(?:m|s[iıİ])?|parola(?:m|s[iıİ])?|password|passwd)"
+        r"[*_`]{0,3}:?[*_`]{0,3}\s{0,20}\|\s{0,20}['\"`]?"
+        r"(?!https?://|\$\{|argon2|bcrypt|scrypt|pbkdf2|sha-?\d|[\w./\\-]{1,200}\.[a-z]{1,6}:\d)"
         r"(?=[^\s|'\"`]{0,200}\d)(?=[^\s|'\"`]{0,200}[^\W\d_])[^\s|'\"`]{8,}"
+    ),
+    # token/secret/api key in bold or table form: notes use these words for counts, models and paths, so only a
+    # clearly key-like value counts (16+ characters, an unbroken run of 12, no . / : ~).
+    re.compile(
+        r"(?i)(?<![^\W_])(?:secret|token|api[_ -]?key)[*_`]{0,3}"
+        r"(?:\s{0,5}[:=][*_`]{0,3}\s{0,5}|:?[*_`]{0,3}\s{0,20}\|\s{0,20})['\"`]?"
+        r"(?=[a-z0-9_+=-]{0,200}\d)(?=[a-z0-9_+=-]{0,200}[a-z])(?=[a-z0-9_+=-]{0,200}?[a-z0-9]{12})"
+        r"[a-z0-9_+=-]{16,200}(?=\.?(?:[\s|'\"`*,;)\]]|$))"
     ),
 )
 
