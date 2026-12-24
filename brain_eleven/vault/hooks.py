@@ -998,8 +998,10 @@ def _build_tail_section(
     return _fit_text(header + body_text, cap), note_ref
 
 
-def handle_session_start(vault: str | Path, payload: dict[str, Any], *, client: str = "claude") -> dict[str, Any]:
-    """Build bounded SessionStart context from vault notes."""
+def handle_session_start(
+    vault: str | Path, payload: dict[str, Any], *, client: str = "claude", track_corrections: bool = True
+) -> dict[str, Any]:
+    """Build bounded SessionStart context from vault notes. Measurements pass ``track_corrections=False``."""
     vault_root = validate_vault_root(vault)
     warm_thread: threading.Thread | None = None
     warm_started = time.monotonic()
@@ -1015,7 +1017,7 @@ def handle_session_start(vault: str | Path, payload: dict[str, Any], *, client: 
         warm_thread = None
 
     try:
-        return _build_session_start_response(vault_root, payload, client=client)
+        return _build_session_start_response(vault_root, payload, client=client, track_corrections=track_corrections)
     finally:
         if warm_thread is not None:
             # B16: index is fresh now; notes changed outside Brain get embedded by a detached process.
@@ -1029,7 +1031,35 @@ def handle_session_start(vault: str | Path, payload: dict[str, Any], *, client: 
             warm_thread.join(timeout=remaining)
 
 
-def _build_session_start_response(vault_root: Path, payload: dict[str, Any], *, client: str = "claude") -> dict[str, Any]:
+_REMINDER_MAX_CHARS = 200
+
+
+def _correction_reminder(vault_root: Path, project: str | None, session_id: str) -> str | None:
+    """One reminder line for an earlier session's correction, or None. Closes the project's open records either way."""
+    from . import correction_log
+    from .corrections import rule_head_for_hash
+
+    proj = _safe_project_name(project) or ""
+    r = correction_log.pending_reminder(vault_root, project=proj, session_id=session_id)
+    if not r:
+        return None
+    changed = correction_log.rules_changed(vault_root, proj)
+    # Mark before showing: of two sessions starting together, only the one that did the marking shows the line.
+    if not correction_log.mark_shown(vault_root, r["id"], session_id=session_id) or changed:
+        return None
+    if r.get("rule"):
+        head = rule_head_for_hash(vault_root, proj or None, r["rule"])
+        if not head:  # the rule is gone or private now
+            return None
+        line = f'Önceki oturumdaki düzeltme: "{head}" kuralı vardı, uyulmamıştı.'
+    else:
+        line = "Önceki oturumda bir düzeltme yapıldı; Kurallar.md'ye yazılmadı, yazılmasını öner."
+    return line[:_REMINDER_MAX_CHARS]
+
+
+def _build_session_start_response(
+    vault_root: Path, payload: dict[str, Any], *, client: str = "claude", track_corrections: bool = True
+) -> dict[str, Any]:
     try:
         sync_vault(vault_root)
     except Exception:
@@ -1051,6 +1081,14 @@ def _build_session_start_response(vault_root: Path, payload: dict[str, Any], *, 
     karne_text, karne_injected = _collect_model_cards(vault_root, project, max_chars=800)
     if karne_text:
         candidates.append((karne_text, karne_injected))
+
+    if track_corrections:
+        try:
+            reminder_line = _correction_reminder(vault_root, project, session_id)
+            if reminder_line:
+                candidates.append((reminder_line, {}))
+        except Exception:
+            pass
 
     # 1b. B3: essence of the matching standard (Kontrol Listesi + Kaçınılacaklar), up to
     # SESSION_STANDARD_CHARS, ahead of Core so a full vault cannot crowd it out. Unused room rolls over.
@@ -1327,9 +1365,37 @@ def passes_prompt_gate(
     return sum(g > 0 for g in found) >= HOOK_MIN_MATCHED and score >= HOOK_MIN_GATE_SCORE
 
 
-def handle_user_prompt(vault: str | Path, payload: dict[str, Any], *, client: str = "claude") -> dict[str, Any]:
-    """Inject relevant, non-duplicate vault excerpts for the user's prompt."""
+def handle_user_prompt(
+    vault: str | Path, payload: dict[str, Any], *, client: str = "claude", track_corrections: bool = True
+) -> dict[str, Any]:
+    """Inject relevant, non-duplicate vault excerpts for the user's prompt. Measurements pass ``track_corrections=False``."""
     prompt = payload.get("prompt")
+    try:
+        # Düzeltme kaydı: metinsiz, hata kancayı bozmaz, erken dönüşlerden önce.
+        # agent_type tek başına alt ajan demek değildir: `claude --agent` ana oturumda da onu gönderir.
+        from .corrections import classify, is_correction
+
+        if track_corrections and is_correction(prompt, is_subagent=bool(payload.get("agent_id"))):
+            from . import correction_log
+
+            _cv = validate_vault_root(vault)
+            _cwd = payload.get("cwd") if isinstance(payload.get("cwd"), str) else None
+            _proj = _safe_project_name(resolve_project_label(_cv, _cwd)) or ""
+            try:
+                sync_vault_if_needed(_cv, interval_s=HOOK_SYNC_INTERVAL_S)  # kural/karar özeti güncel dizine baksın
+            except Exception:
+                pass
+            _res = classify(_cv, prompt, _proj or None)
+            if _res is not None:
+                correction_log.record(
+                    _cv,
+                    session_id=str(payload.get("session_id") or "default"),
+                    project=_proj,
+                    kind=_res["kind"],
+                    rule_hash=_res["rule_hash"],
+                )
+    except Exception:
+        pass
     if not isinstance(prompt, str) or not prompt.strip():
         return {}
     if len(prompt) > 2 * PROMPT_EDGE_CHARS:

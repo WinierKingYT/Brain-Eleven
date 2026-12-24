@@ -53,7 +53,9 @@ def measure(
         p = vault_root / rel
         companion_sizes[rel] = len(read_note_text(p)) if p.is_file() else 0
 
-    ss = handle_session_start(vault_root, {"session_id": "measure-snapshot", "cwd": str(project_root or "")})
+    ss = handle_session_start(
+        vault_root, {"session_id": "measure-snapshot", "cwd": str(project_root or "")}, track_corrections=False
+    )
     ss_text = (ss.get("hookSpecificOutput") or {}).get("additionalContext", "") or ""
     ss_est = ConservativeTokenEstimator().estimate(ss_text)
 

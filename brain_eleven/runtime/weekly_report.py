@@ -154,7 +154,21 @@ def weekly_report(vault: str | Path, *, days: int = 7, now: datetime | None = No
         "notes": _notes_section(vault_root, cutoff),
         "upkeep": _upkeep_section(vault_root),
         "data_sufficiency": _data_sufficiency(vault_root),
+        "corrections": _corrections_section(vault_root, stamp),
     }
+
+
+def _corrections_section(vault_root: Path, stamp: datetime) -> dict[str, Any]:
+    # Hedef: --days ne olursa olsun sayım son 7 gün; kayıt bozuksa iki sayı 0.
+    n1 = n2 = 0
+    try:
+        from brain_eleven.vault.correction_log import count_last_7_days
+
+        got = count_last_7_days(vault_root, stamp)
+        n1, n2 = int(got.get("kural_vardi", 0)), int(got.get("yeni", 0))
+    except Exception:
+        n1 = n2 = 0
+    return {"days": 7, "kural_vardi": n1, "yeni": n2, "estimate": True}
 
 
 def _data_sufficiency(vault_root: Path) -> dict[str, Any]:
@@ -218,6 +232,12 @@ def format_weekly_report(data: dict[str, Any]) -> str:
         "- Son toparlama: " + ", ".join(f"{k} {v}" for k, v in dream.items()) if dream else "- Henüz toparlama yok."
     )
     lines.append(f"- Bekleyen madencilik işi: {upkeep['mining_pending']}")
+    corr = data.get("corrections")
+    if isinstance(corr, dict):
+        lines.append(
+            f"- Düzeltmeler (son 7 gün, tahmin): kural vardı ama uyulmadı {corr.get('kural_vardi', 0)}, "
+            f"yeni düzeltme {corr.get('yeni', 0)}"
+        )
     gate = data.get("data_sufficiency") or {}
     if gate.get("line"):
         lines += ["", "## Ölçüm verisi", f"- {gate['line']}"]

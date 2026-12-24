@@ -17,6 +17,22 @@ Paket kayıtlarına (PyPI vb.) yayın yapılmaz.
 
 ## [Yayınlanmadı]
 
+## [2.11.0] - 2026-12-24
+
+Aynı düzeltmeyi ikinci kez söyletmemek için hatırlatma.
+
+### Eklendi
+- Kısa bir mesajda düzeltme ya da kalıcı istek görülür ve `Kurallar.md`, `Core.md` ya da karar notları değişmezse, sonraki oturumun başında tek satır hatırlatma çıkar. Bir kez gösterilir; benzeyen kural varsa adını söyler.
+- `rapor --ozet`: son 7 günde "kural vardı ama uyulmadı" ve "yeni düzeltme" sayıları (tahmin).
+- Mesajın metni hiçbir yere yazılmaz: yalnız zaman, oturum özeti, sınıf ve kuralın özeti durum klasöründe durur. Alt ajan, otomatik ve uzun yapıştırılmış mesajlar sayılmaz.
+
+### Düzeltildi
+- Windows'ta aynı anda yazan iki iş parçacığından biri, yeni açılan kilit dosyasında beklemeden vazgeçebiliyordu.
+
+### Bilinen sınırlar
+- Tanıma sözcük kalıplarıyla yapılır, kesin değildir. Virgülsüz "yarım bırakma işi bitir" gibi cümleler kaçar.
+- Tek ortak sözcük kural benzerliği sayılmaz.
+
 ## [2.10.0] - 2026-12-24
 
 Kasa kendiliğinden yedeklenir; Antigravity de bağlanabilir.

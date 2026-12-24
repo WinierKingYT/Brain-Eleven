@@ -126,11 +126,13 @@ def _run_hooks(vault_root: Path, case: dict[str, Any], nonce: str) -> dict[str, 
         return str((res.get("hookSpecificOutput") or {}).get("additionalContext") or "")
 
     outputs["session_start"] = _ctx(
-        handle_session_start(vault_root, {"session_id": sid, "cwd": cwd, "source": "startup"})
+        handle_session_start(vault_root, {"session_id": sid, "cwd": cwd, "source": "startup"}, track_corrections=False)
     )
     outputs["subagent_start"] = _ctx(handle_subagent_start(vault_root, {"session_id": sid, "cwd": cwd}))
     outputs["user_prompt"] = _ctx(
-        handle_user_prompt(vault_root, {"session_id": sid, "cwd": cwd, "prompt": str(case["prompt"])})
+        handle_user_prompt(
+            vault_root, {"session_id": sid, "cwd": cwd, "prompt": str(case["prompt"])}, track_corrections=False
+        )
     )
     return outputs
 

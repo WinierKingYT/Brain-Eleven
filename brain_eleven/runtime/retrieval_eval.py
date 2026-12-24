@@ -224,7 +224,9 @@ def _run_door(
         sess_digest = hashlib.sha256(f"claude:{sid}".encode("utf-8")).hexdigest()[:24]
         temp_session_files.append(sessions_dir / f"{sess_digest}.json")
         cwd = str(vault_root / "Projeler" / project) if project else ""
-        res = handle_user_prompt(vault_root, {"session_id": sid, "cwd": cwd, "prompt": question})
+        res = handle_user_prompt(
+            vault_root, {"session_id": sid, "cwd": cwd, "prompt": question}, track_corrections=False
+        )
         text_out = str((res.get("hookSpecificOutput") or {}).get("additionalContext") or "")
         returned_paths = []
         for m in _INJECTED_HEADER_RE.finditer(text_out):
