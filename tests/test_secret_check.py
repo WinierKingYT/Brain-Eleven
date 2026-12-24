@@ -53,6 +53,11 @@ def test_task_name_passes():
         "| token | **claude-opus-4-5** |",
         "| token | **2026-12-24T10:00** |",
         "| token | **128k/200k** |",
+        "**password:** auth.py:123).",
+        "**password:** foo.cpp:12",
+        "| password | `auth.py`, |",
+        "| password | TSK-20261224-ab12cd |",
+        "**password:** TSK-20261224-ab12cd-sifre-filtresi",
     ],
 )
 def test_ordinary_note_lines_pass(line):
@@ -76,6 +81,16 @@ def test_ordinary_note_lines_pass(line):
         "| şifre | **Kedi1234!x** |",
         "| password | **Kedi1234.x** |",
         "**password:** task-Kedi1234!x",
+        "**password:** Kedi.abc:L4zy!Panda9",
+        "| password | x.py:12-Kedi!x9 |",
+        "| şifre | a.md,Kedi1234!x |",
+        "**password:** auth.py,Kedi1234!x",
+        "**password:** task-20261224-124154!Kedi9x",
+        "**şifre:** task-Kedi12!x",
+        "password: __Kedi12",
+        "password: *_*Kedi123",
+        "| password | __Kedi12 |",
+        "**password:** **Kedi12**",
     ],
 )
 def test_credential_lines_rejected(line):
@@ -83,7 +98,7 @@ def test_credential_lines_rejected(line):
 
 
 @pytest.mark.parametrize(
-    "unit", ["| ", "|password", "| token | abcdefghij1-", "password: a1.", "token: a1-", "| a a a "]
+    "unit", ["| ", "|password", "| token | abcdefghij1-", "password: a1.", "token: a1-", "| a a a ", "password: ****", "|password|a.py:1.", "password: task-"]
 )
 def test_long_input_stays_fast(unit):
     text = (unit * 100_000)[:100_000]

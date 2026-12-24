@@ -5,10 +5,19 @@ from __future__ import annotations
 import re
 
 
-# What follows a password label but only points somewhere: a file path (line number optional) or a task name.
+# What follows a password label but only points somewhere: a file path (line number optional) or a task id. The whole
+# value must be the reference: only a few closing marks may follow it.
 _PASSWORD_REFERENCE = (
-    r"(?!(?:task-[\w-]{1,200}|[\w./\\~-]{0,200}\.(?:py|md|txt|json|toml|ya?ml|ini|cfg|env|jsx?|tsx?|cs|java|go|rs|sh|ps1|"
-    r"sql|html|css|lua|csv|xml|log)(?::L?\d{1,7}(?:-L?\d{1,7})?)?)\.?(?:[\s|'\"`*,;)\]]|$))"
+    r"(?:(?:task-\d{8}-\d{6}|tsk-\d{8}-[0-9a-f]{6})(?:-[a-z0-9-]{1,80})?"  # orchestrator tasks, tasks.py ids
+    r"|[\w./\\~-]{0,200}\.(?:(?:py|md|txt|json|toml|ya?ml|ini|cfg|env|jsx?|tsx?|cs|java|go|rs|sh|ps1|sql|html|css|lua|csv|"
+    r"xml|log)(?::L?\d{1,7}(?:-L?\d{1,7})?)?|[a-z]{1,6}:L?\d{1,7}(?:-L?\d{1,7})?))"
+    r"[*_`'\".,;:)\]]{0,6}(?=[\s|]|$)"
+)
+# Checked behind any markup, but the markup itself still counts toward the value's length; only markup that wraps a
+# quote is skipped.
+_PASSWORD_VALUE_START = (
+    r"(?![*_`'\"]{0,3}+(?:https?://|\$\{|argon2|bcrypt|scrypt|pbkdf2|sha-?\d|" + _PASSWORD_REFERENCE + r"))"
+    r"(?:[*_]{0,3}['\"`])?"
 )
 
 
@@ -33,15 +42,13 @@ _SECRET_PATTERNS = (
     ),
     # Bold/marked "password:" labels; value must mix letters and digits and not be a file:line reference.
     re.compile(
-        r"(?i)(?<![^\W_])(?:password|passwd)[*_`]{0,3}\s{0,5}[:=][*_`]{0,3}\s{0,5}[*_`'\"]{0,3}+"
-        r"(?!https?://|\$\{|argon2|bcrypt|scrypt|pbkdf2|sha-?\d|[\w./\\-]{1,200}\.[a-z]{1,6}:L?\d)" + _PASSWORD_REFERENCE +
+        r"(?i)(?<![^\W_])(?:password|passwd)[*_`]{0,3}\s{0,5}[:=][*_`]{0,3}\s{0,5}" + _PASSWORD_VALUE_START +
         r"(?=[^\s'\"`]{0,200}\d)(?=[^\s'\"`]{0,200}[^\W\d_])[^\s'\"`]{8,}"
     ),
     # Markdown table: a cell ending in a password label, then a value cell like the one above.
     re.compile(
         r"(?i)\|[^|\n]{0,40}?(?<![^\W_])(?:[şs]ifre(?:m|s[iıİ])?|parola(?:m|s[iıİ])?|password|passwd)"
-        r"[*_`]{0,3}:?[*_`]{0,3}\s{0,20}\|\s{0,20}[*_`'\"]{0,3}+"
-        r"(?!https?://|\$\{|argon2|bcrypt|scrypt|pbkdf2|sha-?\d|[\w./\\-]{1,200}\.[a-z]{1,6}:L?\d)" + _PASSWORD_REFERENCE +
+        r"[*_`]{0,3}:?[*_`]{0,3}\s{0,20}\|\s{0,20}" + _PASSWORD_VALUE_START +
         r"(?=[^\s|'\"`]{0,200}\d)(?=[^\s|'\"`]{0,200}[^\W\d_])[^\s|'\"`]{8,}"
     ),
     # token/secret/api key in bold or table form: notes use these words for counts, models and paths, so only a
