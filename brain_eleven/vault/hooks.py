@@ -41,15 +41,18 @@ MAX_PROMPT_CHARS = 3500
 # Minimum keyword score for a UserPromptSubmit hit (scale depends on index.TERM_SCORING).
 HOOK_MIN_SCORE = 1.2
 # The score above is idf-based and drifts with vault size; this gate looks only at the prompt and the one note (values measured).
-HOOK_MIN_COVERAGE = 0.33
-HOOK_TITLE_WEIGHT = 0.25
+# Cubes make weak prefix matches count less; sqrt(n) lets a long prompt pass without matching in proportion.
+HOOK_MIN_GATE_SCORE = 0.78
+HOOK_TITLE_WEIGHT = 0.5
 HOOK_MIN_MATCHED = 2
 _GATE_SUFFIX = re.compile(r"(?<=\w)['’]\w+")
 _GATE_QUESTION_WORDS = frozenset(
     "kac kaci kacinci kacta kaca neydi nedir neler neyi nerde nereden nasildi hangisi kimin kimdi misin misiniz "
-    "miyim miyiz midir musun muyum muydu miydi ettik etti etmistim etmistik yaptik yaptim yapmistik yapmistim "
-    "hale getir geri tamam devam oner".split()
+    "miyim miyiz midir musun muyum muydu miydi ettik etti yaptik yaptim hale getir geri tamam devam oner "
+    "ilgili hakkinda".split()
 )
+# Narrative past/future verbs ("konusmustuk", "yapacaktim") describe the question, not the note.
+_GATE_NARRATIVE = re.compile(r"(m[iu]st[iu]|[ae]cakt[iu]|[ae]cekt[iu])(m|k|n|niz|nuz|ler|lar)?$")
 # B15: SessionStart/SubagentStart find model cards through the index instead of reading every note.
 MODEL_CARDS_FROM_INDEX = True
 MAX_SUBAGENT_CHARS = 2500
@@ -1249,10 +1252,10 @@ PROMPT_EDGE_CHARS = 2000
 def prompt_gate_terms(prompt: str) -> list[str]:
     """Prompt words the relevance gate counts: no apostrophe suffixes, no question/narration words."""
     words = meaningful_tokens(_GATE_SUFFIX.sub("", prompt))
-    return [w for w in dict.fromkeys(words) if w not in _GATE_QUESTION_WORDS]
+    return [w for w in dict.fromkeys(words) if w not in _GATE_QUESTION_WORDS and not _GATE_NARRATIVE.search(w)]
 
 
-def passes_prompt_gate(variants: list[list[str]], title: str, body: str) -> bool:
+def passes_prompt_gate(variants: list[list[str]], title: str, body: str, rel_path: str = "") -> bool:
     """True when the note covers enough of the prompt; *variants* holds each counted word with its synonyms."""
     if not variants:
         return False
@@ -1271,12 +1274,13 @@ def passes_prompt_gate(variants: list[list[str]], title: str, body: str) -> bool
             return 1.0
         return max((token_matches(q, w) for q in group for w in stems.get(q[:3], ())), default=0.0)
 
-    title_index, note_index = _index(title), _index(f"{title}\n{body}")
+    path_words = rel_path.replace("/", " ").replace("-", " ")
+    title_index, note_index = _index(f"{title}\n{path_words}"), _index(f"{title}\n{body}\n{path_words}")
     found = [_best(group, note_index) for group in variants]
     if len(variants) == 1:
         return found[0] == 1.0
-    total = sum(g * g for g in found) + HOOK_TITLE_WEIGHT * sum(_best(group, title_index) ** 2 for group in variants)
-    return sum(g > 0 for g in found) >= HOOK_MIN_MATCHED and total / len(variants) >= HOOK_MIN_COVERAGE
+    total = sum(g**3 for g in found) + HOOK_TITLE_WEIGHT * sum(_best(group, title_index) ** 3 for group in variants)
+    return sum(g > 0 for g in found) >= HOOK_MIN_MATCHED and total / len(variants) ** 0.5 >= HOOK_MIN_GATE_SCORE
 
 
 def handle_user_prompt(vault: str | Path, payload: dict[str, Any], *, client: str = "claude") -> dict[str, Any]:
@@ -1347,7 +1351,7 @@ def handle_user_prompt(vault: str | Path, payload: dict[str, Any], *, client: st
         if injected.get(rel_path) == sha:
             continue
         # A hit above the vector similarity floor stands on that evidence, with or without shared words.
-        if not hit.get("vector_hit") and not passes_prompt_gate(gate_variants, hit["title"], hit["body"]):
+        if not hit.get("vector_hit") and not passes_prompt_gate(gate_variants, hit["title"], hit["body"], rel_path):
             continue
         excerpt = build_match_excerpt(hit["body"], excerpt_tokens, max_chars=700)
         if not excerpt:

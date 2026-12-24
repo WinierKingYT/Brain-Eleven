@@ -52,23 +52,29 @@ def _v(*tokens: str) -> list[list[str]]:
     return [[t] for t in tokens]
 
 
-def test_apostrophe_suffix_and_question_words_leave_the_count():
+def test_apostrophe_suffix_question_words_and_narrative_verbs_leave_the_count():
     assert hooks.prompt_gate_terms("17'ye kadar BES’teki birikim kaç") == ["17", "bes", "birikim"]
-    assert hooks.prompt_gate_terms("neydi nasıldı hangisi devam") == []
+    assert hooks.prompt_gate_terms("neydi nasıldı hangisi devam ilgili hakkında") == []
+    narrative = "konuşmuştuk görmüştüm yapacaktık gidecektiniz etmiştim birikim"
+    assert hooks.prompt_gate_terms(narrative) == ["birikim"]
 
 
 def test_gate_boundaries():
     keep = hooks.passes_prompt_gate
     body = "elma armut"
-    others = ("qqq", "www", "eee", "rrr", "ttt")
-    assert keep(_v("elma", "armut", *others[:4]), "", body)  # 2/6 = 0.333
-    assert not keep(_v("elma", "armut", *others), "", body)  # 2/7 = 0.286
-    assert keep(_v("elma", "armut", *others), "elma armut", body)  # title bonus: 2.5/7
-    assert not keep(_v("elma", "qqq"), "elma", body)  # one matched token is not enough
+    others = [f"q{i}q" for i in range(5)]
+    assert keep(_v("elma", "armut", *others[:4]), "", body)  # 2/sqrt(6) = 0.816
+    assert not keep(_v("elma", "armut", *others), "", body)  # 2/sqrt(7) = 0.756
+    assert keep(_v("elma", "armut", *others), "elma", body)  # title bonus: 2.5/sqrt(7)
+    assert keep(_v("elma", "armut", *others), "", body, "Bilgi/elma.md")  # so does a path word
+    assert keep(_v("elma", "armut"), "", "", "Bilgi/Elma-Armut.md")  # path words count without body text
+    # sqrt(n): three matches of nine pass (3/3 = 1.0) although only a third of the prompt is covered
+    assert keep(_v("elma", "armut", "kiraz", *[f"z{i}z" for i in range(6)]), "", "elma armut kiraz")
+    assert not keep(_v("elma", "qqq"), "elma", body)  # one matched term is not enough
     assert keep(_v("elma"), "", body)
-    assert not keep(_v("elmalar"), "", body)  # single token must match fully
+    assert not keep(_v("elmalar"), "", body)  # a single term must match fully
     assert not keep([], "elma", body)
-    assert keep([["apple", "elma"], ["armut"]], "", body)  # synonym variant counts for its token
+    assert keep([["apple", "elma"], ["armut"]], "", body)  # synonym variant counts for its term
 
 
 def test_relevant_kept_irrelevant_dropped_and_unchanged_by_300_notes(tmp_path):
