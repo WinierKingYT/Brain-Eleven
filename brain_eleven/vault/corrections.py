@@ -86,7 +86,7 @@ _NEG_WORD_RE = re.compile(r"[a-z]{2,}m[ae](?:y[iu]n(?:[iu]z)?|s[ae]n[ae])?$")
 # a noun with "my ... to": ekranima, repoma, listeme. A stem without a vowel ("pcme") is no verb either.
 _VERB_STEM_RE = re.compile(
     r"(?=[a-z]*[aeiou])(?:[a-z]*(?:[^aeiou]|l[ae])"
-    r"|(?:oku|koru|tasi|tani|yuru|uyu|buyu|kazi|eri|ara|oyna|kapa|iste|boya|dene|ode|yasa|tara|sina|uza|kuru))$"
+    r"|(?:de|oku|koru|tasi|tani|yuru|uyu|buyu|kazi|eri|ara|oyna|kapa|iste|boya|dene|ode|yasa|tara|sina|uza|kuru))$"
 )
 _NOT_NEG = frozenset(
     # borrowed / plain nouns and datives that merely end in -ma/-me

@@ -20,7 +20,8 @@ geçemez (`tests/test_v2_status_file.py`): biten işin ayrıntısı PR'da ve
 
 ## Şu an (2026-12-24)
 
-- **Sürüm 2.10.0:** günlük kasa yedeği (`yedek ac`), Antigravity bağlantısı, `receipt --client` araç etiketleri. Sırada 2.11.0 (düzeltme hatırlatma).
+- **Sürüm 2.11.0:** kurala dönüşmeyen düzeltme sonraki oturumda bir kez hatırlatılır; `rapor --ozet` tekrar eden düzeltmeyi sayar (tahmin). Sırada 2.12.0 (iş kaydından ders).
+- **Sürüm 2.10.0:** günlük kasa yedeği (`yedek ac`), Antigravity bağlantısı, `receipt --client` araç etiketleri.
 - **Sürüm 2.9.1:** gereksiz not 44/63 -> 23/63; hedef 17 idi, Eleven bu hâliyle kabul etti.
 - **Sürüm 2.9.0:** `soz` alanı (Eleven'ın kararı, Eleven'ın fikri, ajanın çıkarımı); ajan notu Eleven'ın kararının yerine geçemez. Eski notlar etiketlenmedi.
 - **Sürüm 2.8.0:** not geçmişi, `note-delete`, `note-history`, `note-restore` ve MCP karşılıkları. Saklama süreleri (20 sürüm, 180 gün) tahmin.

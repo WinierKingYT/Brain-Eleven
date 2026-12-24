@@ -218,6 +218,11 @@ def test_prohibition_before_a_command_still_counts(text):
     assert c.is_correction(text)
 
 
+def test_deme_is_a_prohibition():
+    assert c.is_correction("testleri çalıştırmadan bitti deme")
+    assert not c.is_correction("bu ne demek")
+
+
 def test_long_suffix_does_not_backtrack():
     import time
 
