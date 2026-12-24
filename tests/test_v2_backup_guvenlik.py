@@ -252,7 +252,7 @@ def test_ciplak_degisken_adi_gecer(line):
     assert not _stops("n.yaml", line)
 
 
-@pytest.mark.parametrize("line", ["const token = options.identityToken;", "password = this.options.proxy.password", "refresh_token = this.settings.refreshToken,"])
+@pytest.mark.parametrize("line", ["const token = options.identityToken;", "password = this.options.proxy.password", "refresh_token = this.settings.refreshToken,", "var token = tokenSource.Token;", "token = self.config.access_token"])
 def test_notta_noktali_ad_gecer(line):
     assert not _stops("n.md", f"```js\n{line}\n```")
     assert _stops("n.md", f"```js\n{line}\n```\npassword: abc.def.Hunter2xyz")
@@ -264,6 +264,17 @@ def test_uzun_satirda_yeni_kaliplar_hizli(piece):
     for name in ("a.js", "a.json", "a.md"):
         _stops(name, piece * (300_000 // len(piece)))
     assert time.monotonic() - start < 20
+
+
+@pytest.mark.parametrize("line", ["password: correct.horse.battery.staple", "password: kirmizi.balik.deniz", "token: Mavi.Kedi.Agacta"])
+def test_noktali_parola_cumlesi_durur(line):
+    assert _stops("n.md", line)
+
+
+def test_kodda_noktalama_iceren_deger_sir_sayilmaz():
+    for value in ("a1(),b2[c]", "x=1;password", "{key1:value}", "<b2>token</b2>"):
+        assert not _stops("s.js", f'token="{value}"'), value
+    assert _stops("s.js", 'password:"Kedi!42$xyz"')
 
 
 def test_ikili_dosya_bir_kez_taranir(monkeypatch):
@@ -358,7 +369,7 @@ def test_sir_mesaji_ne_yapilacagini_soyler(env):
     assert "g.md" in fresh and ".gitignore" in fresh and "rm --cached" not in fresh and "commit" not in fresh
     (vault / "not.md").write_text(f"api_key = {SECRET}", encoding="utf-8")
     (vault / "g.md").unlink()
-    assert 'git rm --cached "not.md"' in backup.simdi(vault, NOW + DAY)["reason"]  # tracked: .gitignore alone is not enough
+    assert 'git rm --cached -- "not.md"' in backup.simdi(vault, NOW + DAY)["reason"]  # tracked: .gitignore alone is not enough
     _git(vault, "commit", "-qam", "A")
     (vault / "not.md").write_text("temiz", encoding="utf-8")
     old = backup.simdi(vault, NOW + DAY)["reason"]
@@ -400,6 +411,34 @@ def test_koseli_parantezli_ad_icin_oneri_ise_yarar(env):
     assert _files(bare) == [".gitignore", "eklenti x.md", "not.md"] and (vault / name).exists()
 
 
+@pytest.mark.parametrize("name", ["a $(whoami).md", "a`b.md", "a;b.md", "a'b.md", "a&b.md", 'a"b.md', "a\nb.md", "a\x1b[2Jb.md", "!a.md"])
+def test_tehlikeli_adla_komut_onerilmez(monkeypatch, name):
+    monkeypatch.setattr(backup, "_git", lambda *a, **k: (0, ""))  # tracked; such names cannot all exist on Windows
+    advice = backup._secret_advice(Path("."), None, "HEAD", name, False)
+    assert ".gitignore" in advice and "git rm" not in advice and name not in advice
+    shown = backup._hit("okunamadi", "x", name)["reason"]
+    assert shown.isprintable() and shown.endswith(".md")
+
+
+@pytest.mark.parametrize("name", ["-x.md", "Şifre notu (2) [ı]/a_b.md"])
+def test_guvenli_adla_komut_onerilir(monkeypatch, name):
+    monkeypatch.setattr(backup, "_git", lambda *a, **k: (0, ""))
+    assert f'rm --cached -- "{name}"' in backup._secret_advice(Path("."), None, "HEAD", name, False)
+
+
+def test_refspecsiz_depoda_taban_yine_uzaktan_gelir(env):
+    vault, bare, _ = env
+    (vault / "g.md").write_text(f"api_key = {SECRET}", encoding="utf-8")
+    _git(vault, "add", "-A")
+    _git(vault, "commit", "-qm", "A")
+    _git(vault, "push", "-q", "origin", "main")
+    _git(vault, "config", "--unset-all", "remote.origin.fetch")
+    _git(vault, "update-ref", "-d", "refs/remotes/origin/main")
+    (vault / "g.md").write_text("temiz", encoding="utf-8")
+    assert backup.simdi(vault, NOW)["status"] == "tamam"  # the old value is on the remote already
+    assert _remote_count(bare) == 2
+
+
 # ---------------------------------------------------------------- 4b: addresses
 @pytest.mark.parametrize("url", ["http://github.com/o/r.git", "HTTP://github.com/o/r"])
 def test_sifresiz_adres_ozel_sayilmaz(env, monkeypatch, url):
@@ -433,10 +472,14 @@ def test_push_adresi_farkliysa_durur(env):
     assert backup.simdi(vault, NOW)["status"] == "tamam"
 
 
-def test_ayni_github_deposunun_iki_yazimi_farkli_sayilmaz():
-    assert backup._same_repo("https://github.com/O/r.git", "git@github.com:o/r")
-    assert not backup._same_repo("https://github.com/o/r.git", "git@github.com:o/r2")
-    assert not backup._same_repo("C:/a/r.git", "C:/b/r.git")
+def test_ayni_deponun_iki_yazimi_farkli_sayilmaz(env):
+    vault, bare, _ = env
+    assert backup._same_repo(vault, "https://github.com/O/r.git", "git@github.com:o/r")
+    assert not backup._same_repo(vault, "https://github.com/o/r.git", "git@github.com:o/r2")
+    for other in (bare.as_posix(), bare.as_uri(), "../remote.git", f"{bare.as_posix()}/"):
+        assert backup._same_repo(vault, str(bare), other), other
+    assert not backup._same_repo(vault, str(bare), "../baska.git")
+    assert not backup._same_repo(vault, str(bare), "https://github.com/o/r.git")
 
 
 # ---------------------------------------------------------------- 2: what is scanned is what is pushed

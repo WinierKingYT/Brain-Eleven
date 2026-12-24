@@ -88,7 +88,8 @@ _VALUE_PATTERNS = (
 )
 # const API_KEY = "value"
 _CODE_SECRET = re.compile(
-    r"""(?i:(?:%s)["']?(?:\s{0,20}:\s{0,20}string)?\s{0,20}[:=]\s{0,20}(?P<q>\\?["'`]))""" % _SECRET_LABEL + _NOT_A_VALUE + _MIXED_VALUE + r"(?P=q)"
+    r"""(?i:(?:%s)["']?(?:\s{0,20}:\s{0,20}string)?\s{0,20}[:=]\s{0,20}(?P<q>\\?["'`]))""" % _SECRET_LABEL + _NOT_A_VALUE
+    + r"""(?=[^\s"'`]{0,200}\d)(?=[^\s"'`]{0,200}[^\W\d_])[^\s"'`(){}\[\];,<>]{8,}(?P=q)"""  # brackets and commas: a piece of code
 )
 # DB_SECRET=value as in an .env file.
 _ENV_SECRET = re.compile(
@@ -107,7 +108,10 @@ _PLACEHOLDER = re.compile(
     r"(?i)\[\[[^\]\d]*(?:\]\])?|<[^<>\d]*>?|" + _VARIABLE + "|" + _STAND_IN +  # [[note link]], <token>
     r"|[a-z_]\w*(?:\.\w+)+[(\[][^,;]*"  # os.environ[...], getpass.getpass()
 )
-_DOTTED_NAME = re.compile(r"(?i)[a-z_]+(?:\.[a-z_]+)+")  # options.identityToken
+# options.identityToken: a known first name or a camelCase part; "correct.horse.battery" is a passphrase.
+_DOTTED_NAME = re.compile(
+    r"(?=(?:this|self|options|settings|config|process|env|secrets|os|args|params|req|res|ctx)\.|[A-Za-z_.]*[a-z][A-Z])[A-Za-z_]+(?:\.[A-Za-z_]+)+"
+)
 _WORDS = re.compile(r"[A-Z]?[a-z]{1,20}(?:[-_][A-Z]?[a-z]{1,20})+")
 _EXAMPLE_LOGIN = re.compile(r"(?i)\w+(?:\+\w+)?://[^\s:@/]*:(?:pass|password|passwd|pwd|parola|[şs]ifre|secret|x{3,}|\*{3,}|<[^<>\d]*>|" + _VARIABLE + r")@")
 
@@ -273,29 +277,39 @@ def _is_private(vault: Path, url: str) -> bool | None:
         match = pattern.match(url.strip())
         if match:
             return _gh_repo_private(f"{match.group(1)}/{match.group(2)}")
+    path = _local_path(vault, url)
+    # An existing local bare repository is private by definition.
+    return path is not None and (path / "objects").is_dir() and (path / "refs").is_dir() and (path / "HEAD").is_file()
+
+
+def _local_path(vault: Path, url: str) -> Path | None:
+    """The folder *url* names on this computer, resolved; None for any other address."""
     raw = url.strip()
     if raw.lower().startswith("file://"):
         raw = raw[7:]
         if not raw.startswith("/"):
-            return False  # file://server/share
+            return None  # file://server/share
         if re.match(r"^/[A-Za-z]:", raw):
             raw = raw[1:]
     if "://" in raw or re.match(r"^[^/\\]+@[^/\\]+:", raw):
-        return False
-    path = Path(raw)
-    if not path.is_absolute():
-        path = vault / path
+        return None
+    path = vault / raw
     # A network share is someone else's disk, also behind a mapped drive letter or a link. Checked before touching it.
-    if any(str(p).replace("\\", "/").startswith("//") for p in (raw, path)) or os.path.realpath(path).replace("\\", "/").startswith("//"):
-        return False
-    # An existing local bare repository is private by definition.
-    return (path / "objects").is_dir() and (path / "refs").is_dir() and (path / "HEAD").is_file()
+    if any(str(p).replace("\\", "/").startswith("//") for p in (raw, path)):
+        return None
+    real = os.path.realpath(path)
+    return None if real.replace("\\", "/").startswith("//") else Path(real)
 
 
-def _same_repo(one: str, other: str) -> bool:
-    """The same address, or the https and ssh form of one GitHub repository."""
+def _same_repo(vault: Path, one: str, other: str) -> bool:
+    """The same address, two spellings of one local folder, or the https and ssh form of one GitHub repository."""
+    if one == other:
+        return True
     slugs = [next((tuple(x.lower() for x in m.groups()) for p in _GITHUB_RES if (m := p.match(url))), None) for url in (one, other)]
-    return one == other or (slugs[0] is not None and slugs[0] == slugs[1])
+    if any(slugs):
+        return slugs[0] == slugs[1]
+    paths = [_local_path(vault, url) for url in (one, other)]
+    return paths[0] is not None and paths[0] == paths[1]
 
 
 # --------------------------------------------------------------------------- secret scan
@@ -410,8 +424,13 @@ def _scan_unpushed(vault: Path, ref: str | None, head: str = "HEAD", tree: str =
             if _has_secret(content, paths.get(sha, set()) | {names[sha]}):
                 rel = names[sha] or f"commit {sha[:10]}"
                 advice = _secret_advice(vault, ref, head, rel, not names[sha] or sha in in_history)
-                return _result("gizli_anahtar", f"Gizli anahtar benzeri içerik bulundu: {rel}. {advice}", **{"not": rel})
+                return _result("gizli_anahtar", f"Gizli anahtar benzeri içerik bulundu: {_shown(rel)}. {advice}", **{"not": rel})
     return None
+
+
+def _shown(rel: str) -> str:
+    """A file name for a one-line message: control characters and newlines escaped."""
+    return "".join(c if c.isprintable() else c.encode("unicode_escape").decode() for c in rel)
 
 
 def _secret_advice(vault: Path, ref: str | None, head: str, rel: str, committed: bool) -> str:
@@ -423,10 +442,13 @@ def _secret_advice(vault: Path, ref: str | None, head: str, rel: str, committed:
             undo = " 'git update-ref -d HEAD' çalıştır (bu dalın yerel commit geçmişini sıfırlar; dosyalar olduğu gibi kalır),"
         return f"Henüz gönderilmemiş eski bir yerel commit'te duruyor, notu düzeltmek tek başına yetmez.{undo} sonra değeri çıkar."
     tracked = head and _git(vault, "cat-file", "-e", f"{head}:{rel}")[0] == 0
-    pattern = re.sub(r"([\\*?\[\]]|^[!#]| $)", r"\\\1", rel)  # as .gitignore reads it
+    if not re.fullmatch(r"[\w ./()\[\]-]+", rel):  # a shell could run part of such a name: no command to copy
+        untrack = " ve git'in izlediği dosyalardan çıkar" if tracked else ""
+        return f"Değeri o dosyadan çıkar; dosya yedekte gerekmiyorsa .gitignore'a ekle{untrack}."
+    pattern = re.sub(r"([\[\]]| $)", r"\\\1", rel)  # as .gitignore reads it
     special = pattern != rel
     ignore = f"şu satırı ekle: {pattern}" if special else "ekle"
-    untrack = f" ve 'git {'--literal-pathspecs ' if special else ''}rm --cached \"{rel}\"' çalıştır" if tracked else ""
+    untrack = f" ve 'git {'--literal-pathspecs ' if special else ''}rm --cached -- \"{rel}\"' çalıştır" if tracked else ""
     return f"Değeri o dosyadan çıkar; dosya yedekte gerekmiyorsa .gitignore'a {ignore}{untrack}."
 
 
@@ -440,7 +462,7 @@ def _result(status: str, reason: str = "", **extra: Any) -> dict[str, Any]:
 
 
 def _hit(status: str, why: str, rel: str) -> dict[str, Any]:
-    return _result(status, f"{why}: {rel}", **{"not": rel})
+    return _result(status, f"{why}: {_shown(rel)}", **{"not": rel})
 
 
 def _timed_out(command: str) -> dict[str, Any]:
@@ -533,7 +555,7 @@ def _attempt(vault: Path) -> dict[str, Any]:
         return _result("ozel_dogrulanamadi", "Remote'un özel olduğu doğrulanamadı; push yapılmadı.")
     # What was fetched is the baseline of the scan, so it must come from the place the push goes to.
     code, source = _git(vault, "remote", "get-url", remote)
-    if code != 0 or not all(_same_repo(source.strip(), u) for u in urls):
+    if code != 0 or not all(_same_repo(vault, source.strip(), u) for u in urls):
         return _result(
             "push_adresi_farkli",
             f"'{remote}' remote'unun gönderme adresi alma adresinden farklı (pushurl, pushInsteadOf ya da ikinci bir url); "
@@ -543,10 +565,12 @@ def _attempt(vault: Path) -> dict[str, Any]:
     on_remote = _net(vault, *remote_branch)  # 0 there, 2 no such branch
     if on_remote not in (0, 2):
         return offline
-    fetched = _net(vault, "fetch", "--quiet", remote, timeout=SLOW_TIMEOUT_S) if on_remote == 0 else 0
+    ref = f"refs/remotes/{remote}/{branch}"
+    fetched = 0
+    if on_remote == 0:  # explicit refspec: the repository may have no remote.<name>.fetch, or another one
+        fetched = _net(vault, "fetch", "--quiet", remote, f"+refs/heads/{branch}:{ref}", timeout=SLOW_TIMEOUT_S)
     if fetched != 0:
         return _timed_out(f"fetch {remote}") if fetched == -1 else offline
-    ref = f"refs/remotes/{remote}/{branch}"
     has_ref = _git(vault, "rev-parse", "--verify", "-q", ref)[0] == 0
     if has_ref and on_remote == 2:
         return _result(
@@ -581,7 +605,7 @@ def _attempt(vault: Path) -> dict[str, Any]:
         return _result("git_hata", "git ls-tree çalışmadı.")
     nested = [e.split("\t", 1)[1] for e in entries.split("\0") if e.startswith("160000 ")]
     if nested:
-        warning["uyari"] = f"Kasanın içindeki ayrı git deposu yedeklenmiyor, notları yedekte yok: {', '.join(nested)}"
+        warning["uyari"] = f"Kasanın içindeki ayrı git deposu yedeklenmiyor, notları yedekte yok: {', '.join(map(_shown, nested))}"
     if not _read_state(vault).get("enabled"):
         return _result("kapali", "Yedek çalışırken kapatıldı; push yapılmadı.")
     if not head and not entries:
