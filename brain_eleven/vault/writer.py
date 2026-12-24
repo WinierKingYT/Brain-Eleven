@@ -550,6 +550,27 @@ def _normalize_text(text: str) -> str:
     return clean
 
 
+ROOT_CARD_NAMES = ("last-session.md", "threads.md", "kurallar.md")
+
+
+def root_card_name(clean_rel: str) -> str | None:
+    """The handover-card file name when *clean_rel* is that card straight in the vault root (any letter case), else None."""
+    rel = clean_rel.replace("\\", "/").strip("/")
+    if "/" in rel or rel.casefold() not in ROOT_CARD_NAMES:
+        return None
+    return rel
+
+
+def check_not_root_card(clean_rel: str) -> None:
+    """Refuse to write a handover card in the vault root and name the right place."""
+    name = root_card_name(clean_rel)
+    if name is not None:
+        raise ValueError(
+            f"{name} kasanın köküne yazılamaz: devir kartları kökte durmaz. "
+            f"Doğru yol: 'Projeler/<proje>/{name}' (proje kartı) ya da 'Companion/{name}' (proje dışı)."
+        )
+
+
 def note_create(
     vault: str | Path,
     rel_path: str | Path,
@@ -562,6 +583,7 @@ def note_create(
     """Atomically create a new note inside *vault* with lock, intent log, and secret check."""
     vault_root = validate_vault_root(vault)
     target_path, clean_rel = resolve_vault_note(vault_root, rel_path)
+    check_not_root_card(clean_rel)
     if not clean_rel.lower().endswith(".md"):
         raise ValueError(f"Only .md notes are allowed: {clean_rel}")
     final_text = render_note(frontmatter, content) if frontmatter is not None else _normalize_text(content)
@@ -720,6 +742,7 @@ def note_edit(
 
     vault_root = validate_vault_root(vault)
     target_path, clean_rel = resolve_vault_note(vault_root, rel_path)
+    check_not_root_card(clean_rel)
     eff_updates = dict(frontmatter_updates) if frontmatter_updates is not None else None
     is_tag_dict = _norm_rel_fold(clean_rel) == "bilgi/etiketler.md"
     if eff_updates is not None and "tags" in eff_updates and not is_tag_dict:
