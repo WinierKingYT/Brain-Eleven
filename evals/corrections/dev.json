@@ -1,0 +1,126 @@
+{
+ "version": 1,
+ "rule": "Elle yazilmis ornekler. Kural yalniz bu dosyayla ayarlanir; sakli ikinci set surum sonunda bir kez olculur.",
+ "cases": [
+  {
+   "text": "o dosyaya dokunma demedim mi",
+   "expected": "duzeltme"
+  },
+  {
+   "text": "bundan sonra raporları Türkçe yaz",
+   "expected": "duzeltme"
+  },
+  {
+   "text": "hayır hayır, ikon solda olacak sağda değil",
+   "expected": "duzeltme"
+  },
+  {
+   "text": "hayır, ben sana kısa yaz demiştim",
+   "expected": "duzeltme"
+  },
+  {
+   "text": "önceki gibi yap demiştim, sen baştan yazmışsın",
+   "expected": "duzeltme"
+  },
+  {
+   "text": "bir daha bana sormadan dosya silme",
+   "expected": "duzeltme"
+  },
+  {
+   "text": "bu olmamış, ben mavi istemiştim",
+   "expected": "duzeltme"
+  },
+  {
+   "text": "şunu aklında tut: ödeme ekranına asla dokunma",
+   "expected": "duzeltme"
+  },
+  {
+   "text": "yanlış anladın, sadece başlığı değiştirecektin",
+   "expected": "duzeltme"
+  },
+  {
+   "text": "yine aynı şeyi yapmışsın, renkleri değiştirme demiştim",
+   "expected": "duzeltme"
+  },
+  {
+   "text": "sana test çalıştır dememiştim, neden çalıştırdın",
+   "expected": "duzeltme"
+  },
+  {
+   "text": "yok ya, onu kastetmedim, alttaki menüyü diyorum",
+   "expected": "duzeltme"
+  },
+  {
+   "text": "tablo istemem, düz yazı tercih ederim",
+   "expected": "duzeltme"
+  },
+  {
+   "text": "tekrar aynı hatayı yaptın",
+   "expected": "duzeltme"
+  },
+  {
+   "text": "her zaman önce yedek al, sonra değiştir",
+   "expected": "duzeltme"
+  },
+  {
+   "text": "sence hangisi daha iyi",
+   "expected": "degil"
+  },
+  {
+   "text": "fotoğrafı ortala ve kaydet",
+   "expected": "degil"
+  },
+  {
+   "text": "hayır butonuna basınca pencere kapansın",
+   "expected": "degil"
+  },
+  {
+   "text": "evet devam et",
+   "expected": "degil"
+  },
+  {
+   "text": "şifre unuttum sayfasını yap",
+   "expected": "degil"
+  },
+  {
+   "text": "testleri çalıştır ve sonucu söyle",
+   "expected": "degil"
+  },
+  {
+   "text": "tekrar dene",
+   "expected": "degil"
+  },
+  {
+   "text": "önceki sürümde ne değişmişti",
+   "expected": "degil"
+  },
+  {
+   "text": "bir daha bakar mısın, internet gitmişti",
+   "expected": "degil"
+  },
+  {
+   "text": "kullanıcı istemediği bildirimi kapatabilsin",
+   "expected": "degil"
+  },
+  {
+   "text": "kaç dosya değişti",
+   "expected": "degil"
+  },
+  {
+   "text": "bu hata neden çıkıyor",
+   "expected": "degil"
+  },
+  {
+   "text": "durum ne",
+   "expected": "degil"
+  },
+  {
+   "text": "yine de teşekkürler, güzel olmuş",
+   "expected": "degil"
+  },
+  {
+   "text": "hayır, şimdilik gerek yok",
+   "expected": "degil"
+  }
+ ]
+}
