@@ -17,6 +17,9 @@ Paket kayıtlarına (PyPI vb.) yayın yapılmaz.
 
 ## [Yayınlanmadı]
 
+### Düzeltildi
+- "← eskisi" satırı ve `replaces` alanı gizli ya da arama kapsamı dışındaki (başka proje) eski notun adını ve yolunu göstermez. Geçersiz ve arşivdeki eski notlar geçmiş olarak görünmeye devam eder.
+
 ## [2.9.0] - 2026-12-24
 
 "Kimin sözü" alanı. `soz` yazılmamış notlarda hook çıktısı ve arama aynı; fixture, zor ve standart eval sonuçları birebir aynı.
