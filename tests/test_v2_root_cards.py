@@ -76,8 +76,9 @@ def test_cli_and_mcp_return_same_error(vault, tmp_path, card):
 
 
 def test_right_places_still_work(vault):
-    r = note_create(vault, "Companion/Last-Session.md", "# Son\n\nicerik\n")
-    assert r["status"] == "CREATED"
+    # init_vault already creates Companion/Last-Session.md: editing it must still work.
+    cur = note_read(vault, "Companion/Last-Session.md")
+    assert note_edit(vault, "Companion/Last-Session.md", expected_hash=cur["sha256"], append="- yeni\n")["status"] == "UPDATED"
     r = note_create(vault, "Projeler/Alpha/Threads.md", "# Konular\n\nicerik\n")
     assert r["status"] == "CREATED"
     cur = note_read(vault, "Projeler/Alpha/Threads.md")
