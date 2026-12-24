@@ -48,7 +48,7 @@ When running skills from outside the Brain-Eleven repo, install editable once (`
 ## CLI Highlights
 
 - **Vault & search:** `init-vault`, `sync [--force]`, `search`, `context <query> [--explain]`, `context-pack`, `links`, `map`, `tags`, `karne`
-- **Safe note I/O:** `note-read <path>`, `note-create <path> [--yerine/--dayanir]`, `note-edit <path> --expected-hash <sha256>`
+- **Safe note I/O:** `note-read <path>`, `note-create <path> [--yerine/--dayanir]`, `note-edit <path> --expected-hash <sha256>`, `note-delete <path> --expected-hash <sha256> --reason <text>`, `note-history [<path>] [--show <version>]`, `note-restore <path> [--version <version>]` (old versions are kept outside the vault)
 - **Tasks & records:** `task-create`, `task-update --expected-revision <n>`, `receipt`, `learn [--domain --review-at]`, `stale`, `ask`/`questions`, `recap`, `yakala`, `companion-compact`
 - **Standards:** `standard-init`, `standard-list`, `standard-load`, `standard-rules`, `standard-record`
 - **Upkeep:** `mine` (session mining), `compile-candidates`/`compile-prepare`/`compile-apply`, `dream prepare/apply` (weekly tidy), `rapor [--days 7] [--ozet]` (weekly hook and note report; `--ozet` prints the Turkish page instead of JSON)

@@ -120,11 +120,14 @@ def test_g19_mcp_subprocess_protocol_tools_scope_readonly_and_errors(tmp_path, c
             "brain_contract",
             "brain_note_create",
             "brain_note_edit",
+            "brain_note_delete",
+            "brain_note_history",
+            "brain_note_restore",
             "brain_receipt",
             "brain_learn",
             "brain_ask",
         } == set(tools.keys())
-        assert len(tools) == 12  # B3: brain_standard_load
+        assert len(tools) == 15
         assert tools["brain_standard_load"]["annotations"]["readOnlyHint"] is True
         assert tools["brain_context"]["annotations"]["readOnlyHint"] is True
         assert tools["brain_context_pack"]["annotations"]["readOnlyHint"] is True

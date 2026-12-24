@@ -15,6 +15,7 @@ brain_eleven/vault/          (Pure stdlib core)
   ├── search_text.py         Turkish ASCII folding, suffix normalization & query expansion
   ├── index.py               Out-of-vault SQLite index (notes + note_terms prefix scoring, incremental sync)
   ├── writer.py              Locking (msvcrt/flock), sha256 verification, crash intent log, secret filter
+  ├── history.py             Old note versions (state_dir/history/), reversible delete, restore
   ├── tasks.py               Markdown tasks under Görevler/ with optimistic revision checks
   ├── records.py             Receipts (Sonuçlar/ + Günlük/), learning drafts, recap, inbox (yakala)
   ├── compact.py             Verbatim Companion/ archival into Arşiv/<Dosya>-YYYY-MM.md

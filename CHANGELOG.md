@@ -17,6 +17,26 @@ Paket kayıtlarına (PyPI vb.) yayın yapılmaz.
 
 ## [Yayınlanmadı]
 
+## [2.8.0] - 2026-12-22
+
+Not geçmişi ve geri alınabilir silme. Hook çıktı sözleşmesi aynı.
+
+### Eklendi
+- Ajan bir notu düzeltince, silince ya da geri alınca eski hâli kasanın dışına (`<state>/history/`) kopyalanır; kopya alınamazsa not da değişmez.
+- `note-delete` (neden zorunlu, `Günlük/`'e yazılır, nota bağlanan notları döndürür), `note-history` (sürümler; yolsuz çağrıda silinen notlar) ve `note-restore` (geri alma da geri alınabilir).
+- MCP: `brain_note_delete`, `brain_note_history`, `brain_note_restore`; proje kapsamı ve gizli not kuralları eski sürümler için de geçerli.
+- Taşınan kasaya `install` not geçmişini de taşır.
+
+### Değişti
+- `doctor`, `Günlük/` satırlarındaki silinmiş not bağlantılarını kırık bağlantı saymıyor.
+
+### Düzeltildi
+- MCP `brain_links`, gizli ya da başka projedeki notların adını ve başlığını gösteriyordu; artık göstermiyor.
+
+### Sınırlar
+- Obsidian'da elle yapılan değişiklik ve silme kaydedilmez. Eski metindeki gizli anahtar geçen paragraflar kopyaya alınmaz.
+- `Companion/` ile `Bilgi/` altındaki dizin, etiket ve eşanlam dosyaları silinemez, yalnız düzenlenir.
+
 ## [2.7.1] - 2026-12-22
 
 Düzeltme sürümü. Hook çıktı sözleşmesi aynı.

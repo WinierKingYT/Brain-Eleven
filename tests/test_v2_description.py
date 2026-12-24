@@ -139,7 +139,9 @@ def test_b7_mcp_concise_index_default_and_guiding_errors(vault: Path) -> None:
     server = BrainMcpServer(vault, project=None)
 
     tools = server.handle_message(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}))["result"]["tools"]
-    assert len(tools) <= 12
+    # Every session pays for this list. 2.8.0 added delete, history and restore (about 330 tokens).
+    assert len(tools) <= 15
+    assert len(json.dumps(tools)) <= 9000
 
     detailed = _call(server, "brain_context", {"query": "paketkelime"})["structuredContent"]
     concise = _call(server, "brain_context", {"query": "paketkelime", "response_format": "concise"})["structuredContent"]

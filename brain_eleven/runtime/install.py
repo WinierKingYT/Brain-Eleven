@@ -302,13 +302,14 @@ def install(
     previous_clients = previous_manifest.get("clients") if isinstance(previous_manifest.get("clients"), dict) else {}
 
     init_vault(vault_root)
-    if set_default:
-        set_default_vault(vault_root)
-
     state_dir = state_dir_for_vault(vault_root)
     state_dir.mkdir(parents=True, exist_ok=True)
     manifest_path = state_dir / "installation.json"
+    # Carry before the new default is written: if this is interrupted, the next install finds the old vault again.
     projects_carried = _carry_project_registry(previous_vault, state_dir) if previous_vault is not None else False
+    history_carried = _carry_note_history(previous_vault, state_dir) if previous_vault is not None else False
+    if set_default:
+        set_default_vault(vault_root)
 
     # B16: vectors turn themselves on when local Ollama has the model; an earlier choice is kept.
     from brain_eleven.vault.embeddings import ensure_auto_embed_config
@@ -448,7 +449,11 @@ def install(
         "legacy_v15_commands_removed": sorted(removed_cmds),
         "embeddings": embed_setup,
         **(
-            {"previous_vault": {"path": str(previous_vault), "projects_carried": projects_carried}}
+            {"previous_vault": {
+                "path": str(previous_vault),
+                "projects_carried": projects_carried,
+                **({"history_carried": True} if history_carried else {}),
+            }}
             if previous_vault is not None
             else {}
         ),
@@ -474,6 +479,18 @@ def _previous_install(vault_root: Path) -> tuple[Path | None, dict[str, Any]]:
     if not isinstance(manifest, dict) or not (manifest.get("clients") or manifest.get("skills")):
         return None, {}
     return prev, manifest
+
+
+def _carry_note_history(previous_vault: Path, state_dir: Path) -> bool:
+    """A moved vault keeps its saved note versions; the old copies stay where they are."""
+    if is_v2_vault(previous_vault):
+        return False
+    source = state_dir_for_vault(previous_vault) / "history"
+    if not source.is_dir():
+        return False
+    from brain_eleven.vault.history import merge_history
+
+    return merge_history(source, state_dir / "history")
 
 
 def _carry_project_registry(previous_vault: Path, state_dir: Path) -> bool:

@@ -7,12 +7,12 @@ Read [AMAC.md](AMAC.md) before any work: it defines what Brain-Eleven is for, ho
 ## Source of Truth & Architecture
 
 1. **Obsidian Markdown files are the single source of truth.** Never introduce a shadow memory store (`MemoryStore`), approval queue, or background HTTP service.
-2. **Keep runtime artifacts out of the vault.** SQLite (`index.sqlite`), locks, crash intents, session caches, fallback cards, installation manifests, measurements, and `project-registry.json` belong exclusively under `state_dir_for_vault(vault)` (`~/.brain-eleven/state/<digest>/` or `BRAIN_ELEVEN_STATE_DIR/<digest>/`), plus `~/.brain-eleven/vault.json` (or `BRAIN_ELEVEN_STATE_DIR/vault.json`) for default vault selection.
+2. **Keep runtime artifacts out of the vault.** SQLite (`index.sqlite`), locks, crash intents, session caches, fallback cards, note history (`history/`), installation manifests, measurements, and `project-registry.json` belong exclusively under `state_dir_for_vault(vault)` (`~/.brain-eleven/state/<digest>/` or `BRAIN_ELEVEN_STATE_DIR/<digest>/`), plus `~/.brain-eleven/vault.json` (or `BRAIN_ELEVEN_STATE_DIR/vault.json`) for default vault selection.
 3. **Pure Python >=3.11 stdlib core.** Do not add third-party runtime dependencies to `brain_eleven/` or `pyproject.toml` `[project].dependencies`.
 
 ## Safe Vault Writes
 
-- Always write or modify vault notes through `brain_eleven/vault/{writer,tasks,records,compact,standards}.py` (`note_create`, `note_edit`, `task_create`, `task_update`, `write_receipt`, `write_learning`, `vault_yakala`, `companion_compact`, `standard_init`, `standard_record`) so file locking, SHA-256 conflict detection, intent logging, secret filtering, and index updates stay intact.
+- Always write, modify or delete vault notes through `brain_eleven/vault/{writer,history,tasks,records,compact,standards}.py` (`note_create`, `note_edit`, `note_delete`, `note_restore`, `task_create`, `task_update`, `write_receipt`, `write_learning`, `vault_yakala`, `companion_compact`, `standard_init`, `standard_record`) so file locking, SHA-256 conflict detection, intent logging, secret filtering, saved old versions, and index updates stay intact.
 - Use `contextlib.closing(sqlite3.connect(...))` with `isolation_level=None` + explicit `BEGIN IMMEDIATE` for write transactions so Windows does not leak open file handles.
 
 ## Repository Hygiene & Testing

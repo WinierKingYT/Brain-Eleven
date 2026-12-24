@@ -6,17 +6,22 @@ import json
 import os
 from pathlib import Path
 import sys
-from typing import Any, BinaryIO
+from typing import Any, BinaryIO, Iterator
 
 from brain_eleven import __version__
 from brain_eleven.vault import (
     ask_question,
     build_context_pack,
     build_query_context,
+    deleted_notes,
     get_note_links,
     note_create,
+    note_delete,
     note_edit,
+    note_history,
     note_read,
+    note_restore,
+    note_version_read,
     resolve_project_label,
     standard_list,
     standard_load,
@@ -135,6 +140,15 @@ def _tool_definitions(*, read_only: bool) -> list[dict[str, Any]]:
             "annotations": _READ_ONLY_ANNOTATIONS,
         },
         {
+            "name": "brain_note_history",
+            "description": "List a note's saved older versions, or read one with version. Without path: deleted notes that can be restored.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"path": {"type": "string"}, "version": {"type": "string"}},
+            },
+            "annotations": _READ_ONLY_ANNOTATIONS,
+        },
+        {
             "name": "brain_links",
             "description": "List outgoing links and incoming backlinks for a note.",
             "inputSchema": {
@@ -211,6 +225,30 @@ def _tool_definitions(*, read_only: bool) -> list[dict[str, Any]]:
                             "frontmatter": {"type": "object"},
                         },
                         "required": ["path", "expected_sha256"],
+                    },
+                    "annotations": _WRITE_ANNOTATIONS,
+                },
+                {
+                    "name": "brain_note_delete",
+                    "description": "Delete a wrong or useless note using its expected_sha256. Reversible with brain_note_restore. Give the reason; fix the returned backlinks.",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {
+                            "path": {"type": "string"},
+                            "expected_sha256": {"type": "string"},
+                            "reason": {"type": "string"},
+                        },
+                        "required": ["path", "expected_sha256", "reason"],
+                    },
+                    "annotations": _WRITE_ANNOTATIONS,
+                },
+                {
+                    "name": "brain_note_restore",
+                    "description": "Bring back an older version of a note, or a deleted note (default: the newest saved version). The current text is saved first.",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {"path": {"type": "string"}, "version": {"type": "string"}},
+                        "required": ["path"],
                     },
                     "annotations": _WRITE_ANNOTATIONS,
                 },
@@ -316,6 +354,44 @@ class BrainMcpServer:
                     raise PermissionError(f"Note belongs to another project ({frontmatter.get('project')}): {clean_rel}")
         return clean_rel
 
+    def _assert_current_in_scope(self, clean_rel: str) -> None:
+        """Refuse when the note as it stands is private or belongs to another project; a missing note passes."""
+        try:
+            cur = note_read(self.vault_root, clean_rel)
+        except NoteNotFoundError:
+            return
+        self._assert_path_in_scope(clean_rel, frontmatter=cur["frontmatter"], for_read=True)
+
+    def _assert_version_in_scope(self, rel_path: str, version: str | None) -> dict[str, Any]:
+        """Read one saved version, under the same scope and privacy rules as the live note.
+
+        A version older than one that is private or out of scope is refused too: the note was closed after it.
+        """
+        for item in self._visible_versions(rel_path):
+            if version is None or item["version"] == version:
+                return item
+        raise PermissionError(f"Version is unknown, private or outside server project scope: {rel_path}")
+
+    def _visible_versions(self, rel_path: str) -> Iterator[dict[str, Any]]:
+        """Yield saved versions, newest first, up to the first one this server may not show."""
+        for item in note_history(self.vault_root, rel_path)["versions"]:
+            try:
+                old = note_version_read(self.vault_root, rel_path, item["version"])
+                self._assert_path_in_scope(rel_path, frontmatter=old["frontmatter"], for_read=True)
+            except (PermissionError, OSError, ValueError):  # a damaged copy cannot prove it was public
+                return
+            yield old
+
+    def _may_show(self, rel_path: str) -> bool:
+        """True when the note at *rel_path* may be named to this client (not private, inside scope)."""
+        try:
+            self._assert_path_in_scope(rel_path)
+            cur = note_read(self.vault_root, rel_path)  # a note that is gone cannot prove it was public
+            self._assert_path_in_scope(rel_path, frontmatter=cur["frontmatter"], for_read=True)
+            return True
+        except (PermissionError, OSError, ValueError):
+            return False
+
     def _summaries(self, rel_paths: list[Any]) -> list[dict[str, str]]:
         paths = [str(p) for p in rel_paths if p]
         info = note_summaries(self.vault_root, paths)
@@ -409,6 +485,10 @@ class BrainMcpServer:
             note = note_read(self.vault_root, clean_rel)
             self._assert_path_in_scope(clean_rel, frontmatter=note["frontmatter"], for_read=True)
             links = get_note_links(self.vault_root, clean_rel)
+            # Private and out-of-scope neighbours are not named.
+            links["outgoing"] = [i for i in links["outgoing"] if not i.get("target_rel") or self._may_show(i["target_rel"])]
+            links["backlinks"] = [i for i in links["backlinks"] if self._may_show(i["src_rel"])]
+            links["outgoing_count"], links["backlinks_count"] = len(links["outgoing"]), len(links["backlinks"])
             if _concise(args):
                 out_paths = [i.get("target_rel") for i in links.get("outgoing") or [] if i.get("target_rel")]
                 back_paths = [i.get("src_rel") for i in links.get("backlinks") or [] if i.get("src_rel")]
@@ -464,6 +544,28 @@ class BrainMcpServer:
             from brain_eleven.__main__ import _build_contract_payload
 
             return _build_contract_payload()
+
+        if name == "brain_note_history":
+            if not args.get("path"):
+                if args.get("version"):
+                    raise ValueError("version needs a path")
+                kept = []
+                for item in deleted_notes(self.vault_root)["deleted"]:
+                    try:
+                        self._assert_version_in_scope(item["path"], item["version"])
+                    except (PermissionError, OSError, ValueError):
+                        continue
+                    kept.append(item)
+                return {"status": "OK", "deleted": kept}
+            clean_rel = self._assert_path_in_scope(str(args["path"]))
+            self._assert_current_in_scope(clean_rel)
+            if args.get("version"):
+                return self._assert_version_in_scope(clean_rel, str(args["version"]))
+            res = note_history(self.vault_root, clean_rel)
+            shown = {v["version"] for v in self._visible_versions(clean_rel)}
+            if res["versions"] and not shown:
+                raise PermissionError(f"Saved versions are private or outside server project scope: {clean_rel}")
+            return {**res, "versions": [v for v in res["versions"] if v["version"] in shown]}
 
         if self.read_only:
             raise PermissionError(f"Write tool disabled in --read-only mode: {name}")
@@ -522,6 +624,24 @@ class BrainMcpServer:
                 if self.allow_all_projects
                 else (lambda fm: self._assert_path_in_scope(clean_rel, frontmatter=fm)),
             )
+
+        if name == "brain_note_delete":
+            clean_rel = self._assert_path_in_scope(str(args.get("path") or ""))
+            self._assert_current_in_scope(clean_rel)
+            res = note_delete(
+                self.vault_root,
+                clean_rel,
+                expected_hash=str(args.get("expected_sha256") or ""),
+                reason=str(args.get("reason") or ""),
+            )
+            backlinks = [rel for rel in res.pop("backlinks", []) if self._may_show(rel)]
+            return {**res, "backlinks": backlinks} if backlinks else res
+
+        if name == "brain_note_restore":
+            clean_rel = self._assert_path_in_scope(str(args.get("path") or ""))
+            self._assert_current_in_scope(clean_rel)
+            old = self._assert_version_in_scope(clean_rel, args.get("version") or None)
+            return note_restore(self.vault_root, clean_rel, old["version"])
 
         if name == "brain_receipt":
             return write_receipt(

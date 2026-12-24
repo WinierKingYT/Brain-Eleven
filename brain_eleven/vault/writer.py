@@ -79,9 +79,13 @@ def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def has_secret(text: str) -> bool:
+    return contains_secret(text) or contains_any_secret(text)
+
+
 def validate_note_content_safe(text: str) -> None:
     """Reject secrets and credentials before writing to any vault note."""
-    if contains_secret(text) or contains_any_secret(text):
+    if has_secret(text):
         raise VaultSafetyError("Secret or credential detected; write rejected")
 
 
@@ -778,6 +782,14 @@ def note_edit(
             check_frontmatter(final_fm if isinstance(final_fm, dict) else {})
         payload_bytes = updated_text.encode("utf-8")
         new_hash = sha256_bytes(payload_bytes)
+        history_note = ""
+        if new_hash != actual_hash:
+            from .history import redact_version, save_version
+
+            saved = save_version(vault_root, clean_rel, current_bytes, "edit")
+            if saved is None:
+                saved = redact_version(vault_root, clean_rel, current_bytes)
+                history_note = "skipped_secret" if saved is None else "redacted_secret"
         index_stale = _publish_atomic(vault_root, clean_rel, target_path, payload_bytes, actual_hash, new_hash)
 
     res: dict[str, Any] = {
@@ -787,6 +799,8 @@ def note_edit(
         "previous_sha256": actual_hash,
         "size": len(payload_bytes),
     }
+    if history_note:
+        res["history"] = history_note  # the old text held a secret: kept without those paragraphs, or not at all
     if index_stale:
         res["index_stale"] = True
     try:
