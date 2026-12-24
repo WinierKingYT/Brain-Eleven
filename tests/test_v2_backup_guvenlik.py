@@ -5,6 +5,7 @@ from __future__ import annotations
 import http.server
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -196,12 +197,95 @@ def _stops(name: str, text: str) -> bool:
 @pytest.mark.parametrize("name", ["main.js", "x.mjs", "x.cjs", "x.ts", "styles.css", "main.js.map", "ikon.svg"])
 def test_kodda_yalniz_kesin_anahtarlar(name):
     code = """token=this.tokenizer.space(e);refresh_token:this.settings.refreshToken,password=Buffer.from(password,"x")
-    if(k==="-----BEGIN PRIVATE KEY-----")pk_some_long_identifier2_name;AKIAIOSFODNN7EXAMPLE;"token":"abcd1234abcd\""""
+    if(k==="-----BEGIN PRIVATE KEY-----")pk_some_long_identifier2_name;AKIAIOSFODNN7EXAMPLE;"token":"abcdabcdabcd\""""
     assert not _stops(name, code)
     for key in ("sk-proj-" + MIXED, "sk-ant-" + MIXED, "ghp_" + MIXED, "github_pat_" + MIXED, "glpat-" + MIXED, "AKIA" + "ABCDEFGH12345678",
                 "xoxb-" + MIXED, "123456789:AAF" + MIXED[:32], "-----BEGIN " + "RSA PRIVATE KEY-----\\n" + MIXED):
         assert _stops(name, f'{code}\nvar k="{key}"'), key
         assert _stops(name, f'{code}\nvar k="satir\\n{key}"'), key
+
+
+@pytest.mark.parametrize("name", ["s.js", "s.ts", "s.vue", "d.json"])
+@pytest.mark.parametrize(
+    "text",
+    [
+        '{"uri":"https://admin:Hunter2xyz99@couch.example.com/db"}', '{"db":"postgres://ali:Hunter2xyz99@h/db"}', '{"db":"redis://:Hunter2xyz99@h"}',
+        '{"headers":"Authorization: Bearer %s"}' % MIXED, '{"Authorization":"Bearer %s"}' % MIXED, '{"Authorization":"Basic a2VkaTprb3Bla2tl"}',
+        '{"cookie":"Cookie: sid=%s"}' % MIXED, '{"Cookie":"tema=koyu; session=%s"}' % MIXED,
+    ],
+)
+def test_degeri_belli_sir_her_turde_durur(name, text):
+    assert _stops(name, text)
+
+
+@pytest.mark.parametrize("text", ['const TMDB_API_KEY = "%s";' % ("a1b2c3d4" * 4), "const password='Hunter2xyz99'", "secret:`Hunter2xyz99`", '{"client-secret":"Hunter2xyz99"}', 'const password: string = "Hunter2xyz99"'])
+def test_kodda_tirnakli_sir_durur(text):
+    assert _stops("s.js", text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        'const API_KEY = "YOUR_API_KEY_1"', 'password = "${DB_PASSWORD_1}"', 'token: "tokenizer"', 'token: tokens2list[0]', 'const token = "./auth2/token.js"',
+        'fetch("https://"+user+":"+pass1+"@"+host)', "`https://${user}:${pass1}@host`", "postgres://user:password@localhost/db", "https://u:<password>@h", "proto://:password@host",
+        "headers:{Authorization:`Bearer ${this.settings.token}`}", 'Authorization:"Bearer YOUR_ACCESS_TOKEN"', "authorization: await this.oauth2.getAuthorizationHeader()",
+        "cookie:a,b,session=this.createSession2(x)", "password=this.options.proxy.password",
+    ],
+)
+def test_kodda_yer_tutucu_ve_ifade_gecer(text):
+    assert not _stops("s.js", text)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "DB_PASSWORD=${DB_PASSWORD:-Hunter2xyz99}", "password: ${DB_PASSWORD:-Hunter2xyz99}", "url: ${DB_PASSWORD:-Hunter2xyz99}", "şifre: ${X:-Hunter2xyz99}",
+        "password: {{ x | default('Hunter2xyz99') }}", 'api_key: "{{ x | default("Hunter2xyz99") }}"', "token: ${{ secrets.X || 'Hunter2xyz99' }}",
+    ],
+)
+def test_varsayilan_degerdeki_sir_durur(line):
+    assert _stops("n.yaml", line) and _stops("d.json", json.dumps({"password": line.split(" ", 1)[-1]}, ensure_ascii=False))
+
+
+@pytest.mark.parametrize("line", ["DB_PASSWORD=${DB_PASSWORD_1}", "password: {{ db_password_1 }}", "secret: {{db.password1.value}}", "token: ${{ secrets.GITHUB_TOKEN }}", "GITHUB_TOKEN=${{secrets.GITHUB_TOKEN}}", "password: ${DB_PASSWORD:-changeme}"])
+def test_ciplak_degisken_adi_gecer(line):
+    assert not _stops("n.yaml", line)
+
+
+@pytest.mark.parametrize("line", ["const token = options.identityToken;", "password = this.options.proxy.password", "refresh_token = this.settings.refreshToken,"])
+def test_notta_noktali_ad_gecer(line):
+    assert not _stops("n.md", f"```js\n{line}\n```")
+    assert _stops("n.md", f"```js\n{line}\n```\npassword: abc.def.Hunter2xyz")
+
+
+@pytest.mark.parametrize("piece", ["cookie:", "cookie: a;", '"password":"a', '"password":"\\\\', "{{token ", "${", "a://b:", "authorization: basic "])
+def test_uzun_satirda_yeni_kaliplar_hizli(piece):
+    start = time.monotonic()
+    for name in ("a.js", "a.json", "a.md"):
+        _stops(name, piece * (300_000 // len(piece)))
+    assert time.monotonic() - start < 20
+
+
+def test_ikili_dosya_bir_kez_taranir(monkeypatch):
+    import random
+
+    noise = random.Random(3).randbytes(300_000)
+    bitmap = b"BM" + b"\0" * 200_000 + bytes(range(256)) * 100
+    scans = []
+
+    class Spy:
+        def finditer(self, text):
+            scans.append(len(text))
+            return iter(())
+
+    monkeypatch.setattr(backup, "KEY_PATTERNS", (Spy(),))
+    for data in (noise, bitmap):
+        scans.clear()
+        assert not backup._has_secret(data, {"a.js"}) and len(scans) == 1
+    monkeypatch.undo()
+    for data in (noise, bitmap):  # still found in there, in either width
+        for encoding in ("utf-8", "utf-16-le", "utf-16-be"):
+            assert backup._has_secret(data + b"\0\0" + f"api_key = {SECRET}".encode(encoding) + b"\0\0" + data, {"a.png"}), encoding
 
 
 def test_eklenti_kodu_yedegi_durdurmaz(env):
@@ -214,13 +298,25 @@ def test_eklenti_kodu_yedegi_durdurmaz(env):
 
 @pytest.mark.parametrize(
     "value",
-    ["#ff00aa", "#ff00aa80", "comment", "Enter your password 1", "YOUR_API_KEY_1", "https://a.b/c1234567", "./src/auth2/x", "src/auth2/tokens", "", "^9.0.2-beta1", "${KEY_NAME1}"],
+    ["#ff00aa", "#ff00aa80", "comment", "Enter your password 1", "YOUR_API_KEY_1", "https://a.b/c1234567", "./src/auth2/x", "../auth2/tokens", "~/auth2/tokens", "/etc/auth2/tokens", "C:\\auth2\\Tokens", "", "^9.0.2-beta1", "${KEY_NAME1}"],
 )
 def test_jsonda_anahtara_benzemeyen_deger_gecer(value):
-    assert not _stops("a.json", json.dumps({"code-token": value, "apiKey": value, "password": value}))
+    assert not _stops("a.json", json.dumps({"code-token": value, "apiKey": value}))
 
 
-@pytest.mark.parametrize("value", ["Kedi1234", "wJalrXUtnFEMI/K7MDENG+bPxRfi", "279a2e9d-83b3-c416-7e2d-f721593e42a0:fx", "Bearer " + MIXED])
+@pytest.mark.parametrize("value", ["", "Enter your password", "Enter your password 1", "string", "password", "YOUR_PASSWORD", "********", "${DB_PASSWORD}", "{{ db.password }}", "<password>", "always", "^9.0.2-beta1", "Kedi"])
+def test_jsonda_parola_olmayan_deger_gecer(value):
+    assert not _stops("a.json", json.dumps({"x-password": value}))
+
+
+@pytest.mark.parametrize("label", ["password", "db_passwd", "passphrase", "parola", "şifre", "sifre"])
+@pytest.mark.parametrize("value", ["kirmizibalik", "Kedi42!", "src/auth2/tokens", "/ab12cd34", "don't\"42x"])
+def test_jsonda_tek_sozcuk_parola_durur(label, value):
+    text = json.dumps({label: value}, ensure_ascii=False)
+    assert _stops("a.json", text) and _stops("n.md", f"```\n{text}\n```") and _stops("a.json", json.dumps({"ic": text}, ensure_ascii=False))
+
+
+@pytest.mark.parametrize("value", ["Kedi1234", "wJalrXUtnFEMI/K7MDENG+bPxRfi", "ab12cd34/ef56gh78/ij90kl12", "279a2e9d-83b3-c416-7e2d-f721593e42a0:fx", "Bearer " + MIXED])
 def test_jsonda_anahtara_benzeyen_deger_durur(value):
     assert _stops("data.json", json.dumps({"x_api_key" if value[0] != "B" else "Authorization": value}))
 
@@ -269,6 +365,78 @@ def test_sir_mesaji_ne_yapilacagini_soyler(env):
     assert "gönderilmemiş" in old and "git reset --soft refs/remotes/origin/main" in old
     _git(vault, "reset", "--soft", "refs/remotes/origin/main")  # the advice works
     assert backup.simdi(vault, NOW + DAY)["status"] == "tamam"
+
+
+def test_ilk_yedekte_eski_sir_icin_oneri_ise_yarar(env):
+    vault, bare, _ = env
+    (vault / "g.md").write_text(f"api_key = {SECRET}", encoding="utf-8")
+    _git(vault, "add", "-A")
+    _git(vault, "commit", "-qm", "A")
+    (vault / "g.md").write_text("temiz", encoding="utf-8")
+    _git(vault, "commit", "-qam", "B")
+    (vault / "commitsiz.md").write_text("c", encoding="utf-8")
+    before = {p.name: p.read_bytes() for p in vault.glob("*.md")}
+    reason = backup.simdi(vault, NOW)["reason"]
+    assert "'git update-ref -d HEAD'" in reason and "commit geçmişini sıfırlar" in reason and "dosyalar" in reason
+    _git(vault, "update-ref", "-d", "HEAD")
+    assert {p.name: p.read_bytes() for p in vault.glob("*.md")} == before
+    assert backup.simdi(vault, NOW + DAY)["status"] == "tamam"
+    assert _files(bare) == ["commitsiz.md", "g.md", "not.md"] and SECRET not in _git(bare, "log", "-p", "main")
+
+
+def test_koseli_parantezli_ad_icin_oneri_ise_yarar(env):
+    vault, bare, _ = env
+    name = "eklenti [x].md"
+    for other in (name, "eklenti x.md"):
+        (vault / other).write_text("a", encoding="utf-8")
+    backup.simdi(vault, NOW)
+    (vault / name).write_text(f"api_key = {SECRET}", encoding="utf-8")
+    reason = backup.simdi(vault, NOW + DAY)["reason"]
+    pattern, command = reason.split("şu satırı ekle: ")[1].split(" ve '")
+    assert pattern == "eklenti \\[x\\].md"
+    (vault / ".gitignore").write_text(pattern + "\n", encoding="utf-8")
+    subprocess.run(shlex.split(command.split("'")[0]), cwd=vault, check=True, capture_output=True)
+    assert backup.simdi(vault, NOW + DAY)["status"] == "tamam"
+    assert _files(bare) == [".gitignore", "eklenti x.md", "not.md"] and (vault / name).exists()
+
+
+# ---------------------------------------------------------------- 4b: addresses
+@pytest.mark.parametrize("url", ["http://github.com/o/r.git", "HTTP://github.com/o/r"])
+def test_sifresiz_adres_ozel_sayilmaz(env, monkeypatch, url):
+    monkeypatch.setattr(backup, "_gh_repo_private", lambda slug: True)
+    assert backup._is_private(env[0], "https://github.com/o/r.git") is True
+    assert backup._is_private(env[0], url) is False
+
+
+def test_ag_yolu_ozel_sayilmaz(env, monkeypatch):
+    vault, bare, _ = env
+    assert backup._is_private(vault, str(bare)) and backup._is_private(vault, bare.as_uri())
+    monkeypatch.setattr(Path, "is_dir", lambda self: True)
+    monkeypatch.setattr(Path, "is_file", lambda self: True)
+    for url in ("file:////server/pay/r.git", "file://server/pay/r.git", "\\\\server\\pay\\r.git", "//server/pay/r.git", "/\\server/pay/r.git"):
+        assert backup._is_private(vault, url) is False, url
+    # a drive letter or link that leads to a share
+    monkeypatch.setattr(backup.os.path, "realpath", lambda path, **k: "\\\\server\\pay\\r.git")
+    assert backup._is_private(vault, "Z:/r.git" if os.name == "nt" else "/mnt/r.git") is False
+
+
+def test_push_adresi_farkliysa_durur(env):
+    vault, bare, tmp = env
+    other = tmp / "baska.git"
+    _git(tmp, "init", "-q", "--bare", "-b", "main", str(other))
+    _git(vault, "config", "remote.origin.pushurl", str(other))
+    result = backup.simdi(vault, NOW)
+    assert result["status"] == "push_adresi_farkli" and "pushurl" in result["reason"]
+    assert any("push_adresi_farkli" in x for x in backup.ozet_satirlari(vault, NOW))
+    assert _git(other, "rev-list", "--all", "--count").strip() == "0"
+    _git(vault, "config", "remote.origin.pushurl", str(bare))
+    assert backup.simdi(vault, NOW)["status"] == "tamam"
+
+
+def test_ayni_github_deposunun_iki_yazimi_farkli_sayilmaz():
+    assert backup._same_repo("https://github.com/O/r.git", "git@github.com:o/r")
+    assert not backup._same_repo("https://github.com/o/r.git", "git@github.com:o/r2")
+    assert not backup._same_repo("C:/a/r.git", "C:/b/r.git")
 
 
 # ---------------------------------------------------------------- 2: what is scanned is what is pushed
@@ -638,6 +806,7 @@ def test_push_zaman_asimi_cevrimdisi_degildir(env, monkeypatch):
     result = backup.simdi(vault, NOW)
     assert limits["push"] == backup.SLOW_TIMEOUT_S
     assert result["status"] == "zaman_asimi" and "ulaşılamadı" not in result["reason"]
+    assert "'git push origin main'" in result["reason"]
     assert any("dakikada bitmedi" in x for x in backup.ozet_satirlari(vault, NOW))
 
 

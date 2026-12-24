@@ -41,6 +41,7 @@ COMMIT_MESSAGE = "Brain-Eleven: otomatik yedek"
 STOPPED = {
     "git_yok", "git_bulunamadi", "git_hata", "yarim_islem", "remote_yok", "dal_yok", "ozel_dogrulanamadi",
     "gizli_anahtar", "okunamadi", "uzak_ileride", "uzak_dal_yok", "push_hata", "zaman_asimi",
+    "push_adresi_farkli",
 }
 
 # git's own marks of an unfinished merge, cherry-pick, revert or rebase.
@@ -52,39 +53,66 @@ _KEEP_GIT_ENV = (
     "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_CONFIG_NOSYSTEM",
 )
 
-# In program code only keys known by their own shape count: "token=this.x" is an expression there, not a value.
+# In program code only keys known by their own shape and quoted values count: "token=this.x" is an expression there.
 _CODE_SUFFIXES = {
     ".js", ".mjs", ".cjs", ".jsx", ".ts", ".mts", ".cts", ".tsx", ".vue", ".svelte", ".css", ".scss", ".sass", ".less", ".map", ".svg",
 }
 # A value that only points somewhere: a URL, a Windows path, a lower-case path, a variable, a version, a colour.
-_NOT_A_VALUE = (
-    r"(?!(?i:https?://|[a-z]:[\\/]|\$\{|\{\{|<|your[_-])|(?:[~.]{0,2}/|[a-z0-9_.@-]{1,200}/)[a-z0-9_./@-]{0,200}(?:[\\\"'`\s]|$)"
-    r"|[\^~]?\d+\.\d+\.\d|#[0-9a-fA-F]{6,8}[\\\"'])"
-)
+_VERSION_OR_COLOUR = r"[\^~]?\d+\.\d+\.\d|#[0-9a-fA-F]{6,8}[\\\"']"
+_POINTER = r"(?i:https?://|[a-z]:[\\/]|\$\{|\{\{|<|your[_-])|" + _VERSION_OR_COLOUR
+_PATH_REST = r"/[a-z0-9_./@-]{0,200}(?:[\\\"'`\s]|$)"
+_NOT_A_VALUE = r"(?!" + _POINTER + r"|(?:~|\.{1,2})?" + _PATH_REST + r")"  # only /x, ./x, ../x and ~/x: a base64 key holds slashes too
+_NOT_AN_ENV_VALUE = r"(?!" + _POINTER + r"|(?:[~.]{0,2}|[a-z0-9_.@-]{1,200})" + _PATH_REST + r")"
 _MIXED_VALUE = r"""(?=[^\s"'`]{0,200}\d)(?=[^\s"'`]{0,200}[^\W\d_])[^\s"'`]{8,}"""
-# "apiKey": "value" as in plugin settings.
-_JSON_SECRET = re.compile(
-    r"""(?i:\\?["'][^"'\\\n]{0,60}?(?:api[_ -]?key|access[_ -]?key|private[_ -]?key|token|password|passwd|passphrase|"""
-    r"""secret|credentials?|authorization|[şs]ifre|parola)\\?["']\s{0,20}:\s{0,20}\\?["'](?:(?:bearer|basic|token) )?)"""
-    + _NOT_A_VALUE + _MIXED_VALUE
+_PASSWORD_LABEL = r"password|passwd|passphrase|(?:[şs]|\\u015f)ifre|parola"
+_SECRET_LABEL = r"api[_ -]?key|access[_ -]?key|private[_ -]?key|token|secret|credentials?|authorization|" + _PASSWORD_LABEL
+_JSON_LABEL = r"""\\?["'][^"'\\\n]{0,60}?(?:%s)\\?["']\s{0,20}:\s{0,20}"""
+_JSON_PATTERNS = (
+    # "apiKey": "value" as in plugin settings.
+    re.compile(r"(?i:" + _JSON_LABEL % _SECRET_LABEL + r"""\\?["'](?:(?:bearer|basic|token) )?)""" + _NOT_A_VALUE + _MIXED_VALUE),
+    # "password": "word": letters alone count too; a sentence does not.
+    re.compile(r"(?i)" + _JSON_LABEL % _PASSWORD_LABEL + r"""(?P<q>\\?["'])(?!https?://|""" + _VERSION_OR_COLOUR + r""")(?:(?!(?P=q))(?:\\\S|[^\s\\])){6,}(?P=q)"""),
+)
+# ${NAME:-value} and {{ name | default('value') }}: the secret sits in the fallback.
+_FALLBACK_SECRET = re.compile(
+    r"""(?i:(?:(?:%s)\w{0,40}\\?["'`*_]{0,3}\s{0,5}[:=]\s{0,5}[\\"'`*_]{0,4}(?:\$\{\{?|\{\{)"""
+    r"""|(?:\$\{\{?|\{\{)[^{}\n]{0,100}?(?:%s))[^{}\n]{0,200}?(?::[-=]?|["'`]))""" % (_SECRET_LABEL, _SECRET_LABEL)
+    + _NOT_A_VALUE + r"""(?=[^\s"'`{}]{0,200}\d)(?=[^\s"'`{}]{0,200}[^\W\d_])[^\s"'`{}]{8,}"""
+)
+# Values that show what they are, also inside program code and .json, where the wider note patterns would hit expressions.
+_VALUE_PATTERNS = (
+    _capture._BEARER_TOKEN,
+    re.compile(r"""(?i:\bauthorization\\?["'`]?\s{0,20}[:=,]\s{0,20}\\?["'`]?(?:basic|token|apikey)\s{1,5})(?=[\w.~+/=-]{0,200}(?:\d|[a-z][A-Z]))[\w.~+/=-]{8,}"""),
+    re.compile(r"""(?i)\bcookie\\?["'`]?\s{0,20}[:=,]\s{0,20}\\?["'`]?(?:(?!\bcookie\s{0,20}[:=,])[^\r\n"'`]){0,4000}?\b(?:session|sid|access_token|auth(?:_token)?)=(?=[^\s;,"'`]{0,200}\d)[^\s;,"'`(){}\[\]]{12,}(?=[\s;,"'`]|$)"""),
+    re.compile(r"""(?i)\b[a-z][a-z0-9+.-]{1,20}://[^\s:@/"'`<>]{0,200}:[^\s@/"'`]{4,200}@"""),
+)
+# const API_KEY = "value"
+_CODE_SECRET = re.compile(
+    r"""(?i:(?:%s)["']?(?:\s{0,20}:\s{0,20}string)?\s{0,20}[:=]\s{0,20}(?P<q>\\?["'`]))""" % _SECRET_LABEL + _NOT_A_VALUE + _MIXED_VALUE + r"(?P=q)"
 )
 # DB_SECRET=value as in an .env file.
 _ENV_SECRET = re.compile(
-    r"""(?<![A-Za-z0-9_])[A-Z0-9_]{0,60}(?:TOKEN|KEY|SECRET|PASSWORD)=["'`]?""" + _NOT_A_VALUE + _MIXED_VALUE
+    r"""(?<![A-Za-z0-9_])[A-Z0-9_]{0,60}(?:TOKEN|KEY|SECRET|PASSWORD)=["'`]?""" + _NOT_AN_ENV_VALUE + _MIXED_VALUE
 )
 
 # What people write where a secret would stand. Must cover the whole matched value.
-_VALUE_START = re.compile(r"(?i)[^:=|]{0,60}(?:\s*[:=|]\s*)+(?:(?:bearer|basic)\s+)?['\"`*_]*|bearer\s+")
+_VALUE_START = re.compile(r"(?i)[^:=|]{0,60}(?:\s*[:=|]-?\s*)+(?:(?:bearer|basic)\s+)?[\\'\"`*_]*|bearer\s+")
+_STAND_IN = (
+    r"(?:your[_-]|example|placeholder|changeme|x{3})[a-z_-]*\d{0,2}|[*•.]{3,}"
+    r"|string|password|passwort|contraseña|passwd|passphrase|parola|[şs]ifre|secret|required|optional|undefined|hidden|always|default|prompt|disabled|enabled"
+)
+# ${TOKEN}, {{token}}: a bare name; a fallback in it must be a stand-in itself.
+_VARIABLE = r"\$\{\{?\s*[a-z_][\w.]*(?::[-=?]?(?:" + _STAND_IN + r")?)?\s*\}{0,2}|\{\{\s*[a-z_][\w.]*\s*\}{0,2}"
 _PLACEHOLDER = re.compile(
-    r"(?i)\[\[[^\]\d]*(?:\]\])?|<[^<>\d]*>?|\{\{[^{}]*\}{0,2}|\$\{[^{}]*\}?"  # [[note link]], <token>, {{token}}, ${TOKEN}
-    r"|(?:your[_-]|example|placeholder|changeme|x{3})[a-z_-]*\d{0,2}"
+    r"(?i)\[\[[^\]\d]*(?:\]\])?|<[^<>\d]*>?|" + _VARIABLE + "|" + _STAND_IN +  # [[note link]], <token>
     r"|[a-z_]\w*(?:\.\w+)+[(\[][^,;]*"  # os.environ[...], getpass.getpass()
 )
+_DOTTED_NAME = re.compile(r"(?i)[a-z_]+(?:\.[a-z_]+)+")  # options.identityToken
 _WORDS = re.compile(r"[A-Z]?[a-z]{1,20}(?:[-_][A-Z]?[a-z]{1,20})+")
-_EXAMPLE_LOGIN = re.compile(r"(?i)\w+(?:\+\w+)?://[^\s:@/]+:(?:pass|password|passwd|pwd|parola|[şs]ifre|secret|x{3,}|\*{3,})@")
+_EXAMPLE_LOGIN = re.compile(r"(?i)\w+(?:\+\w+)?://[^\s:@/]*:(?:pass|password|passwd|pwd|parola|[şs]ifre|secret|x{3,}|\*{3,}|<[^<>\d]*>|" + _VARIABLE + r")@")
 
 _GITHUB_RES = (
-    re.compile(r"^https?://(?:[^/@]+@)?github\.com/([^/\s]+)/([^/\s]+?)(?:\.git)?/?$", re.I),
+    re.compile(r"^https://(?:[^/@]+@)?github\.com/([^/\s]+)/([^/\s]+?)(?:\.git)?/?$", re.I),
     re.compile(r"^(?:ssh://)?git@github\.com[:/]([^/\s]+)/([^/\s]+?)(?:\.git)?/?$", re.I),
 )
 
@@ -248,6 +276,8 @@ def _is_private(vault: Path, url: str) -> bool | None:
     raw = url.strip()
     if raw.lower().startswith("file://"):
         raw = raw[7:]
+        if not raw.startswith("/"):
+            return False  # file://server/share
         if re.match(r"^/[A-Za-z]:", raw):
             raw = raw[1:]
     if "://" in raw or re.match(r"^[^/\\]+@[^/\\]+:", raw):
@@ -255,8 +285,17 @@ def _is_private(vault: Path, url: str) -> bool | None:
     path = Path(raw)
     if not path.is_absolute():
         path = vault / path
+    # A network share is someone else's disk, also behind a mapped drive letter or a link. Checked before touching it.
+    if any(str(p).replace("\\", "/").startswith("//") for p in (raw, path)) or os.path.realpath(path).replace("\\", "/").startswith("//"):
+        return False
     # An existing local bare repository is private by definition.
     return (path / "objects").is_dir() and (path / "refs").is_dir() and (path / "HEAD").is_file()
+
+
+def _same_repo(one: str, other: str) -> bool:
+    """The same address, or the https and ssh form of one GitHub repository."""
+    slugs = [next((tuple(x.lower() for x in m.groups()) for p in _GITHUB_RES if (m := p.match(url))), None) for url in (one, other)]
+    return one == other or (slugs[0] is not None and slugs[0] == slugs[1])
 
 
 # --------------------------------------------------------------------------- secret scan
@@ -267,23 +306,44 @@ def _is_placeholder(match: re.Match[str]) -> bool:
     start = _VALUE_START.match(text)
     value = text[start.end() if start else 0 :].rstrip("'\"`*.,;)")
     worded = text[:3].lower() == "sk-" or "bearer" in text[: start.end() if start else 0].lower()
-    return bool(_PLACEHOLDER.fullmatch(value) or (worded and _WORDS.fullmatch(value)))
+    quoted = start is not None and start.group(0)[-1:] in ("'", '"')
+    if not value or _PLACEHOLDER.fullmatch(value):
+        return True
+    return bool(_WORDS.fullmatch(value) if worded else not quoted and _DOTTED_NAME.fullmatch(value))
+
+
+# Bytes that text holds in no encoding searched here (0x01, 0x1E and 0x1F are halves of UTF-16 Turkish letters).
+_CONTROL_BYTES = bytes([*range(2, 9), *range(14, 30)])
+_READABLE = re.compile(rb"(?:[\t\r\n\x20-\x7e]|[\xc3-\xc5][\x80-\xbf]){12,}")  # text runs in a binary file, Turkish letters included
+
+
+def _texts(data: bytes) -> list[str]:
+    """The readings of *data* to search: one, or three when it may hold UTF-16."""
+    bom = data[:2] in (b"\xff\xfe", b"\xfe\xff")
+    if not bom and b"\0" in data:
+        control = len(data) - len(data.translate(None, _CONTROL_BYTES))
+        if max(control, 4 * data.count(b"\0" * 4)) > len(data) / 20:  # image, video, archive, database
+            data = re.sub(rb"(?:[\x20-\x7e]\0){4,}", lambda m: m.group(0)[::2], data)  # UTF-16 strings inside
+            return [b"\0".join(_READABLE.findall(data)).decode("utf-8", errors="replace")]
+    texts = [data.decode("utf-8", errors="replace")]
+    if bom or b"\0" in data:
+        # UTF-16: by BOM, else by which half of the pairs is zero. NULs dropped as well, for files that mix encodings.
+        big = data[:2] == b"\xfe\xff" or (data[:2] != b"\xff\xfe" and data[:4096:2].count(0) > data[1:4096:2].count(0))
+        texts += [data.decode("utf-16-be" if big else "utf-16-le", errors="replace"), data.replace(b"\0", b"").decode("utf-8", errors="replace")]
+    return texts
 
 
 def _has_secret(data: bytes, paths: set[str]) -> bool:
     """Search *data* by the strictest rule among its *paths*: note text, then .json, then program code."""
-    texts = [data.decode("utf-8", errors="replace")]
-    if b"\0" in data or data[:2] in (b"\xff\xfe", b"\xfe\xff"):
-        # UTF-16: by BOM, else by which half of the pairs is zero. NULs dropped as well, for files that mix encodings.
-        big = data[:2] == b"\xfe\xff" or (data[:2] != b"\xff\xfe" and data[:4096:2].count(0) > data[1:4096:2].count(0))
-        texts += [data.decode("utf-16-be" if big else "utf-16-le", errors="replace"), data.replace(b"\0", b"").decode("utf-8", errors="replace")]
-    patterns = KEY_PATTERNS
+    patterns = (*KEY_PATTERNS, *_VALUE_PATTERNS)
     suffixes = {Path(rel).suffix.lower() for rel in paths}
     if suffixes - _CODE_SUFFIXES - {".json"}:
-        patterns += (*LABEL_PATTERNS, *_CAPTURE_PATTERNS, _JSON_SECRET, _ENV_SECRET)
+        patterns += (*LABEL_PATTERNS, *_CAPTURE_PATTERNS, *_JSON_PATTERNS, _FALLBACK_SECRET, _ENV_SECRET)
     elif ".json" in suffixes:
-        patterns += (_JSON_SECRET,)
-    return any(not _is_placeholder(m) for text in texts for pattern in patterns for m in pattern.finditer(text))
+        patterns += (*_JSON_PATTERNS, _FALLBACK_SECRET)
+    if suffixes & _CODE_SUFFIXES:
+        patterns += (_CODE_SECRET,)
+    return any(not _is_placeholder(m) for text in _texts(data) for pattern in patterns for m in pattern.finditer(text))
 
 
 def _read_or_stop(vault: Path, *args: str) -> str:
@@ -357,11 +417,17 @@ def _scan_unpushed(vault: Path, ref: str | None, head: str = "HEAD", tree: str =
 def _secret_advice(vault: Path, ref: str | None, head: str, rel: str, committed: bool) -> str:
     """What the owner can do about a found secret."""
     if committed:
-        undo = f" 'git reset --soft {ref}' ile o commit'leri geri al (dosyalar değişmez)," if ref else " O commit'i geçmişten çıkar,"
+        if ref:
+            undo = f" 'git reset --soft {ref}' ile o commit'leri geri al (dosyalar değişmez),"
+        else:
+            undo = " 'git update-ref -d HEAD' çalıştır (bu dalın yerel commit geçmişini sıfırlar; dosyalar olduğu gibi kalır),"
         return f"Henüz gönderilmemiş eski bir yerel commit'te duruyor, notu düzeltmek tek başına yetmez.{undo} sonra değeri çıkar."
     tracked = head and _git(vault, "cat-file", "-e", f"{head}:{rel}")[0] == 0
-    untrack = f" ve 'git rm --cached \"{rel}\"' çalıştır" if tracked else ""
-    return f"Değeri o dosyadan çıkar; dosya yedekte gerekmiyorsa .gitignore'a ekle{untrack}."
+    pattern = re.sub(r"([\\*?\[\]]|^[!#]| $)", r"\\\1", rel)  # as .gitignore reads it
+    special = pattern != rel
+    ignore = f"şu satırı ekle: {pattern}" if special else "ekle"
+    untrack = f" ve 'git {'--literal-pathspecs ' if special else ''}rm --cached \"{rel}\"' çalıştır" if tracked else ""
+    return f"Değeri o dosyadan çıkar; dosya yedekte gerekmiyorsa .gitignore'a {ignore}{untrack}."
 
 
 # --------------------------------------------------------------------------- core
@@ -379,7 +445,7 @@ def _hit(status: str, why: str, rel: str) -> dict[str, Any]:
 
 def _timed_out(command: str) -> dict[str, Any]:
     minutes = round(SLOW_TIMEOUT_S / 60)
-    return _result("zaman_asimi", f"git {command} {minutes} dakikada bitmedi; remote'a ulaşılıyor ama aktarım yavaş ya da çok büyük. Kasa klasöründe bir kez elle çalıştır.")
+    return _result("zaman_asimi", f"git {command.split()[0]} {minutes} dakikada bitmedi; remote'a ulaşılıyor ama aktarım yavaş ya da çok büyük. Kasa klasöründe bir kez elle 'git {command}' çalıştır.")
 
 
 def _count(vault: Path, *args: str) -> int:
@@ -465,13 +531,21 @@ def _attempt(vault: Path) -> dict[str, Any]:
         if False not in private and None in private and _net(vault, *remote_branch) not in (0, 2):
             return offline
         return _result("ozel_dogrulanamadi", "Remote'un özel olduğu doğrulanamadı; push yapılmadı.")
+    # What was fetched is the baseline of the scan, so it must come from the place the push goes to.
+    code, source = _git(vault, "remote", "get-url", remote)
+    if code != 0 or not all(_same_repo(source.strip(), u) for u in urls):
+        return _result(
+            "push_adresi_farkli",
+            f"'{remote}' remote'unun gönderme adresi alma adresinden farklı (pushurl, pushInsteadOf ya da ikinci bir url); "
+            "ne gönderileceği güvenle hesaplanamadı, push yapılmadı. İkisini aynı adres yap.",
+        )
 
     on_remote = _net(vault, *remote_branch)  # 0 there, 2 no such branch
     if on_remote not in (0, 2):
         return offline
     fetched = _net(vault, "fetch", "--quiet", remote, timeout=SLOW_TIMEOUT_S) if on_remote == 0 else 0
     if fetched != 0:
-        return _timed_out("fetch") if fetched == -1 else offline
+        return _timed_out(f"fetch {remote}") if fetched == -1 else offline
     ref = f"refs/remotes/{remote}/{branch}"
     has_ref = _git(vault, "rev-parse", "--verify", "-q", ref)[0] == 0
     if has_ref and on_remote == 2:
@@ -524,7 +598,7 @@ def _attempt(vault: Path) -> dict[str, Any]:
     # Exactly the scanned commit; repository settings must not add tags or submodules to it.
     code = _net(vault, "push", "--quiet", "--no-follow-tags", "--no-recurse-submodules", remote, f"{head}:refs/heads/{branch}", timeout=SLOW_TIMEOUT_S)
     if code == -1:
-        return _timed_out("push")
+        return _timed_out(f"push {remote} {branch}")
     if code == -2 or (code != 0 and _net(vault, *remote_branch) not in (0, 2)):
         return _result("ertelendi", "Push tamamlanamadı; sonraki güne kaldı.")
     if code != 0:
