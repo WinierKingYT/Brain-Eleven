@@ -62,7 +62,7 @@ def probe(
 
     boot_session = _session_state_path(vault, "claude", "recall-probe-boot")
     try:
-        ss_out = handle_session_start(vault, {"session_id": "recall-probe-boot", "cwd": cwd})
+        ss_out = handle_session_start(vault, {"session_id": "recall-probe-boot", "cwd": cwd}, track_corrections=False)
     finally:
         boot_session.unlink(missing_ok=True)
     bootstrap_text = (ss_out.get("hookSpecificOutput") or {}).get("additionalContext", "") or ""
@@ -100,6 +100,7 @@ def probe(
                 up_out = handle_user_prompt(
                     vault,
                     {"session_id": probe_sid, "cwd": cwd, "prompt": q["question"]},
+                    track_corrections=False,
                 )
                 addition = (up_out.get("hookSpecificOutput") or {}).get("additionalContext", "") or ""
                 prompt_chars = len(addition)

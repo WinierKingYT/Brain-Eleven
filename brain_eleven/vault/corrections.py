@@ -24,37 +24,256 @@ _MAX_RULE_LINES = 300
 _MIN_SHARED = 2
 # The user paraphrases a rule, so 60% of the shorter side is enough; demanding the whole sentence would miss repeats.
 _MIN_COVERAGE = 0.6
-# token_matches gives 0.65 for a 3-letter shared prefix and 1.0 for equal words; below that is unrelated.
-_MIN_TOKEN_MATCH = 0.65
+# token_matches gives 0.55 for two suffix variants of one stem, 1.0 for equal words; below that is unrelated.
+_MIN_TOKEN_MATCH = 0.55
 _HEAD_CHARS = 60
 
-_TAG_RE = re.compile(r"</?(task-notification|system-reminder|agent-message|command-[a-z-]+|local-command[a-z-]*)\b")
+# Harness tags have a "-" or "_" in the name (system-reminder, environment_context); people do not type them.
+_TAG_RE = re.compile(r"</?[a-zA-Z][a-zA-Z0-9]*[-_]")
+_AUTO_PREFIXES = (
+    "another claude session sent a message",
+    "stop hook feedback",
+    "[system notification",
+    "[scheduled task]",
+    "this session is being continued",
+)
 
-# All patterns run on normalize_turkish() output (ASCII, lowercase), so suffixes/case need no extra care.
-_QUESTION_RE = re.compile(r"\?|\b(ne|nasil|neden|niye|kim|kac|hangi|nerede)\b|\bm[iu]\b|\bmisin\w*|\bmusun\w*")
-_PROGRESSIVE_RE = re.compile(r"\b\w+(iyor|uyor)\w*\b")  # "-yor" = a report, not an instruction
-_NEG_IMPERATIVE_RE = re.compile(r"\b[a-z]{3,}m[ae](masin|mesin|yin|yiniz|dan)?\b")  # silme, sormadan, dokunmayin
-_PAST_2ND_RE = re.compile(r"\b[a-z]{3,}(m[iu]ssin|m[iu]ssiniz|[td][iu]n|[td][iu]niz)\b")  # yapmissin, yaptin
+# --- Turkish surface patterns -------------------------------------------------------------------------------
+# All patterns run on _normalize() output (ASCII, lowercase), so case and missing Turkish letters need no care.
 
-_STRONG_PATTERNS = tuple(
+_TYPOS = (
+    (re.compile(r"([a-z])\1{2,}"), r"\1"),
+    (re.compile(r"\b(bi|bir) ?da+ha+\b"), "bir daha"),
+    (re.compile(r"\b(deil|diil|degl)\b"), "degil"),
+    (re.compile(r"\bdegil(?:di|mis)\b"), "degil"),
+    (re.compile(r"\byalnis(?!ca)"), "yanlis"),
+    (re.compile(r"\bhi[cs]+bir ?zaman\b"), "hicbir zaman"),
+    (re.compile(r"\bherzaman\b"), "her zaman"),
+    (re.compile(r"\b(\w+[iu])yo(s[iu]n|m)\b"), r"\1yor\2"),  # yaziyosun -> yaziyorsun
+    (re.compile(r"\b(\w+)m[iu]ssn\b"), r"\1missin"),
+)
+_QUOTED_RE = re.compile(r"\"[^\"]*\"|“[^”]*”|`[^`]*`")
+_CLAUSE_RE = re.compile(r"[,;:!\n()]+|\.(?=\s|$)|\s-\s|\b(?:ama|fakat|cunku|yoksa)\b")
+
+_QUESTION_RE = re.compile(
+    r"\?|\b(ne|nasil|neden|niye|nicin|kim|kac|hangi|hangisi\w*|nerede|nerde|nereden|nereye)\b"
+    r"|\bm[iu](s[iu]n\w*|y[iu]z|y[iu]m|yd[iu]\w*)?\b|\b\w+(d[iu]|t[iu]|yor|var|yok)m[iu]\b"
+)
+_WHY_RE = re.compile(r"\b(niye|neden|nicin|ne diye)\b")
+
+# Second person, about the agent's own act.
+_NOT_2ND = r"(?!(?:paketin|boyutun|sepetin|komutun|kaydin|butun|kadin|altin|metin|dahatin)\b)"
+_DID_2ND = rf"{_NOT_2ND}[a-z]{{2,}}(?:m[iu]ss[iu]n(?:iz)?|[td][iu]n(?:[iu]z)?)"
+_DOING_2ND = r"[a-z]{2,}[iu]yors[iu]n(?:uz)?"
+_DID_2ND_RE = re.compile(rf"\b{_DID_2ND}\b")
+_AGENT_ACT_RE = re.compile(rf"\b(?:{_DID_2ND}|{_DOING_2ND})\b")
+_DOING_RE = re.compile(rf"\b(?!(?:bili|goru|hatirli|anli|isti|soylu|diye?)yorsun){_DOING_2ND}\b")
+_FAILED_2ND_RE = re.compile(r"\b[a-z]{2,}m(?:[ae](?:d[iu]n|m[iu]ss[iu]n)|[iu]yorsun)\b")  # yapmadin, duzeltmemissin
+_SHOULD_2ND_RE = re.compile(r"\b[a-z]{2,}(?:[ae]cakt[iu]n|[ae]cekt[iu]n|m[ae]l[iu]yd[iu]n|m[ae]n (?:lazimdi|gerekirdi|gerekiyordu))\b")
+_PRAISE_RE = re.compile(r"\b(guzel|harika|super|iyi|dogru|tesekkur\w*|sagol\w*|eline|aferin|helal|mukemmel|haklisin)\b")
+_COMPLAINT_RE = re.compile(
+    r"\b(yanlis\w*|eksik|gereksiz|bosuna|bos yere|fazla|cok|asiri|uzun|karisik|yine|gene|tekrar|hala|surekli|hep"
+    r"|ters|baska|bambaska|kafana gore|kendi kafana|hata\w*|[a-z]+m[ae]d[ae]n|izinsiz|habersiz|haber vermeden|kendi basina)\b"
+)
+# "neden sildin": asking why something was done to existing work is a complaint, "neden bunu sectin" is not.
+_DAMAGE_RE = re.compile(r"\b(sil|boz|degistir|kaldir|elle|dokun|calistir|kapat|ac|gonder|at|ekle|yukselt)(m[iu]ss[iu]n|[td][iu]n)\b")
+
+# Imperatives. Turkish writes both "do not X" and "the act of X" as X-ma/-me, so nouns are listed out and
+# the word must stand where a verb stands (see _forbids).
+_NEG_WORD_RE = re.compile(r"[a-z]{2,}m[ae](?:y[iu]n(?:[iu]z)?|s[ae]n[ae])?$")
+_NOT_NEG = frozenset(
+    # borrowed / plain nouns and datives that merely end in -ma/-me
+    "ama cuma tema sema firma elma kume kelime resume readme theme name frame volume runtime time home some same resme "
+    "sisteme bolume gundeme probleme isleme isme cisme mekanizma platforma forma diyagrama programa dogma "
+    "plazma sinema klima drama roma yama alarma reklama rakama adama aksama kisma gorunume donanima yazilima "
+    "tasarima kullanima oturuma kuruma yoruma duruma konuma bicime isime degisime adima takima resime hesabima klasorume dosyama projeme "
+    "bilgisayarima masaustume telefonuma depoma siteme "
+    # reassurance or a request about right now, not a rule
+    "bekleme endiselenme korkma uzulme".split()
+)
+# Verbal nouns that software talk uses as names; as commands they need a marker or a definite object.
+_NOUN_LIKE = frozenset(
+    "arama derleme calisma yukleme uygulama guncelleme yapilandirma siralama dogrulama odeme deneme sinama ayiklama "
+    "aciklama listeleme filtreleme onbellekleme temizleme yedekleme duzenleme tarama birlestirme inceleme gelistirme "
+    "tasima sikistirma zamanlama ilerleme planlama numaralama puanlama surukleme kaydirma isaretleme oylama yonlendirme "
+    "hatirlatma eslesme eslestirme olcme hesaplama yenileme sifirlama tanima tanimlama toplama baglanma animasyonlama".split()
+)
+_IDIOM_NEG_RE = re.compile(r"\b(merak|acele|dert|telas|zahmet) etme\w*|\b(kusura|takma|aldirma|bos ?ver)\b|\bcanini sikma\b")
+_TEMPORARY_RE = re.compile(r"\b(simdilik|henuz|su an(lik)?|bu seferlik|bugunluk|ben (gelene|bakana|donene|diyene) kadar)\b")
+_OBJECT_RE = re.compile(r"\b(?:[a-z0-9]+(?:y[iu]|s[iu]n[iu]|n[iu]|l[ae]r[iu]|[iu])|bana|sana|benden|m[ae]dan|[a-z]+m[ae]d[ae]n)$")
+# What may follow a verb in the same clause: adverbs, "dedim", a new object or a new sentence.
+_AFTER_NOUN_RE = re.compile(
+    r"(?!(?:bunu|onu|sunu|bunlari|onlari|bizi|beni|simdi|kendi|hani|yeni|eski|iki|ayni|iyi)\b)"
+    r"[a-z]+(?:[iu]|l[ae]r[iu])(?:n[iuae]|nd[ae]|nd[ae]n|n[iu]n|yl[ae])?$"
+)
+# "X-ma" followed by one of these is the subject or name of something: "derleme bitti", "satin alma kapansin".
+_AFTER_NOUN_VERB_RE = re.compile(
+    r"(?:ekle|bitti|bitince|basla|basladi|basarili|basarisiz|hata|yap|icin|ile|var|yok|lazim|gerek\w*|surdu|calisti|bitmedi"
+    r"|tamam\w*|ve|veya|sirasinda|sonras\w+|onces\w+|once|sonra|sayfa\w*|olarak|nasil|s[iu]re\w*|[a-z]+(?:s[iu]n|[iu]yor))$"
+)
+_VERBS = (
+    "yap yaz al sor kullan calistir konus et ol tut anlat goster soyle ver koy ekle bak at oku basla bitir don gonder ac "
+    "kapat sil sec uygula hazirla guncelle kes birak bekle cevapla yanitla acikla ozetle kaydet olustur kur cevir "
+    "kontrol et test et commitle pushla tasi yukselt duzelt degistir kaldir cagir ilerle dene sirala adlandir paylas bildir "
+    "haber ver danis dogrula incele uret bas tasarla ciz yedekle not et belirt gec oner listele topla iste kopyala"
+).split()
+_IMPERATIVE_RE = re.compile(rf"\b(?:{'|'.join(sorted(set(_VERBS)))})(?:[iu]n|s[ae]n[ae]|[iu]ver)?$")
+# After an imperative: "... yaz lutfen", "... yaz bana".
+_TRAILER_RE = re.compile(
+    r"(?:\s+(?:lutfen|artik|bana|benim icin|bir daha|ya|iste|tamam|hep|her zaman|sakin|asla|ok|oncelikle|kanka|abi"
+    r"|mutlaka|kesinlikle|bundan (?:sonra|boyle)|dedim|demistim))+$"
+)
+# Impatience about the current step, not a rule: "artik basla", "artik devam et".
+_NEXT_STEP_RE = re.compile(r"\b(devam|basla|bitir|gec|yayinla|birlestir|kapat|baslat)\b")
+
+_LASTING_RE = re.compile(
+    r"\b(hep(?! (?:birlikte|beraber))|her zaman|daima|surekli|her (?:seferinde|defasinda|durumda|oturum\w*|commit\w*|cevap\w*"
+    r"|yanit\w*|degisiklik\w*|is(?:te|ten)?|mesaj\w*|rapor\w*|gorev\w*|adim\w*)|varsayilan olarak|asla|hicbir zaman|kesinlikle)\b"
+)
+_FROM_NOW_RE = re.compile(r"\b(bundan (?:sonra|boyle)|(?:bundan|su andan|bugunden) itibaren|bir dahaki sefere|sonraki sefer\w*)\b")
+# The agent's own output; "olsun/olmasin" about these is a wish about how it works, about anything else it is a spec.
+_AGENT_OUTPUT_RE = re.compile(
+    r"\b(cevap\w*|cevab\w*|yanit\w*|rapor\w*|ozet\w*|aciklama\w*|yorum satir\w*|yorumlar\w*|commit\w*|emoji\w*|dal ad\w*|branch\w*"
+    r"|mesajlarin\w*|yazdiklarin\w*|anlatim\w*|dilin\w*)\b"
+)
+_JUSSIVE_RE = re.compile(r"\b(?:ols[iu]n|olmas[iu]n|[a-z]+m[ae]s[iu]n)\b")
+
+_NOT_CONTRAST = r"(?:acil|sorun|onemli|problem|sart|gerekli|gerek|mumkun|emin|belli|hazir|onemi|dert|lazim|zorunlu|kotu|fena|musait)"
+
+_SAID = r"(?:demistim|demistik|demis idim|soylemistim|soylemistik|dememistim|soylememistim)"
+_SAID_AGAIN = (
+    r"(?:de(?:di|mis)(?:m|k|tim|tik)|soyledi(?:m|k)|soylemisti(?:m|k)|soyli?cem|soyleyece[gk]im|soyleyeyim|soyluyorum"
+    r"|d[iy]+[iye]?cem|diyece[gk]im|diyeyim|diyorum|anlattim|anlatacagim|anlaticam|uyardim|yazdim|hatirlat\w+)"
+)
+_TO_OTHERS_RE = re.compile(r"\b(ona|onlara|musteriye|arkadas\w*|hocaya|patrona|ekibe|annem\w*|babam\w*|kendime|kendi kendime)\b")
+
+# Each of these is enough alone. Patterns in _STRONG_UNASKED do not count inside a question.
+_STRONG = tuple(
     re.compile(p)
     for p in (
-        # "I had said / had not said / had wanted": reference to an earlier instruction
-        r"\bde(me)?(mis|di)(tim|m|k|n|niz)\b",
-        r"\b[a-z]{2,}m[iu]s(tim|tum|tik|tuk)\b",
-        r"\b(istemedim|kastetmedim|kastetmemistim)\b",
-        # explicit "not like that / misunderstood"
-        r"\b(oyle|boyle|soyle) degil\b",
-        r"\byanlis (anla|yap|olmus|oldu)\w*",
-        r"\b(bu|bunu|o|onu) (olmamis|olmadi|yanlis)\b",
-        r"^hayir\W+hayir\b",
-        r"\bhayir\b.*\bdegil\b",
-        # first-person lasting preference
-        r"\b(istemiyorum|istemem|istemiyoruz)\b.{3,}|.{3,}\b(istemiyorum|istemem|istemiyoruz)\b",
-        r"\btercih (ederim|ediyorum|ederiz)\b",
-        r"\baklinda (tut|olsun)\b",
+        rf"\b(?:(?:kac|bin|yuz|on|bes|uc|iki) (?:kere|kez|defa|sefer)\w*|defalarca)\b.*\b{_SAID_AGAIN}\b",
+        r"\bdemedim m[iu]\b|\bsoylemedim m[iu]\b|\bdememis m[iu]yd[iu]m\b",
+        r"\b(?:sana|size)\b.*\b(?:dedim|demedim|soyledim|soylemedim|dememistim)\b",
+        r"\b(?:kastetmedim|kastetmemistim|demek istemedim)\b",
+        r"^(?:hayir|yok|yo)\W+(?:hayir|yok|yo)\b(?!\W+(?:sorun|gerek|problem))",
+        r"\baklinda (?:tut|olsun|bulunsun)\w*",
+        r"\bkural (?:olsun|olarak)\b|\bkurallar\w* (?:ekle|yaz)\b",
     )
 )
+_STRONG_UNASKED = tuple(
+    re.compile(p)
+    for p in (
+        rf"\b{_SAID}\b",
+        r"\bdemedim\b",
+        r"(?<!m[ae]k )\b(?:istemistim|istememistim|istemedim)\b",
+        r"\b(?:sadece|yalniz|yalnizca)\b.*\b(?:dedim|istedim|sordum|soyledim)\b",
+        r"\b(?:boyle|oyle|soyle|bu sekilde) (?:degil|olmaz|olmamali|olmamis|istemi\w+)\b",
+        r"\byanlis (?:anladin|anlamissin|anliyorsun|olmus|oldu|yaptin|yapmissin|yapiyorsun)\b",
+        r"\b(?:bu|bunu|o|onu)(?: [a-z]+)? (?:olmamis|olmadi)\b|\b(?:bu|bunu|o|onu) yanlis\b",
+        r"^(?:hayir|yok|yo)\b.*\b(?:diyorum|dedim|kastettim|obur\w*|oteki\w*|alttaki\w*|usttek\w*|digeri\w*)\b",
+        r"\b(?:istedigim|soyledigim|dedigim|bahsettigim)\b.*\b(?:degil|yap|olsun|yapma\w*)\b|\bdemek istedigim\b",
+        r"\btercih (?:ederim|ediyorum|ederiz)\b",
+        r"\b(?:sevmiyorum|sevmem|hoslanmiyorum|begenmedim|begenmiyorum|nefret ediyorum)\b",
+        r"\b(?:yine|gene|hala) yanlis\b",
+        r"\bkeske\b.*\bs[ae]yd[iu]n\b",
+        r"\beski hal\w+ (?:don|getir|cevir|al)\w*|\b(?:bunu|onu|sunu|yaptig\w+)\b.*\bgeri al\b",
+        r"\b(?:once|mutlaka|muhakkak) (?:(?:hep|mutlaka|bana|benden) )*(?:sor|danis|goster|haber ver|onay al)\b",
+        r"\b(?:turkce|ingilizce) (?:konus|cevap ver|yanit ver|yazs[ae]n[ae])\w*|\bkisa (?:kes|tut)\b|\bsadede gel\b",
+        r"\bben (?:hep|her zaman|genelde|hicbir zaman|asla)\b.*(?:yorum|[ae]r[iu]m|m[ae]m)\b",
+    )
+)
+_WANT_NOT_RE = re.compile(r"\b(istemiyorum|istemem|istemiyoruz)\b")
+_CONTRAST_RE = re.compile(rf"\b(?!{_NOT_CONTRAST}\b)([a-z0-9]+) degil (?:de )?(?:bir )?([a-z0-9]+)\b(.*)")
+
+
+def _normalize(text: str) -> str:
+    n = normalize_turkish(_QUOTED_RE.sub(" x ", text).replace("'", "").replace("’", ""))
+    n = "\n".join(" ".join(line.split()) for line in n.splitlines())
+    for pat, repl in _TYPOS:
+        n = pat.sub(repl, n)
+    return n.strip()
+
+
+def _forbids(clause: str) -> bool:
+    """True for "do not X" said to the agent; False when the -ma/-me word is a noun or a comfort phrase."""
+    if _TEMPORARY_RE.search(clause) or _IDIOM_NEG_RE.search(clause) or _QUESTION_RE.search(clause):
+        return False
+    marked = bool(_LASTING_RE.search(clause) or re.search(r"\b(sakin|artik|bir daha|gereksiz|bosuna|oyle|boyle|lutfen)\b", clause))
+    words = clause.split()
+    for i, w in enumerate(words):
+        if not _NEG_WORD_RE.match(w) or w in _NOT_NEG or w == "unutma":
+            continue
+        if re.search(r"(?:y[iu]n(?:[iu]z)?|s[ae]n[ae])$", w):  # yapmayin: never a noun
+            return True
+        before = words[i - 1] if i else ""
+        nxt = words[i + 1] if i + 1 < len(words) else ""
+        if before in ("neden", "nasil"):
+            continue
+        definite = bool(before and _OBJECT_RE.search(before))
+        if w in _NOUN_LIKE and not (before and (marked or definite)):
+            continue
+        if nxt and (_AFTER_NOUN_VERB_RE.match(nxt) or (_AFTER_NOUN_RE.match(nxt) and not marked)):
+            continue
+        return True
+    return False
+
+
+def _commands(clause: str) -> bool:
+    """True when the clause ends in an imperative addressed to the agent."""
+    return bool(_IMPERATIVE_RE.search(_TRAILER_RE.sub("", clause)))
+
+
+def _clause_hit(clause: str) -> bool:
+    if _forbids(clause):
+        return True
+    asked = bool(_QUESTION_RE.search(clause))
+    lasting = _LASTING_RE.search(clause)
+    if not asked:
+        if lasting and (_commands(clause) or (_AGENT_OUTPUT_RE.search(clause) and _JUSSIVE_RE.search(clause))):
+            return True
+        if re.search(r"\bartik\b", clause) and _commands(clause) and not _NEXT_STEP_RE.search(clause):
+            return True
+        if re.search(r"\bbir daha\b.*\b(olmasin|yasanmasin|gormeyeyim|istemiyorum)\b", clause):
+            return True
+    return False
+
+
+def _contrast(n: str) -> bool:
+    """ "X degil Y": counts when Y replaces X in what the agent did, not when it negates an adjective."""
+    m = _CONTRAST_RE.search(n.replace(",", ""))
+    if not m or _QUESTION_RE.search(n):
+        return False
+    a, b, rest = m.groups()
+    if a.isdigit() and b.isdigit():
+        return True
+    if len(a) > 4 and len(b) > 4 and a[-3:] == b[-3:]:  # telefondan degil bilgisayardan
+        return True
+    return bool(re.search(r"\b(olacak|olacakti|olmaliydi|olmali|istedim|diyorum|dedim)\b", rest)) or bool(
+        re.match(r"(?:obur|oteki|diger|alttaki|usttek|soldaki|sagdaki)", b)
+    )
+
+
+def _negated_answer(n: str) -> bool:
+    """ "hayir, ... degil": a rejection, unless it only waves a worry away ("hayir sorun degil")."""
+    if not re.match(r"(?:hayir|yok|yo)\b", n) or _QUESTION_RE.search(n):
+        return False
+    return any(not re.fullmatch(_NOT_CONTRAST, w) for w in re.findall(r"\b([a-z0-9]+) degil\b", n))
+
+
+def _complains(n: str) -> bool:
+    """The agent's own act ("-missin", "-yorsun") described as wrong, repeated, too much or unasked."""
+    why = bool(_WHY_RE.search(n))
+    asked = bool(_QUESTION_RE.search(_WHY_RE.sub("", n)))
+    if asked:
+        return False
+    if why:
+        return bool(_FAILED_2ND_RE.search(n) or _DAMAGE_RE.search(n) or (_AGENT_ACT_RE.search(n) and _COMPLAINT_RE.search(n)))
+    if _FAILED_2ND_RE.search(n) or _SHOULD_2ND_RE.search(n):
+        return True
+    if _PRAISE_RE.search(n):
+        return False
+    # Telling the agent what it is doing ("adimlari atliyorsun") is itself a complaint; a past act needs a complaint word.
+    return bool(_DOING_RE.search(n) or (_DID_2ND_RE.search(n) and _COMPLAINT_RE.search(n)))
 
 
 def _blocked(text: object, is_subagent: bool) -> bool:
@@ -71,35 +290,37 @@ def _blocked(text: object, is_subagent: bool) -> bool:
     return False
 
 
+def _automatic(text: str) -> bool:
+    from .mining import _TRANSCRIPT_NOISE_PREFIXES  # imported only for a likely hit: mining is a heavy module
+
+    return any(line.strip().casefold().startswith((*_TRANSCRIPT_NOISE_PREFIXES, *_AUTO_PREFIXES)) for line in text.splitlines())
+
+
+def _reads_as_correction(n: str) -> bool:
+    if len(n.split()) < 2:  # one word alone is never enough
+        return False
+    if any(p.search(n) for p in _STRONG):
+        return True
+    asked = bool(_QUESTION_RE.search(n))
+    if not asked and not _TO_OTHERS_RE.search(n) and any(p.search(n) for p in _STRONG_UNASKED):
+        return True
+    clauses = [c.strip() for c in _CLAUSE_RE.split(n) if c.strip()]
+    if any(_clause_hit(c) for c in clauses) or _complains(n) or _contrast(n) or _negated_answer(n):
+        return True
+    if not asked and _WANT_NOT_RE.search(n):
+        # "bu sayfayi istemiyorum" / "ugrasmak istemiyorum" is about this moment; "tablo istemiyorum" is a preference.
+        if not re.search(r"\bbu [a-z]+(?:y[iu]|[iu])\b|m[ae]k istem|\bbaska (?:bir )?sey\b", n) or _LASTING_RE.search(n):
+            return True
+    if len(n.split()) < 3:  # a marker phrase alone ("bundan sonra") carries no instruction
+        return False
+    if asked:
+        return False
+    return bool(_FROM_NOW_RE.search(n) or re.search(r"\bsakin\b|^unutma\b|\bunutma[.!]*$", n))
+
+
 def is_correction(text: str, *, is_subagent: bool = False) -> bool:
     try:
-        if _blocked(text, is_subagent):
-            return False
-        n = " ".join(normalize_turkish(text.strip()).split())
-        if len(n.split()) < 2:  # one word alone is never enough
-            return False
-        for pat in _STRONG_PATTERNS:
-            if pat.search(n):
-                return True
-        if len(n.split()) < 3:  # a marker phrase alone ("bundan sonra") carries no instruction
-            return False
-        asked = bool(_QUESTION_RE.search(n))
-        # "bundan sonra" + an instruction (not a question about the future)
-        if re.search(r"\bbundan (sonra|boyle)\b", n) and not asked:
-            return True
-        # "bir daha" + negative imperative
-        if re.search(r"\bbir daha\b", n) and _NEG_IMPERATIVE_RE.search(n) and not asked:
-            return True
-        # "again / still" + a past-tense verb addressed to the agent
-        if re.search(r"\b(yine|tekrar|gene)\b", n) and _PAST_2ND_RE.search(n):
-            return True
-        # absolute words + negative imperative
-        if re.search(r"\b(asla|hicbir zaman|kesinlikle)\b", n) and _NEG_IMPERATIVE_RE.search(n) and not asked:
-            return True
-        # "always" + instruction: not a question, not a "-yor" observation
-        if re.search(r"\b(her zaman|daima)\b", n) and not asked and not _PROGRESSIVE_RE.search(n):
-            return True
-        return False
+        return not _blocked(text, is_subagent) and _reads_as_correction(_normalize(text)) and not _automatic(text)
     except Exception:
         return False
 
@@ -117,6 +338,7 @@ def _safe_project(project: object) -> str | None:
     return clean
 
 
+_COMMENT_RE = re.compile(r"<!--.*?(?:-->|\Z)", re.DOTALL)
 _BULLET_RE = re.compile(r"^(?:[-*+]\s+|\d+[.)]\s+)")
 
 
@@ -126,6 +348,12 @@ def _rule_files(project: object) -> list[str]:
     if safe:  # another project's file is never in this list
         files.append(f"Projeler/{safe}/Kurallar.md")
     return files
+
+
+def _scrub(text: str) -> str:
+    from .hooks import _scrub_text  # hooks imports this module lazily too; at import time it would be a cycle
+
+    return _scrub_text(text)
 
 
 def _rules_in(vault: str | Path, rel: str) -> list[str]:
@@ -144,9 +372,12 @@ def _rules_in(vault: str | Path, rel: str) -> list[str]:
     except Exception:
         return []
     out: list[str] = []
+    body = _COMMENT_RE.sub("", body)
+    if "-----BEGIN" in body:  # a key block spans lines; single lines are scrubbed by the callers, where they are used
+        body = _scrub(body)
     for line in body.splitlines()[:_MAX_RULE_LINES]:
         s = line.strip()
-        if not s or s.startswith(("#", "<!--", "---", ">")):
+        if not s or s.startswith(("#", "---", ">")):
             continue
         s = _BULLET_RE.sub("", s).strip()
         if s:
@@ -154,14 +385,40 @@ def _rules_in(vault: str | Path, rel: str) -> list[str]:
     return out
 
 
+# Words that mark a correction, not its subject; they must not dilute the comparison.
+_MARKER_RE = re.compile(
+    r"(?:de(?:mistim|mistik|dim|dik|medim|memistim)|soyle(?:dim|mistim|medim)|iste(?:dim|mistim|medim|miyorum|mem)|hayir|yok|yine|gene"
+    r"|tekrar|artik|asla|sakin|unutma|bundan|itibaren|boyle|soyle|kac|kere|defa|kesinlikle|daima|surekli|hicbir|lutfen|sana|bi"
+    r"|yanlis|seferinde|mutlaka|aklinda|tut)$"
+)
+# Too common to show that two sentences share a subject.
+_COMMON_RE = re.compile(r"(?:dosya|proje|kullan|yap|once|sadece|olur|olsun|olmasin|yazma|yazil|sey|zaman|kendi)")
+_SOFTEN = str.maketrans("ptkf", "bdgv")  # kitap/kitabi, cevap/cevabi
+_SUFFIX_RE = re.compile(
+    r"(?:l[ae]r|[iu]m[iu]z|[iu]n[iu]z|[iu]m|[iu]n|s?[iu]|y[iu]|n[iu]|[ny]?[ae]|[dt][ae]n?|n[dt][ae]n?|y?l[ae]|l[iu]|c[ae]|s[iu]z)*$"
+)
+
+
+def _same_word(a: str, b: str) -> bool:
+    if a[:2] != b[:2]:  # cheap way out for the hundreds of unrelated pairs
+        return False
+    if token_matches(a, b) >= _MIN_TOKEN_MATCH:
+        return True
+    pairs = zip(a.translate(_SOFTEN), b.translate(_SOFTEN))
+    n = next((i for i, (x, y) in enumerate(pairs) if x != y), min(len(a), len(b)))
+    # "mesajini" / "mesajlari": the same stem when only case and possessive endings differ.
+    return n >= 4 and all(_SUFFIX_RE.match(w[n:]) for w in (a, b))
+
+
 def _similarity(msg_tokens: list[str], rule_tokens: list[str]) -> float:
-    if not msg_tokens or not rule_tokens:
+    m = {t for t in msg_tokens if not _MARKER_RE.match(t)}
+    r = {t for t in rule_tokens if not _MARKER_RE.match(t)}
+    pairs = [(q, d) for q in m for d in r if _same_word(q, d)]
+    # "tablo ... tabloyu" against one "tablo" is one shared word, so count the smaller side.
+    hits = min({q for q, _ in pairs}, {d for _, d in pairs}, key=len)
+    if len(hits) < _MIN_SHARED or all(_COMMON_RE.match(t) for t in hits):
         return 0.0
-    m, r = set(msg_tokens), set(rule_tokens)
-    shared = sum(1 for q in m if any(token_matches(q, d) >= _MIN_TOKEN_MATCH for d in r))
-    if shared < _MIN_SHARED:
-        return 0.0
-    cover = shared / min(len(m), len(r))
+    cover = len(hits) / min(len(m), len(r))
     return cover if cover >= _MIN_COVERAGE else 0.0
 
 
@@ -174,7 +431,7 @@ def find_similar_rule(vault: str | Path, text: str, project: str | None) -> dict
         for rel in _rule_files(project):
             for line in _rules_in(vault, rel):
                 score = _similarity(msg, meaningful_tokens(line))
-                if score and (best is None or score > best[0]):
+                if score and (best is None or score > best[0]) and _scrub(line):
                     best = (score, line, rel)
         if best is None:
             return None
@@ -199,7 +456,7 @@ def rule_head_for_hash(vault: str | Path, project: str | None, h: str) -> str | 
     try:
         for rel in _rule_files(project):
             for line in _rules_in(vault, rel):
-                if rule_hash(line) == h:
+                if rule_hash(line) == h and _scrub(line):
                     return line[:_HEAD_CHARS]
     except Exception:
         return None

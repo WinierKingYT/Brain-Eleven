@@ -51,7 +51,7 @@ def test_kural_vardi(env):
     "extra,prompt",
     [
         ({"agent_id": "x1"}, MSG),
-        ({"agent_type": "coder"}, MSG),
+        ({"agent_id": "x1", "agent_type": "coder"}, MSG),
         ({}, "<task-notification>" + MSG + "</task-notification>"),
         ({}, "/komut " + MSG),
         ({}, MSG + " " + "uzun metin " * 80),
@@ -142,8 +142,8 @@ def test_kural_degisince_yok(env):
 
     res = classify(vault, MSG, "A")
     correction_log.record(vault, session_id="s1", project="A", kind=res["kind"], rule_hash=res["rule_hash"], now=t)
-    future = (t + timedelta(minutes=2)).timestamp()
-    os.utime(p, (future, future))
+    p.write_text(f"# Kurallar\n\n- {RULE}, istisnasız\n", encoding="utf-8")
+    os.utime(p, (t.timestamp() - 9999,) * 2)
     assert "Önceki oturumdaki düzeltme" not in _ss(tmp, "s2")
     assert "Önceki oturumda bir düzeltme" not in _ss(tmp, "s3")
 
@@ -180,3 +180,125 @@ def test_hatirlatma_butce_asilmaz(env):
     _rules(vault, f"# Kurallar\n\n- {RULE}\n")
     _prompt(vault, tmp)
     assert len(_ss(tmp, "s2")) <= MAX_SESSION_START_CHARS
+
+
+LINE = "Önceki oturum"
+
+
+def _count(ctx):
+    return sum(ln.startswith(LINE) and "düzeltme" in ln for ln in ctx.splitlines())
+
+
+def test_bes_duzeltme_bir_kez_hatirlatilir(env):
+    vault, tmp = env
+    now = datetime.now(timezone.utc)
+    for i in range(5):  # a minute ahead: later than every file init_vault has just written
+        correction_log.record(
+            vault, session_id="s1", project="A", kind="yeni", rule_hash=None, now=now + timedelta(minutes=i + 1)
+        )
+    assert [_count(_ss(tmp, f"n{i}")) for i in range(4)] == [1, 0, 0, 0]
+
+
+def test_kural_degisince_hepsi_kapanir(env):
+    vault, tmp = env
+    now = datetime.now(timezone.utc)
+    for i in range(3):
+        correction_log.record(
+            vault, session_id="s1", project="A", kind="yeni", rule_hash=None, now=now - timedelta(minutes=i)
+        )
+    _rules(vault, "- Yeni kural\n", rel="Projeler/A/Kurallar.md")
+    assert [_count(_ss(tmp, f"n{i}")) for i in range(3)] == [0, 0, 0]
+    assert all(e["shown"] for e in correction_log.read_entries(vault))
+
+
+def test_karar_notu_yazilinca_kapanir(env):
+    vault, tmp = env
+    _prompt(vault, tmp)
+    _rules(vault, "---\ntype: karar\nproject: A\n---\n# K\n\nRapor dili\n", rel="Projeler/A/Kararlar/K.md")
+    assert _count(_ss(tmp, "s2")) == 0
+
+
+def test_baska_projenin_kurali_kapatmaz(env):
+    vault, tmp = env
+    _prompt(vault, tmp)
+    _rules(vault, "- Yeni kural\n", rel="Projeler/B/Kurallar.md")
+    assert _count(_ss(tmp, "s2")) == 1
+
+
+def test_sirli_kural_adi_cikmaz(env):
+    vault, tmp = env
+    key = "sk-" + "ant-api03-" + "AbCdEf1234567890" * 2
+    _rules(vault, f"# K\n\n- {RULE} api_key={key}\n")
+    _prompt(vault, tmp)
+    assert correction_log.read_entries(vault)[0]["rule"] is None
+    ctx = _ss(tmp, "s2")
+    assert _count(ctx) == 1 and key[:12] not in ctx and f'"{RULE}' not in ctx
+
+
+def test_yalniz_agent_type_ana_oturumdur(env):
+    vault, tmp = env
+    handle_user_prompt(vault, _payload(tmp, MSG, agent_type="reviewer"))
+    assert len(correction_log.read_entries(vault)) == 1
+
+
+@pytest.mark.parametrize("new", [None, f"---\nvisibility: private\n---\n- {RULE}\n"])
+def test_kaybolan_kural_kaydi_kapanir(env, monkeypatch, new):
+    vault, tmp = env
+    p = _rules(vault, f"- {RULE}\n")
+    _prompt(vault, tmp)
+    p.unlink() if new is None else p.write_text(new, encoding="utf-8")
+    # Even when the change itself is not noticed (no stored fingerprint), the record must not stay open.
+    (state_dir_for_vault(vault) / correction_log.PRINT_NAME).unlink()
+    assert _count(_ss(tmp, "s2")) == 0
+    assert correction_log.read_entries(vault)[0]["shown"]
+
+
+def test_isaretleyemeyen_oturum_gostermez(env, monkeypatch):
+    vault, tmp = env
+    _prompt(vault, tmp)
+    monkeypatch.setattr(correction_log, "mark_shown", lambda *a: False)  # the other session was first
+    assert _count(_ss(tmp, "s2")) == 0
+
+
+def test_ayni_anda_iki_oturum_bir_satir(env):
+    import threading
+
+    vault, tmp = env
+    _prompt(vault, tmp)
+    _ss(tmp, "isit", project="B")
+    out = []
+    threads = [threading.Thread(target=lambda i=i: out.append(_count(_ss(tmp, f"n{i}")))) for i in range(4)]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    assert sorted(out) == [0, 0, 0, 1]
+
+
+def test_olcum_kaydetmez_ve_hatirlatmayi_harcamaz(env):
+    import json
+
+    from brain_eleven.runtime import recall_probe, retrieval_eval
+
+    vault, tmp = env
+    _prompt(vault, tmp)
+    q = tmp / "q.json"
+    q.write_text(json.dumps({"questions": [{"id": "1", "question": MSG, "groups": [["rapor"]]}]}), encoding="utf-8")
+    recall_probe.probe(vault, tmp / "A", questions_path=q, mode="prompt")
+    retrieval_eval._run_door("hook", vault, MSG, "A", "n", 0, tmp, [])
+    assert [e["shown"] for e in correction_log.read_entries(vault)] == [False]
+    assert _count(_ss(tmp, "s2")) == 1
+
+
+def test_kilit_kancayi_bekletmez(env):
+    import time
+
+    from brain_eleven.infrastructure.locking import file_lock
+
+    vault, tmp = env
+    _prompt(vault, tmp)
+    timed = []
+    real = correction_log.record
+    with file_lock(correction_log._path(vault)):
+        t = time.monotonic()
+        assert not real(vault, session_id="s", project="A", kind="yeni", rule_hash=None)
+        timed.append(time.monotonic() - t)
+    assert timed[0] < 0.5

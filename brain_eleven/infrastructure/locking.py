@@ -26,11 +26,8 @@ def file_lock(
     acquired = False
     deadline = time.monotonic() + timeout
     try:
-        if os.name == "nt":
-            handle.seek(0, os.SEEK_END)
-            if handle.tell() == 0:
-                handle.write(b" ")
-                handle.flush()
+        # The byte is locked even in an empty file. Writing it first raised PermissionError when another
+        # thread already held the lock, so a waiter gave up at once instead of waiting.
         while not acquired:
             try:
                 if os.name == "nt":

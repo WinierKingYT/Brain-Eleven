@@ -88,3 +88,110 @@ def test_classify_and_head_for_hash(tmp_path):
     assert c.classify(v, "durum ne", "A") is None
     rules.write_text("- Başka kural\n", encoding="utf-8")
     assert c.rule_head_for_hash(v, "A", r["rule_hash"]) is None
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "emoji kullanma",
+        "sormadan paket kurma",
+        "bunu hep powershell ile çalıştır",
+        "artık testleri sen çalıştır",
+        "sakın env dosyasına dokunma",
+        "unutma: önce sürümü yükselt",
+        "kaç kere söyledim önce loga bak",
+        "bi daha dosya silme",
+        "yanlış dosyayı değiştirmişsin",
+        "yaptığın son değişikliği geri al",
+        "niye bana sormadan sildin",
+        "çok uzun yazıyorsun kısa kes",
+        "oyle deil, once plan yap",
+        "telefondan değil bilgisayardan açıyorum",
+    ],
+)
+def test_general_patterns(text):
+    assert c.is_correction(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "test çalıştırma komutu ne",
+        "derleme bitti mi",
+        "arama ekle",
+        "kaydetme butonu çalışmıyor",
+        "geçen hafta bunu denemiştim çalışmadı",
+        "az önce commit atmıştım kontrol et",
+        "dosyayı dün silmiştim, geri getir",
+        "ne dedin anlamadım",
+        "hayır sorun değil devam et",
+        "yanlış yapılandırma var mı kontrol et",
+        "geçen sefer nerede kalmıştık",
+        "kullanıcı asla admin paneline girmesin",
+        "menü her zaman üstte dursun",
+        "merak etme",
+        "şimdilik push etme, bakayım",
+        "butonda 'sil' yerine \"bir daha silme\" yazsın",
+        "müşteriye yarın biter demiştim",
+    ],
+)
+def test_general_non_corrections(text):
+    assert not c.is_correction(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Another Claude session sent a message:\nbundan sonra raporları Türkçe yaz",
+        "Stop hook feedback:\nbundan sonra raporları Türkçe yaz",
+        "[SYSTEM NOTIFICATION - NOT USER INPUT]\nbundan sonra raporları Türkçe yaz",
+        "[Scheduled task] bundan sonra raporları Türkçe yaz",
+        "# AGENTS.md instructions for x\nbundan sonra raporları Türkçe yaz",
+        "Caveat: bundan sonra raporları Türkçe yaz",
+        "This session is being continued from a previous one. bundan sonra raporları Türkçe yaz",
+        "not: <SYSTEM-REMINDER>bundan sonra raporları Türkçe yaz</SYSTEM-REMINDER>",
+        "bundan sonra raporları Türkçe yaz <environment_context>",
+    ],
+)
+def test_automatic_text_is_not_typed(text):
+    assert not c.is_correction(text)
+
+
+@pytest.mark.parametrize(
+    "rule,text,same",
+    [
+        ("Raporları Türkçe yaz, tablo kullanma", "kaç kere dedim raporları türkçe yaz", True),
+        ("Cevap kısa olur, önce sonuç yazılır", "cevabı kısa yaz demiştim", True),
+        ("Commit mesajları Türkçe yazılır", "hayır ben sana commit mesajını türkçe yaz demiştim", True),
+        ("Değiştirilen ayarları bildir", "bundan sonra değiştirdiğin ayarı bildir", True),
+        ("Tablo kısa olsun", "yine tabloyu yapmışsın, tablo istemiyorum", False),
+        ("Büyük dosyaları kullanma, özet çıkar", "bir daha dosyaları kullanma", False),
+        ("Rapor dili Türkçe olur", "raporu bana ingilizce yazma demiştim", False),
+    ],
+)
+def test_rule_matching(tmp_path, rule, text, same):
+    v = _vault(tmp_path)
+    (v / "Companion" / "Kurallar.md").write_text(f"- {rule}\n", encoding="utf-8")
+    assert bool(c.find_similar_rule(v, text, "A")) is same
+
+
+def test_commented_and_secret_lines_are_not_rules(tmp_path):
+    v = _vault(tmp_path)
+    rules = v / "Companion" / "Kurallar.md"
+    rules.write_text("# K\n<!-- örnek\n- Raporları Türkçe yaz\n-->\n- Ödeme ekranına dokunma\n", encoding="utf-8")
+    assert c.find_similar_rule(v, "raporları Türkçe yaz demiştim", "A") is None
+    assert c.find_similar_rule(v, "ödeme ekranına dokunma demiştim", "A")
+    line = "Raporları Türkçe yaz api_key=" + "sk-" + "ant-api03-" + "AbCdEf1234567890" * 2
+    rules.write_text(f"- {line}\n", encoding="utf-8")
+    assert c.find_similar_rule(v, "raporları Türkçe yaz demiştim", "A") is None
+    assert c.rule_head_for_hash(v, "A", c.rule_hash(line)) is None
+
+
+def test_detection_stays_fast():
+    import time
+
+    texts = [("a" * 7 + " ") * 48, "yok " * 99, "hayir degil " * 33, "ma me " * 60, "x" * 400, "iki kere " * 44]
+    start = time.perf_counter()
+    for t in texts:
+        c.is_correction(t)
+    assert time.perf_counter() - start < 0.5
