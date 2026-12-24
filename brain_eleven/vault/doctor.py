@@ -371,6 +371,21 @@ def doctor(
             f"Oversized companion file(s) ({', '.join(oversized_companion)}); run `python -m brain_eleven --vault \"{vault_root}\" companion-compact`."
         )
 
+    root_cards: list[dict[str, str]] = []
+    if vault_root.is_dir():
+        from .writer import root_card_name
+
+        for child in sorted(vault_root.iterdir(), key=lambda p: p.name.casefold()):
+            if child.is_file() and root_card_name(child.name):
+                root_cards.append(
+                    {"path": child.name, "should_be": f"Projeler/<proje>/{child.name} ya da Companion/{child.name}"}
+                )
+    for item in root_cards:
+        advice.append(
+            f"Kasa kökünde devir kartı var: {item['path']}. Yeri {item['should_be']}; "
+            "kök kart yeni oturumlarda okunmaz. İçeriği doğru yere kendin taşı (otomatik taşınmaz, silinmez)."
+        )
+
     # Claude hooks & skills check
     manifest = _read_json_safe(state_dir / "installation.json", {"clients": {}})
     if not isinstance(manifest, dict):
@@ -510,6 +525,7 @@ def doctor(
         "python": {"version": sys.version.split()[0], "executable": sys.executable},
         "vault": {"path": str(vault_root), "valid": vault_ok, "exists": folder_found, "missing_dirs": missing_dirs},
         "state_dir": str(state_dir),
+        "root_cards": root_cards,
         "index": {
             "ok": index_ok,
             "notes_total": index_total,
@@ -640,6 +656,11 @@ def format_doctor_summary(result: dict[str, Any]) -> str:
     if data.get("line"):
         lines.append(f"Ölçüm verisi: {data['line']}")
 
+    for card in result.get("root_cards") or []:
+        lines.append(
+            f"Uyarı: kasa kökünde devir kartı var ({card.get('path')}); yeri {card.get('should_be')}. Taşınmadı, silinmedi."
+        )
+
     steps: list[str] = []
     if (result.get("vault") or {}).get("exists") is False:
         steps.append(
@@ -670,7 +691,7 @@ def format_doctor_summary(result: dict[str, Any]) -> str:
             f"bittiyse: {base} project arsivle {_quote(root)}"
         )
 
-    owner_markers = ("install", "init-vault", "/hooks", "Last hook", "ollama pull", "index sync failed", "Proje klasörü bulunamadı")
+    owner_markers = ("install", "init-vault", "/hooks", "Last hook", "ollama pull", "index sync failed", "Proje klasörü bulunamadı", "Kasa kökünde devir kartı")
     upkeep = [a for a in (result.get("advice") or []) if not any(m in a for m in owner_markers)]
 
     if steps:

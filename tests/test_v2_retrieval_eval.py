@@ -148,6 +148,44 @@ def test_g18_fixture_gate_and_contract_and_recall_probe(capsys):
     assert probe_out["mode"] == "bootstrap"
 
 
+def test_no_answer_set_file_shape():
+    path = retrieval_eval.DEFAULT_NO_ANSWER_CASES
+    cases = json.loads(path.read_text(encoding="utf-8"))["cases"]
+    assert len(cases) >= 60
+    assert all(c["silent"] is True and c["category"] for c in cases)
+    assert len({c["id"] for c in cases}) == len(cases)
+    dev = sum(1 for c in cases if c["split"] == "dev")
+    holdout = sum(1 for c in cases if c["split"] == "holdout")
+    assert dev + holdout == len(cases) and abs(dev - holdout) <= 1
+    assert {"gunluk_soru", "ajan_komutu", "konuya_yakin"} <= {c["category"] for c in cases}
+
+
+def test_no_answer_set_reports_noise_and_leaves_other_sets_alone(capsys):
+    capsys.readouterr()
+    assert main(["eval-retrieval", "--set", "no_answer", "--json"]) == 0
+    out = json.loads(capsys.readouterr().out)
+    na = out["sets"]["no_answer"]
+    total = len(json.loads(retrieval_eval.DEFAULT_NO_ANSWER_CASES.read_text(encoding="utf-8"))["cases"])
+    for door in ("hook", "context"):
+        m = na[door]
+        assert m["cases_total"] == total
+        assert 0 <= m["noisy"] <= total
+        assert m["noise_rate"] == round(m["noisy"] / total, 4)
+        assert set(m["by_split"]) == {"dev", "holdout"}
+        assert sum(s["cases_total"] for s in m["by_split"].values()) == total
+    text = retrieval_eval.format_retrieval_eval_text(out)
+    assert "noise=" in text and "[dev]" in text and "[holdout]" in text
+
+    # existing sets keep their structure; no_answer does not leak into them
+    assert main(["eval-retrieval", "--set", "both", "--json"]) == 0
+    both = json.loads(capsys.readouterr().out)
+    assert set(both["sets"]) == {"fixture", "hard"}
+    assert set(both["sets"]["fixture"]) == {"vault", "context", "hook", "pack"}
+    assert set(both["sets"]["hard"]) == {
+        "vault", "gated", "context", "hook", "pack", "by_category", "by_split"
+    }
+
+
 def test_g26_hard_set_loads_per_category_and_gate_ignores_hard(tmp_path, capsys):
     # TUNING RULE (G28): Synonyms (G29), hook floors, and ranking parameters may ONLY be
     # tuned by inspecting 'dev'. The 'holdout' split is frozen and reported only.

@@ -35,6 +35,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_FIXTURE_VAULT = REPO_ROOT / "evals" / "retrieval" / "fixture_vault"
 DEFAULT_FIXTURE_CASES = REPO_ROOT / "evals" / "retrieval" / "fixture_cases.json"
 DEFAULT_HARD_CASES = REPO_ROOT / "evals" / "retrieval" / "fixture_hard_cases.json"
+DEFAULT_NO_ANSWER_CASES = REPO_ROOT / "evals" / "retrieval" / "fixture_no_answer_cases.json"
 DEFAULT_BASELINE_PATH = REPO_ROOT / "evals" / "retrieval" / "baseline.json"
 OWNER_EXAM_REL_PATH = "Bilgi/Sınav/Hafıza-Sınavı.md"
 
@@ -534,6 +535,34 @@ def _summarize_by_split(eval_res: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+def _noise_stats(cases: list[dict[str, Any]]) -> dict[str, Any]:
+    n = len(cases)
+    noisy = sum(1 for c in cases if not c.get("clean_silent"))
+    return {"cases_total": n, "noisy": noisy, "noise_rate": round(noisy / n, 4) if n else 0.0}
+
+
+def evaluate_no_answer_cases(vault: str | Path, cases: list[dict[str, Any]]) -> dict[str, Any]:
+    """Noise rate (messages that got a note / all messages) for hook and context on silent cases."""
+    vault_root = validate_vault_root(vault)
+    sync_vault(vault_root)
+    scope_map = _load_note_scope_map(vault_root)
+    out: dict[str, Any] = {"vault": str(vault_root)}
+    for door in ("hook", "context"):
+        res = _evaluate_door(vault_root, cases, door=door, scope_map=scope_map, stale_count=0)
+        per_case = res["cases"]
+        entry = _noise_stats(per_case)
+        entry["by_split"] = {
+            sp: _noise_stats([c for c in per_case if c.get("split") == sp])
+            for sp in sorted({str(c.get("split")) for c in per_case if c.get("split")})
+        }
+        entry["by_category"] = {
+            cat: _noise_stats([c for c in per_case if c.get("category") == cat])
+            for cat in sorted({str(c.get("category")) for c in per_case if c.get("category")})
+        }
+        out[door] = entry
+    return out
+
+
 def _history_path(state_vault: Path) -> Path:
     return state_dir_for_vault(state_vault) / "evals" / "retrieval-history.jsonl"
 
@@ -599,8 +628,10 @@ def run_retrieval_eval(
     embed_config: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Run G18 retrieval exam on ``fixture``, ``hard``, ``vault``, or ``both`` sets."""
-    if case_set not in {"fixture", "hard", "vault", "both", "standard"}:
-        raise ValueError("eval-retrieval --set must be 'fixture', 'hard', 'vault', 'both', or 'standard'")
+    if case_set not in {"fixture", "hard", "vault", "both", "standard", "no_answer"}:
+        raise ValueError(
+            "eval-retrieval --set must be 'fixture', 'hard', 'vault', 'both', 'standard', or 'no_answer'"
+        )
     if compare is not None and compare != "last":
         raise ValueError("eval-retrieval --compare currently supports only 'last'")
 
@@ -651,6 +682,15 @@ def run_retrieval_eval(
         }
         if state_target is None:
             state_target = f_vault
+
+    if case_set == "no_answer":
+        na_path = Path(DEFAULT_NO_ANSWER_CASES)
+        if not f_vault.is_dir() or not na_path.is_file():
+            raise FileNotFoundError("Fixture vault or fixture_no_answer_cases.json not found")
+        raw_na = json.loads(na_path.read_text(encoding="utf-8-sig"))
+        na_cases = raw_na["cases"] if isinstance(raw_na, dict) else raw_na
+        sets_out["no_answer"] = evaluate_no_answer_cases(f_vault, na_cases)
+        state_target = f_vault
 
     if case_set == "standard":
         from brain_eleven.runtime.standard_eval import run_standard_eval
@@ -756,6 +796,14 @@ def format_retrieval_eval_text(result: dict[str, Any]) -> str:
             from brain_eleven.runtime.standard_eval import format_standard_eval_text
 
             lines.extend(format_standard_eval_text(sdata))
+            continue
+        if sname == "no_answer":
+            lines.append(f"\n[no_answer] (not gated) {sdata.get('vault')}")
+            for door in ("hook", "context"):
+                m = sdata.get(door) or {}
+                lines.append(f"  {door:7s}: noise={m.get('noise_rate')} ({m.get('noisy')}/{m.get('cases_total')})")
+                for sp, s in (m.get("by_split") or {}).items():
+                    lines.append(f"    [{sp}] noise={s.get('noise_rate')} ({s.get('noisy')}/{s.get('cases_total')})")
             continue
         tag = " (not gated)" if sname == "hard" else ""
         lines.append(f"\n[{sname}]{tag} {sdata.get('vault')}")

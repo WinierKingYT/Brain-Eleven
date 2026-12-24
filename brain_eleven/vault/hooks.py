@@ -31,7 +31,8 @@ from .compact import _split_sections, companion_compact
 from .frontmatter import decode_note_bytes, parse_note, read_note_text, soz_suffix
 from .index import HOOK_SYNC_INTERVAL_S, build_match_excerpt, index_db_path, search_notes, sync_vault, sync_vault_if_needed
 from .paths import is_safe_vault_file, is_v2_vault, state_dir_for_vault, validate_vault_root
-from .search_text import meaningful_tokens, normalize_turkish
+from .search_text import meaningful_tokens, normalize_turkish, token_matches, tokenize
+from .temporal import TemporalSpan, note_date, parse_temporal, strip_temporal_tokens
 from .standard_usage import record_usage, rule_file_slug, standard_slug_from_rel
 from .standards import essence_from_body, is_ambiguous_match, matching_standards, standard_list
 from .tasks import list_tasks
@@ -40,6 +41,34 @@ MAX_SESSION_START_CHARS = 9500
 MAX_PROMPT_CHARS = 3500
 # Minimum keyword score for a UserPromptSubmit hit (scale depends on index.TERM_SCORING).
 HOOK_MIN_SCORE = 1.2
+# The score above is idf-based and drifts with vault size; this gate looks only at the prompt and the one note (values measured).
+# Cubes make weak prefix matches count less; sqrt(n) lets a long prompt pass without matching in proportion.
+HOOK_MIN_GATE_SCORE = 0.78
+HOOK_TITLE_WEIGHT = 0.5
+HOOK_MIN_MATCHED = 2
+# A top hit far ahead of the runner-up needs less coverage: a ratio within one search barely moves with vault size.
+HOOK_LEAD_RATIO = 2.0
+HOOK_LEAD_MIN_GATE_SCORE = 0.60
+# For "what did we do yesterday" the note's date is the evidence, not shared words.
+_DATED_NOTE_TYPES = frozenset({"receipt", "session_card"})
+# Consonant harmony: "-tik" follows a voiceless consonant, "-dik" a vowel or voiced one ("artik", "pratik" are not verbs).
+_PAST_WE_VERB = re.compile(r".(?:[pctkfhs]t|[aeioubdgjlmnrvyz]d)[iu]k$")
+# Nouns and adjectives that fit the harmony anyway.
+_NOT_PAST_WE = frozenset(
+    "plastik fantastik elastik mistik taktik optik periyodik melodik metodik sporadik lojistik istatistik "
+    "akustik turistik artistik sofistik balistik domestik sadik findik sandik lastik jimnastik beklenmedik tanidik "
+    "duduk karakteristik didaktik realistik haptik antarktik".split()
+)
+# Work-report words ("what was done", "summarise") that also ask for past work; a closed list, not any past verb.
+_WORK_REPORT_WORD = re.compile(r"(?:yaptim|yaptiklar\w*|yapildi|yapilan(?:lar\w*)?|bitti|bitirdim|ozet(?:i|ini|le|ler|leyin)?)$")
+_GATE_SUFFIX = re.compile(r"(?<=\w)['’]\w+")
+_GATE_QUESTION_WORDS = frozenset(
+    "kac kaci kacinci kacta kaca neydi nedir neler neyi nerde nereden nasildi hangisi kimin kimdi misin misiniz "
+    "miyim miyiz midir musun muyum muydu miydi ettik etti yaptik yaptim hale getir geri tamam devam oner "
+    "ilgili hakkinda".split()
+)
+# Narrative past/future verbs ("konusmustuk", "yapacaktim") describe the question, not the note.
+_GATE_NARRATIVE = re.compile(r"(m[iu]st[iu]|[ae]cakt[iu]|[ae]cekt[iu])(m|k|n|niz|nuz|ler|lar)?$")
 # B15: SessionStart/SubagentStart find model cards through the index instead of reading every note.
 MODEL_CARDS_FROM_INDEX = True
 MAX_SUBAGENT_CHARS = 2500
@@ -1236,6 +1265,68 @@ def _build_session_start_response(vault_root: Path, payload: dict[str, Any], *, 
 PROMPT_EDGE_CHARS = 2000
 
 
+def prompt_gate_terms(prompt: str) -> list[str]:
+    """Prompt words the relevance gate counts: no apostrophe suffixes, no question/narration words."""
+    words = meaningful_tokens(_GATE_SUFFIX.sub("", prompt))
+    return [w for w in dict.fromkeys(words) if w not in _GATE_QUESTION_WORDS and not _GATE_NARRATIVE.search(w)]
+
+
+def has_clear_lead(hits: list[dict[str, Any]]) -> bool:
+    """True when the first search hit is the only one or scores at least twice the second."""
+    return len(hits) == 1 or (len(hits) > 1 and hits[0]["score"] >= HOOK_LEAD_RATIO * hits[1]["score"])
+
+
+def past_work_span(prompt: str, span: TemporalSpan | None) -> TemporalSpan | None:
+    """*span* only when the prompt asks what was done then; a bare time phrase ("this weekend") does not."""
+    if span is None:
+        return None
+    if span.kind == "last_session" or any(
+        _WORK_REPORT_WORD.match(w) or (w not in _NOT_PAST_WE and _PAST_WE_VERB.search(w)) for w in tokenize(prompt)
+    ):
+        return span
+    return None
+
+
+def is_dated_evidence(hit: dict[str, Any], span: TemporalSpan | None) -> bool:
+    """True for a receipt or session card from the asked period."""
+    if span is None or str(hit.get("note_type") or "").lower() not in _DATED_NOTE_TYPES:
+        return False
+    return span.kind == "last_session" or span.contains(note_date(hit["rel_path"], None))
+
+
+def passes_prompt_gate(
+    variants: list[list[str]], title: str, body: str, rel_path: str = "", *, clear_lead: bool = False
+) -> bool:
+    """True when the note covers enough of the prompt; *variants* holds each counted word with its synonyms."""
+    if not variants:
+        return False
+
+    def _index(text: str) -> tuple[set[str], dict[str, list[str]]]:
+        # Every partial token_matches needs the same first 3 letters, so bucket by them.
+        words = set(tokenize(text))
+        stems: dict[str, list[str]] = {}
+        for word in words:
+            stems.setdefault(word[:3], []).append(word)
+        return words, stems
+
+    def _best(group: list[str], index: tuple[set[str], dict[str, list[str]]]) -> float:
+        words, stems = index
+        if any(q in words for q in group):
+            return 1.0
+        return max((token_matches(q, w) for q in group for w in stems.get(q[:3], ())), default=0.0)
+
+    path_words = rel_path.replace("/", " ").replace("-", " ")
+    title_index, note_index = _index(f"{title}\n{path_words}"), _index(f"{title}\n{body}\n{path_words}")
+    found = [_best(group, note_index) for group in variants]
+    if len(variants) == 1:
+        return found[0] == 1.0
+    total = sum(g**3 for g in found) + HOOK_TITLE_WEIGHT * sum(_best(group, title_index) ** 3 for group in variants)
+    score = total / len(variants) ** 0.5
+    if clear_lead and score >= HOOK_LEAD_MIN_GATE_SCORE:
+        return True
+    return sum(g > 0 for g in found) >= HOOK_MIN_MATCHED and score >= HOOK_MIN_GATE_SCORE
+
+
 def handle_user_prompt(vault: str | Path, payload: dict[str, Any], *, client: str = "claude") -> dict[str, Any]:
     """Inject relevant, non-duplicate vault excerpts for the user's prompt."""
     prompt = payload.get("prompt")
@@ -1272,6 +1363,7 @@ def handle_user_prompt(vault: str | Path, payload: dict[str, Any], *, client: st
         auto_sync=False,
         vector_timeout=EMBED_HOOK_TIMEOUT_S,
         vector_min_sim=HOOK_VECTOR_MIN_SIM,
+        mark_vector_hits=True,
     )
     # B3: essence of a standard the prompt names strongly (tags/domain/title), once per session.
     std_text = ""
@@ -1293,12 +1385,25 @@ def handle_user_prompt(vault: str | Path, payload: dict[str, Any], *, client: st
 
     weighted_m, _ = expand_query_tokens(m_tokens, vault=vault_root)
     excerpt_tokens = [tok for tok, _, _ in weighted_m] if weighted_m else m_tokens
+    span = parse_temporal(prompt)
+    gate_terms = strip_temporal_tokens(prompt_gate_terms(prompt), span)
+    asked_span = past_work_span(prompt, span)
+    lead_path = hits[0]["rel_path"] if has_clear_lead(hits) else None
+    _, synonyms_of = expand_query_tokens(gate_terms, vault=vault_root)
+    gate_variants = [[term, *synonyms_of.get(term, [])] for term in gate_terms]
     for hit in hits:
         if len(blocks) >= 3:
             break
         rel_path = hit["rel_path"]
         sha = hit["sha256"]
         if injected.get(rel_path) == sha:
+            continue
+        # A hit above the vector similarity floor stands on that evidence, with or without shared words.
+        if not (
+            hit.get("vector_hit")
+            or is_dated_evidence(hit, asked_span)
+            or passes_prompt_gate(gate_variants, hit["title"], hit["body"], rel_path, clear_lead=rel_path == lead_path)
+        ):
             continue
         excerpt = build_match_excerpt(hit["body"], excerpt_tokens, max_chars=700)
         if not excerpt:

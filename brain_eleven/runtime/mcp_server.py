@@ -30,7 +30,7 @@ from brain_eleven.vault import (
 )
 from brain_eleven.vault.frontmatter import SOZ_LABELS
 from brain_eleven.vault.index import _norm_rel_fold, closest_notes, note_summaries
-from brain_eleven.vault.writer import NoteNotFoundError
+from brain_eleven.vault.writer import NoteNotFoundError, check_not_root_card
 from brain_eleven.vault.paths import resolve_vault_note, validate_vault_root
 from brain_eleven.vault.search_text import normalize_turkish
 from brain_eleven.vault.standard_usage import record_usage, standard_slug_from_rel, usage_source
@@ -600,6 +600,7 @@ class BrainMcpServer:
 
                     fm, content = parse_note(content)
                 fm = {**fm, **extra}
+            check_not_root_card(resolve_vault_note(self.vault_root, str(args.get("path") or ""))[1])
             clean_rel = self._assert_path_in_scope(str(args.get("path") or ""), frontmatter=fm)
             res = note_create(
                 self.vault_root,
@@ -621,6 +622,7 @@ class BrainMcpServer:
             return self._show_kept(res)
 
         if name == "brain_note_edit":
+            check_not_root_card(resolve_vault_note(self.vault_root, str(args.get("path") or ""))[1])
             clean_rel = self._assert_path_in_scope(str(args.get("path") or ""))
             if not self.allow_all_projects:
                 cur = note_read(self.vault_root, clean_rel)
