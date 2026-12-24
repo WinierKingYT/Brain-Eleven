@@ -23,6 +23,7 @@ from brain_eleven.runtime.secret_check import contains_secret
 
 from .frontmatter import SOZ_DECISION, SOZ_LABELS, note_soz, parse_note, read_note_text, relation_links, resolve_trace_id, soz_section_line, validate_description, validate_soz
 from .paths import is_safe_vault_file, state_dir_for_vault, validate_vault_root
+from .receipt_hint import PLACEHOLDER, build_hint
 from .search_text import normalize_turkish
 from .writer import (
     NoteConflictError,
@@ -313,6 +314,9 @@ def write_receipt(
         out["trace_id"] = clean_trace_id
     if daily_status == "skipped":
         out["daily_note"] = "skipped"
+    hint = build_hint(clean_summary, project=clean_project, receipt_path=res["path"])
+    if hint:
+        out["learn_hint"] = hint
     return out
 
 
@@ -383,7 +387,7 @@ def write_learning(
     base_dir = f"Bilgi/{clean_domain}" if clean_domain else "Bilgi/Kavramlar"
     clean_title = (title or "").strip()
     clean_content = (content or "").strip()
-    if not clean_title or not clean_content:
+    if not clean_title or not clean_content or clean_content == PLACEHOLDER:
         raise ValueError("Learning title and content are required")
     validate_note_content_safe(clean_title)
     validate_note_content_safe(clean_content)

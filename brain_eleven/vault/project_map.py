@@ -15,6 +15,7 @@ MAP_START = "<!-- b11-map:start -->"
 MAP_END = "<!-- b11-map:end -->"
 MAP_MAX_PER_SECTION = 30
 MAP_TOP_LINKED = 10
+MAP_RECENT_RECEIPTS = 5
 
 _SECTION_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("Kararlar", ("decision",)),
@@ -59,13 +60,35 @@ def _render_map_block(
         for t in types:
             type_to_section[t] = sec_name
 
+    receipts: list[Any] = []
     for row in notes_rows:
         nt = str(row["note_type"] or "").strip().lower()
+        if nt == "receipt":
+            receipts.append(row)
+            continue
         sec = type_to_section.get(nt, "Diğer Notlar")
         buckets[sec].append(row)
 
     lines: list[str] = [MAP_START]
     has_content = False
+
+    def _emit_section(sec_name: str) -> None:
+        nonlocal has_content
+        items = buckets[sec_name]
+        if not items:
+            return
+        has_content = True
+        items_sorted = sorted(items, key=lambda r: r["rel_path"])
+        items_sorted.sort(key=lambda r: str(r["updated_at"] or ""), reverse=True)
+        lines.extend([f"## {sec_name}", ""])
+        for row in items_sorted[:MAP_MAX_PER_SECTION]:
+            lines.append(_format_note_item(row))
+        if len(items_sorted) > MAP_MAX_PER_SECTION:
+            lines.append(f"- *(+{len(items_sorted) - MAP_MAX_PER_SECTION} not daha)*")
+        lines.append("")
+
+    for sec_name in ("Kararlar", "Öğrenimler"):
+        _emit_section(sec_name)
 
     if top_linked:
         has_content = True
@@ -76,18 +99,19 @@ def _render_map_block(
             lines.append(f"- [[{target}|{safe_title}]] — {cnt} bağlantı")
         lines.append("")
 
-    for sec_name in (*[s for s, _ in _SECTION_GROUPS], "Diğer Notlar"):
-        items = buckets[sec_name]
-        if not items:
-            continue
+    for sec_name in [s for s, _ in _SECTION_GROUPS if s not in ("Kararlar", "Öğrenimler")]:
+        _emit_section(sec_name)
+    _emit_section("Diğer Notlar")
+
+    if receipts:
         has_content = True
-        items_sorted = sorted(items, key=lambda r: r["rel_path"])
-        items_sorted.sort(key=lambda r: str(r["updated_at"] or ""), reverse=True)
-        lines.extend([f"## {sec_name}", ""])
-        for row in items_sorted[:MAP_MAX_PER_SECTION]:
+        recent = sorted(receipts, key=lambda r: r["rel_path"])
+        recent.sort(key=lambda r: str(r["updated_at"] or ""), reverse=True)
+        lines.extend(["## Son İş Kayıtları", ""])
+        for row in recent[:MAP_RECENT_RECEIPTS]:
             lines.append(_format_note_item(row))
-        if len(items_sorted) > MAP_MAX_PER_SECTION:
-            lines.append(f"- *(+{len(items_sorted) - MAP_MAX_PER_SECTION} not daha)*")
+        if len(recent) > MAP_RECENT_RECEIPTS:
+            lines.append(f"- *(+{len(recent) - MAP_RECENT_RECEIPTS} kayıt daha)*")
         lines.append("")
 
     if not has_content:
@@ -123,6 +147,7 @@ def generate_project_map(vault: str | Path, project: str) -> dict[str, Any]:
 
         title_by_rel: dict[str, str] = {}
         proj_paths: set[str] = set()
+        receipt_paths: set[str] = set()
         for row in all_rows:
             rel = row["rel_path"]
             rel_fold = _norm_rel_fold(rel)
@@ -133,6 +158,8 @@ def generate_project_map(vault: str | Path, project: str) -> dict[str, Any]:
             if in_proj:
                 proj_rows.append(row)
                 proj_paths.add(rel)
+                if str(row["note_type"] or "").strip().lower() == "receipt":
+                    receipt_paths.add(rel)
                 title_by_rel[rel] = row["title"]
 
         if proj_paths:
@@ -150,7 +177,7 @@ def generate_project_map(vault: str | Path, project: str) -> dict[str, Any]:
             ).fetchall()
             for pr in raw_pairs:
                 t_rel = pr["target_rel"]
-                if t_rel not in proj_paths:
+                if t_rel not in proj_paths or t_rel in receipt_paths:
                     continue
                 src_fold = _norm_rel_fold(pr["src_rel"])
                 if src_fold.startswith(("günlük/", "arşiv/")) or src_fold == map_fold:
