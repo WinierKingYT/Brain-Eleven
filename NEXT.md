@@ -13,22 +13,22 @@ geçemez (`tests/test_v2_status_file.py`): biten işin ayrıntısı PR'da ve
 - Gerçek kasa yolu (`~/.brain-eleven/vault.json`): Görev 6-7 ağırlıkları gerçek veriyle yeniden ölçülecek.
 - Kasada birkaç hafta veri birikince ilk `dream prepare` / `beyin-toparla` (B8).
 - `.secrets.baseline` (detect-secrets) artık olmayan v1 dosyalarını listeliyor ve hiçbir iş akışı kullanmıyor: yerelde pre-commit ile kullanıyorsan `detect-secrets scan > .secrets.baseline` ile yenile, kullanmıyorsan sil. Depoda gerçek gizli anahtar bulunmadı (yalnız testlerdeki sahte örnekler).
-- GitHub Release yayını: depo herkese açık olduğu için yayın senin onayını bekliyor. Hiç etiket atılmadı (son etiket `v2.0.0`). `v2` şimdi 2.8.0'da (`CHANGELOG.md`); 2.1.0–2.7.1 bölümleri de yerinde. "Yayınla" dersen `v2.8.0` etiketi atılır, `release.yml` testleri çalıştırıp arşivi ve SHA256 özetini yayınlar (istersen önceki sürümler de kendi commit'lerine).
+- GitHub Release yayını: depo herkese açık olduğu için yayın senin onayını bekliyor. Hiç etiket atılmadı (son etiket `v2.0.0`). `v2` şimdi 2.9.0'da (`CHANGELOG.md`); 2.1.0–2.8.0 bölümleri de yerinde. "Yayınla" dersen `v2.9.0` etiketi atılır, `release.yml` testleri çalıştırıp arşivi ve SHA256 özetini yayınlar (istersen önceki sürümler de kendi commit'lerine).
 - Gerçek ölçüm sürümü (arama ayarlarını gerçek notlarla yeniden ölçmek; eski planda 2.4.0, numarası başlarken verilir) senin 1-2 haftalık kullanımını bekliyor: `rapor --ozet` çıktısındaki "Ölçüm verisi" satırı "yeterli" deyince başlanır (50 gerçek not ve 20 gerçek soru, tahmin). Vektör ölçümü için `ollama pull bge-m3` de gerekli.
 - G4/G11 sürümü (eski planda 2.5.0; G4/G11 gerçek ajanla, en fazla 60 çalıştırma) AI Asset Studio G7 sonucunu bekliyor.
 - Birleşmiş PR dallarını silmek: otomatik mod engelledi; "dalları sil" dersen yalnız birleşmiş dallar silinir (arşiv dalları ve açık PR'lar kalır).
 - GitHub varsayılan dalı hâlâ eski v1.5 (`master`): Settings → Default branch → `v2`. Depoyu açan ya da düz `git clone` yapan eski sürümü görüyor.
 
-## Şu an (2026-12-22)
+## Şu an (2026-12-24)
 
+- **Sürüm 2.9.0:** `soz` alanı (Eleven'ın kararı, Eleven'ın fikri, ajanın çıkarımı); Eleven'ın kararını ajan notu aramadan kaldıramaz. Eski notlar etiketlenmedi.
 - **Sürüm 2.8.0:** not geçmişi, `note-delete`, `note-history`, `note-restore` ve MCP karşılıkları. Saklama süreleri (20 sürüm, 180 gün) tahmin.
 - **Sürüm 2.7.1:** gizli anahtar filtresi (eksik biçimler eklendi, `task-...` gibi not adları artık reddedilmiyor), büyük mesajda kapanan hook, yeni kasada yanlış toparlama hatırlatması, bu dosyanın kısaltılması.
 - **Amaç sayfası ([AMAC.md](AMAC.md)):** projenin neden var olduğu, başarı ölçüsü ve sınırları; her işten önce okunur (PR #222).
 
 ## Sırada
 
-- **2.9.0 — "kimin sözü" alanı:** Eleven'ın kararı, Eleven'ın fikri, ajanın çıkarımı.
-- Sonrası gerçek kullanım verisine göre seçilir (AMAC.md, "Kendi kendine gelişme").
+- Sıradaki sürüm gerçek kullanım verisine göre seçilir (AMAC.md, "Kendi kendine gelişme").
 
 ## Denenip alınmayanlar
 

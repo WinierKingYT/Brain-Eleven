@@ -27,7 +27,8 @@ Son ikisi henüz ölçülmüyor. Test, PR ya da özellik sayısı başarı ölç
    değişiklikleri `note-restore` ile geri alınır (2.8.0); Obsidian'da elle yapılanlar kaydedilmez.*
 2. **Kimin sözü olduğu belli olsun.** Not, Eleven'ın kararı mı, Eleven'ın fikri mi, yoksa ajanın
    çıkarımı mı, bunu söyler. Notu ajanın yazması bunu değiştirmez. Çelişkide Eleven'ın kararı geçerlidir;
-   fikir iş emri değildir. *Bugünkü durum: bunun için ortak bir alan yok; not metninde yazılır.*
+   fikir iş emri değildir. *Bugünkü durum: notun `soz` alanı bunu
+   söyler (2.9.0); eski notlarda ve alan yazılmayan notlarda belirtilmemiştir.*
 3. **Açık, gizli denmedikçe.** Notlar ajanlara açıktır. Eleven'ın "gizli kalsın" dediği not
    `visibility: private` olur.
 

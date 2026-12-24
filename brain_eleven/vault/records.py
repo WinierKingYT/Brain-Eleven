@@ -21,7 +21,7 @@ import unicodedata
 from brain_eleven.runtime.capture_safety import contains_any_secret
 from brain_eleven.runtime.secret_check import contains_secret
 
-from .frontmatter import parse_note, read_note_text, relation_links, resolve_trace_id, validate_description
+from .frontmatter import parse_note, read_note_text, note_soz, relation_links, resolve_trace_id, soz_section_line, validate_description, validate_soz
 from .paths import is_safe_vault_file, state_dir_for_vault, validate_vault_root
 from .search_text import normalize_turkish
 from .writer import (
@@ -357,6 +357,7 @@ def write_learning(
     description: str = "",
     yerine: list[str] | str | None = None,
     dayanir: list[str] | str | None = None,
+    soz: str = "",
 ) -> dict[str, Any]:
     """Record an immature learning note under ``Bilgi/Kavramlar/`` (or ``Bilgi/<domain>/``).
 
@@ -368,6 +369,7 @@ def write_learning(
     if clean_desc:
         validate_note_content_safe(clean_desc)
     clean_domain = _clean_domain(domain, vault_root)
+    clean_soz = validate_soz(soz)
     clean_review = (review_at or "").strip()
     if clean_domain and not (source or "").strip():
         raise ValueError("--source is required when --domain is given")
@@ -416,6 +418,9 @@ def write_learning(
             section = f"## Öğrenim ({now_iso[:10]})\n\n{clean_content}\n"
             if source:
                 section += f"\n- Kaynak: {source}\n"
+            soz_line = soz_section_line(note_soz(current["frontmatter"]), clean_soz)
+            if soz_line:
+                section += f"\n{soz_line}\n"
             updates: dict[str, Any] = {"updated_at": now_iso, "scope": target_scope}
             if clean_review:
                 updates["review_at"] = clean_review
@@ -489,6 +494,8 @@ def write_learning(
                 fm["trace_id"] = clean_trace_id
             if clean_desc:
                 fm["description"] = clean_desc
+            if clean_soz:
+                fm["soz"] = clean_soz
             if relation_links(yerine):
                 fm["yerine"] = relation_links(yerine)
             if relation_links(dayanir):
@@ -521,8 +528,9 @@ def write_learning(
                     else "ok"
                 )
                 out_new: dict[str, Any] = {"status": "CREATED", "path": res["path"], "sha256": res["sha256"]}
-                if res.get("similar_to"):
-                    out_new["similar_to"] = res["similar_to"]
+                for key in ("similar_to", "soz_warning"):
+                    if res.get(key):
+                        out_new[key] = res[key]
                 if clean_trace_id:
                     out_new["trace_id"] = clean_trace_id
                 if daily_status == "skipped":

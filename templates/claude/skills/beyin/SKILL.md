@@ -72,6 +72,20 @@ her zaman aşağıdaki kilitli ve hash kontrollü CLI komutlarını kullan:
    - Yeni standart açmak: `standard-init "<Ad>" --domain "<Alan>" --reference "<Yol/URL>"`
    - Deneme sonucu ve fark kaydetmek: `standard-record <slug> --outcome "<sonuç>" --mode with_card --tokens <sayı> --turns <tur> --diff-note "<fark>"` (`--source "<kaynak>"`; eski bir farkın yerine geçiyorsa `--supersedes <no>`, eskisi `Denemeler.md`'ye taşınır). Aday farkı karta almak: `standard-record <slug> --promote <no>`. `standard-list --json` kartın `tools` listesini (araç yolu + tek satır açıklama) verir.
 
+## Kimin Sözü (`soz`)
+
+Karar ve bilgi notunda (`note-create`, `learn`) `--soz <değer>` yaz:
+
+- `eleven-karar`: Eleven'ın (kasanın sahibi) açıkça verdiği karar ya da onayladığı seçenek.
+- `eleven-fikir`: Eleven'ın söylediği ama karar vermediği fikir. İş emri değildir, uygulamadan önce sor.
+- `ajan`: senin çıkarımın, bulgun ya da önerin.
+
+Emin değilsen `eleven-karar` yazma. Notu senin yazman değeri değiştirmez: söz kiminse odur.
+Bağlamda not başlığının yanında görünür; çelişkide Eleven'ın kararına uy. Onun kararını
+yalnız yeni bir `eleven-karar` notu (`--yerine`) aramadan kaldırır. Fikri karara dönerse
+`note-edit --frontmatter '{"soz":"eleven-karar"}'`. Etiketi seninkinden farklı bir nota ek
+yaparken ekin sonuna `- Söz: ajanın çıkarımı` satırı koy (`learn` bunu kendisi yapar).
+
 ## Düzeltme ve Gizlilik
 
 - Notları serbestçe düzelt, birleştir, sil; eski hâli kendiliğinden saklanır.

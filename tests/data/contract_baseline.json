@@ -151,7 +151,8 @@
     "--review-at",
     "--description",
     "--yerine",
-    "--dayanir"
+    "--dayanir",
+    "--soz"
    ]
   },
   "links": {
@@ -217,7 +218,8 @@
     "--new",
     "--description",
     "--yerine",
-    "--dayanir"
+    "--dayanir",
+    "--soz"
    ]
   },
   "note-delete": {
@@ -512,6 +514,7 @@
    "content",
    "description",
    "source",
+   "soz",
    "tags",
    "title",
    "trace_id"
@@ -525,7 +528,8 @@
    "content",
    "description",
    "frontmatter",
-   "path"
+   "path",
+   "soz"
   ],
   "brain_note_delete": [
    "expected_sha256",

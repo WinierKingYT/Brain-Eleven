@@ -18,6 +18,7 @@ from brain_eleven.runtime.secret_check import contains_secret
 from brain_eleven.runtime.token_estimate import ConservativeTokenEstimator
 from brain_eleven.runtime.path_safety import replace_with_retry
 
+from .frontmatter import note_soz, soz_section_line, validate_soz
 from .index import (
     _connect,
     _ensure_schema,
@@ -743,6 +744,9 @@ def mine_prepare(
     }
 
 
+_OWNER_LINE = re.compile(r"\[Kullanıcı \d+\] ")
+
+
 def _norm_ws_fold(text: str) -> str:
     return " ".join((text or "").split()).casefold()
 
@@ -786,8 +790,13 @@ def _validate_apply_items(raw_payload: Any, job_project: str) -> list[dict[str, 
         standard = _clean_line(str(item.get("standard") or ""))
         if standard and kind != "technique":
             raise ValueError(f"Öğe #{idx}: `standard` alanı yalnız `technique` için")
+        try:
+            soz = validate_soz(item.get("soz"))
+        except ValueError as exc:
+            raise ValueError(f"Öğe #{idx} {exc}") from None
         validated.append(
             {
+                "soz": soz,
                 "kind": kind,
                 "title": title,
                 "body": body,
@@ -846,6 +855,8 @@ def mine_apply(
     else:
         extract_text = parse_transcript_jsonl(job["transcript_path"])["extract_text"]
     norm_extract = _norm_ws_fold(extract_text)
+    # Only what the owner typed can be the owner's word; one line per message in the extract.
+    owner_lines = [_norm_ws_fold(ln) for ln in extract_text.splitlines() if _OWNER_LINE.match(ln)]
 
     stamp = now if now is not None else _local_now()
     date_str = stamp.strftime("%Y-%m-%d")
@@ -857,6 +868,7 @@ def mine_apply(
     questions: list[dict[str, Any]] = []
     candidates: list[dict[str, str]] = []
     dropped: list[dict[str, str]] = []
+    soz_lowered: list[str] = []
 
     for it in items:
         if it["confidence"] == "low":
@@ -869,6 +881,11 @@ def mine_apply(
         if _has_secret(it["title"]) or _has_secret(it["body"]) or _has_secret(it["evidence"]):
             dropped.append({"title": it["title"], "reason": "secret_detected"})
             continue
+
+        soz = it["soz"]
+        if soz.startswith("eleven-") and not any(norm_ev in ln for ln in owner_lines):
+            soz = "ajan"
+            soz_lowered.append(it["title"])
 
         item_proj = it["project"]
         if it["kind"] == "question":
@@ -913,6 +930,9 @@ def mine_apply(
                 f"> Kanıt: {it['evidence']}\n"
                 f"- Maden: {miner_author} ({session_hash})\n"
             )
+            soz_line = soz_section_line(note_soz(cur["frontmatter"]), soz)
+            if soz_line:
+                ek += f"{soz_line}\n"
             note_edit(vault_root, target_rel, expected_hash=cur["sha256"], append=ek)
             updated.append(target_rel)
         else:
@@ -929,6 +949,7 @@ def mine_apply(
                 mined_from=session_hash,
                 scope="project" if item_proj else "shared",
                 log_daily=False,
+                soz=soz,
             )
             created.append(w_res["path"])
 
@@ -976,6 +997,7 @@ def mine_apply(
         "questions": questions,
         "candidates": candidates,
         "dropped": dropped,
+        "soz_lowered": soz_lowered,
         "summary": summary_text,
         "daily_note": daily_rel,
     }

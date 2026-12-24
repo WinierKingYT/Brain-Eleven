@@ -17,6 +17,17 @@ Paket kayıtlarına (PyPI vb.) yayın yapılmaz.
 
 ## [Yayınlanmadı]
 
+## [2.9.0] - 2026-12-24
+
+"Kimin sözü" alanı. `soz` yazılmamış notlarda hook çıktısı ve arama aynı; fixture, zor ve standart eval sonuçları birebir aynı.
+
+### Eklendi
+- Not alanı `soz`: `eleven-karar`, `eleven-fikir`, `ajan`. `note-create --soz`, `learn --soz` ve MCP `brain_note_create` / `brain_learn` kabul eder; tanınmayan değer reddedilir. Aramada, bağlam paketinde ve hook'ta not başlığının yanında yazar.
+- Eleven'ın kararını yalnız Eleven'ın yeni kararı aramadan kaldırır: ajan notunun `yerine` bağı, aynı başlıklı yeni not ve `dream apply` bunu yapamaz. Yazan ajan `soz_warning` ile hemen, `doctor` ile sonradan görür.
+- `learn` ve maden, etiketi farklı bir nota ek yapınca ekin altına `- Söz: ...` satırı koyar.
+- Maden: Eleven'ın sözü denen öğenin kanıtı kullanıcı mesajında geçmiyorsa not `ajan` olarak yazılır (`soz_lowered`).
+- `doctor`: karar ve ders notlarında kimin sözü sayımı (`index.soz`, `--ozet` satırı) ve tanınmayan değer uyarısı.
+
 ## [2.8.0] - 2026-12-22
 
 Not geçmişi ve geri alınabilir silme. Hook çıktı sözleşmesi aynı.

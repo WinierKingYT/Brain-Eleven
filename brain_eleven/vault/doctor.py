@@ -20,7 +20,7 @@ import unicodedata
 from brain_eleven import __version__
 from brain_eleven.projects.registry import ProjectRegistry
 
-from .frontmatter import parse_note, read_note_text
+from .frontmatter import SOZ_LABELS, note_soz, parse_note, read_note_text
 from .index import index_db_path, sync_vault
 from .paths import VAULT_DIRS, is_v2_vault, state_dir_for_vault, validate_vault_root
 from .search_text import normalize_turkish
@@ -186,6 +186,31 @@ def _standard_usage_safe(vault_root: Path) -> dict[str, Any]:
         return usage_summary(vault_root, days=7)
     except Exception:
         return {"days": 7, "events_total": 0, "standards": {}, "lines": []}
+
+
+_SOZ_TYPES = ("decision", "learning")
+
+
+def _count_soz(db_path: Path) -> dict[str, Any]:
+    """2.9.0: whose word the live decision/learning notes are, and notes whose ``soz`` is not a known value."""
+    counts = {**dict.fromkeys(SOZ_LABELS, 0), "belirtilmedi": 0}
+    invalid: list[str] = []
+    try:
+        with closing(sqlite3.connect(str(db_path))) as conn:
+            for rel, note_type, validity, fm_json in conn.execute(
+                "SELECT rel_path, note_type, validity, frontmatter_json FROM notes ORDER BY rel_path"
+            ):
+                if str(validity or "").lower() == "rejected":
+                    continue
+                fm = json.loads(fm_json or "{}")
+                soz = note_soz(fm)
+                if fm.get("soz") and not soz:
+                    invalid.append(rel)
+                if note_type in _SOZ_TYPES:
+                    counts[soz or "belirtilmedi"] += 1
+    except (sqlite3.Error, ValueError, AttributeError):
+        return {"counts": {}, "invalid": []}
+    return {"counts": counts, "invalid": invalid}
 
 
 def _count_without_description(db_path: Path) -> int:
@@ -454,14 +479,26 @@ def doctor(
 
     without_description = _count_without_description(db_path) if index_ok else 0
 
+    soz_counts = _count_soz(db_path) if index_ok else {"counts": {}, "invalid": []}
+
     from .index import replace_relation_problems
 
     try:
-        replace_problems = replace_relation_problems(vault_root) if index_ok else {"self": [], "cycles": []}
+        replace_problems = replace_relation_problems(vault_root) if index_ok else {"self": [], "cycles": [], "decisions": []}
     except Exception:
-        replace_problems = {"self": [], "cycles": []}
+        replace_problems = {"self": [], "cycles": [], "decisions": []}
     for rel in replace_problems["self"]:
         advice.append(f"Not kendi yerine geçiyor (`yerine` kendini gösteriyor): {rel}. Alanı düzelt.")
+    for item in replace_problems["decisions"]:
+        advice.append(
+            f"{item['new']}, Eleven'ın kararı olan {item['decision']} notunun yerine geçemez; ikisi de aramada. "
+            "Yeni kararı Eleven verdiyse yeni nota `soz: eleven-karar` yaz, vermediyse `yerine` alanını sil."
+        )
+    if soz_counts["invalid"]:
+        advice.append(
+            f"`soz` alanı tanınmayan not: {', '.join(soz_counts['invalid'][:5])}. "
+            f"Geçerli değerler: {', '.join(SOZ_LABELS)}."
+        )
     for cycle in replace_problems["cycles"]:
         advice.append("`yerine` döngüsü: " + " → ".join(cycle + cycle[:1]) + ". Hangisinin güncel olduğunu seç.")
 
@@ -477,6 +514,7 @@ def doctor(
             "ok": index_ok,
             "notes_total": index_total,
             "without_description": without_description,
+            "soz": soz_counts["counts"],
             "db_path": str(db_path),
             "last_full_sync": last_full_sync.get("synced_at") if last_full_sync else None,
             "last_full_sync_result": last_full_sync.get("result") if last_full_sync else None,
@@ -559,6 +597,13 @@ def format_doctor_summary(result: dict[str, Any]) -> str:
     else:
         vault_bit += " (dizin kurulamadı)"
     lines.append(vault_bit)
+    soz = index.get("soz") or {}
+    if any(soz.values()):
+        lines.append(
+            f"Kimin sözü (karar ve ders notları): {soz.get('eleven-karar', 0)} Eleven kararı, "
+            f"{soz.get('eleven-fikir', 0)} Eleven fikri, {soz.get('ajan', 0)} ajan çıkarımı, "
+            f"{soz.get('belirtilmedi', 0)} belirtilmemiş"
+        )
     lines.append("Claude hook'ları: " + ("kurulu" if claude.get("configured") else "kurulu değil"))
     if codex is not None:
         if not codex.get("configured"):

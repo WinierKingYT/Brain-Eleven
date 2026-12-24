@@ -20,7 +20,7 @@ from typing import Any
 from brain_eleven.runtime.secret_check import contains_secret
 from brain_eleven.runtime.token_estimate import ConservativeTokenEstimator
 
-from .frontmatter import relation_links
+from .frontmatter import SOZ_DECISION, note_soz, relation_links, validate_soz
 from .index import (
     _build_target_lookup,
     _connect,
@@ -238,6 +238,9 @@ def dream_prepare(
             "own_project": bool(proj) and normalize_turkish(str(row["project"] or "")) == project_norm,
             "body": body,
         }
+        soz = note_soz(_fm(row))
+        if soz:
+            item["soz"] = soz
         if _fits(f"{item['title']}\n{item['rel_path']}\n{body}"):
             packet["notes"].append(item)
         else:
@@ -412,7 +415,11 @@ def _validate_items(
             _, clean_rel = resolve_vault_note(vault_root, rel)
             if (vault_root / clean_rel).exists():
                 raise ValueError(f"Madde {idx}: `ekle` hedefi zaten var: {clean_rel}")
-            item.update({"path": clean_rel, "content": content})
+            try:
+                soz = validate_soz(raw.get("soz"))
+            except ValueError as exc:
+                raise ValueError(f"Madde {idx}: {exc}") from None
+            item.update({"path": clean_rel, "content": content, "soz": soz})
         else:
             item["target"] = resolve(raw.get("target"), "target", idx)
             if action == "guncelle":
@@ -486,6 +493,8 @@ def dream_apply(
         try:
             if action == "ekle":
                 fm = {"type": "learning", "project": proj, "scope": "project" if proj else "global"}
+                if item["soz"]:
+                    fm["soz"] = item["soz"]
                 res = note_create(vault_root, item["path"], item["content"] + "\n", frontmatter=fm, log_daily=False)
                 if res.get("status") == "SIMILAR_EXISTS":
                     skipped.append({"index": item["index"], "action": action, "reason": "similar_exists", "candidates": res.get("candidates", [])})
@@ -498,6 +507,12 @@ def dream_apply(
             else:
                 old_rel, new_rel = item["target"], item["new"]
                 new_note = note_read(vault_root, new_rel)
+                if (
+                    note_soz(note_read(vault_root, old_rel)["frontmatter"]) == SOZ_DECISION
+                    and note_soz(new_note["frontmatter"]) != SOZ_DECISION
+                ):
+                    skipped.append({"index": item["index"], "action": action, "target": old_rel, "reason": "eleven_karari"})
+                    continue
                 old_link = relation_links([old_rel.removesuffix(".md")])
                 prev = relation_links(new_note["frontmatter"].get("yerine") or [])
                 merged = list(dict.fromkeys([*prev, *old_link]))

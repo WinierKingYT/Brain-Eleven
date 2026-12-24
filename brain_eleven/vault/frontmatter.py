@@ -388,6 +388,47 @@ def relation_links(values: Any) -> list[str]:
     return out
 
 
+# 2.9.0: whose word a note is (frontmatter ``soz``). No field means nobody said; nothing is guessed.
+SOZ_LABELS: dict[str, str] = {
+    "eleven-karar": "Eleven'ın kararı",
+    "eleven-fikir": "Eleven'ın fikri",
+    "ajan": "ajanın çıkarımı",
+}
+SOZ_DECISION = "eleven-karar"
+
+
+def validate_soz(value: Any) -> str:
+    """Return a clean ``soz`` value; empty means not stated, anything unknown is refused."""
+    if value is None:
+        return ""
+    clean = value.strip().lower() if isinstance(value, str) else None
+    if clean == "":
+        return ""
+    if clean not in SOZ_LABELS:
+        raise ValueError(f"soz must be one of {', '.join(SOZ_LABELS)}; got {value!r}")
+    return clean
+
+
+def note_soz(frontmatter: Any) -> str:
+    """The note's ``soz``, or ``""`` when missing or not a known value (hand-edited notes never raise)."""
+    try:
+        return validate_soz(frontmatter.get("soz")) if isinstance(frontmatter, dict) else ""
+    except ValueError:
+        return ""
+
+
+def soz_suffix(soz: str) -> str:
+    """Text added after a note's heading in agent context; empty when nobody said whose word it is."""
+    return f" · {SOZ_LABELS[soz]}" if soz in SOZ_LABELS else ""
+
+
+def soz_section_line(note_value: str, added: str) -> str:
+    """List line for text added to a note whose own ``soz`` differs, so the note's label doesn't cover it."""
+    if added == note_value:
+        return ""
+    return f"- Söz: {SOZ_LABELS.get(added, 'belirtilmedi')}"
+
+
 DESCRIPTION_MAX_CHARS = 160
 _HEADING_OR_RULE = re.compile(r"^\s*(#{1,6}\s|[-*_]{3,}\s*$|>|\||<!--)")
 _LIST_MARK = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?")

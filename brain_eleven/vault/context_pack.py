@@ -12,7 +12,7 @@ from typing import Any
 from brain_eleven.runtime.secret_check import contains_secret
 from brain_eleven.runtime.token_estimate import ConservativeTokenEstimator
 
-from .frontmatter import extract_links, first_meaningful_sentence, note_description
+from .frontmatter import extract_links, first_meaningful_sentence, note_description, note_soz, soz_suffix
 from .index import (
     _connect,
     _ensure_schema,
@@ -466,7 +466,8 @@ def build_context_pack(
                 continue
 
             link_target = re.sub(r"\.md$", "", rel_path, flags=re.IGNORECASE)
-            header_prefix = f"### [[{link_target}]] ({title})\n*Kaynak: [[{link_target}]]*\n\n"
+            soz = note_soz(_parse_fm(row))
+            header_prefix = f"### [[{link_target}]] ({title}){soz_suffix(soz)}\n*Kaynak: [[{link_target}]]*\n\n"
             header_tok = est.estimate(header_prefix).count
             rem_sec = sec_cap - sec_used
             rem_total = usable_budget - used_tokens
@@ -508,6 +509,8 @@ def build_context_pack(
                 "tokens": item_tokens,
                 "text": trimmed,
             }
+            if soz:
+                item["soz"] = soz
             if index:
                 desc = note_description(_parse_fm(row)) or first_meaningful_sentence(
                     "\n".join(_scrub_secret_lines(row["body"]))
@@ -545,7 +548,7 @@ def build_context_pack(
         md_lines.extend(["", f"## {_SECTION_LABELS[sec['name']]}", ""])
         for item in sec["items"]:
             link_target = re.sub(r"\.md$", "", item["rel_path"], flags=re.IGNORECASE)
-            md_lines.append(f"### [[{link_target}]] ({item['title']})")
+            md_lines.append(f"### [[{link_target}]] ({item['title']}){soz_suffix(item.get('soz', ''))}")
             md_lines.append(f"*Kaynak: [[{link_target}]]*")
             md_lines.append("")
             md_lines.append(item["text"])
