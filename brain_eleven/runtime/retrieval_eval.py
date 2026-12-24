@@ -36,7 +36,7 @@ DEFAULT_FIXTURE_VAULT = REPO_ROOT / "evals" / "retrieval" / "fixture_vault"
 DEFAULT_FIXTURE_CASES = REPO_ROOT / "evals" / "retrieval" / "fixture_cases.json"
 DEFAULT_HARD_CASES = REPO_ROOT / "evals" / "retrieval" / "fixture_hard_cases.json"
 DEFAULT_NO_ANSWER_CASES = REPO_ROOT / "evals" / "retrieval" / "fixture_no_answer_cases.json"
-DEFAULT_BASELINE_PATH =REPO_ROOT / "evals" / "retrieval" / "baseline.json"
+DEFAULT_BASELINE_PATH = REPO_ROOT / "evals" / "retrieval" / "baseline.json"
 OWNER_EXAM_REL_PATH = "Bilgi/Sınav/Hafıza-Sınavı.md"
 
 _CASE_LINE_RE = re.compile(r"^\s*[-*]\s*\[([^\]]*)\]\s*(.+?)\s*(?:→|->)\s*(.+?)\s*$")
