@@ -256,7 +256,7 @@ def test_kaybolan_kural_kaydi_kapanir(env, monkeypatch, new):
 def test_isaretleyemeyen_oturum_gostermez(env, monkeypatch):
     vault, tmp = env
     _prompt(vault, tmp)
-    monkeypatch.setattr(correction_log, "mark_shown", lambda *a: False)  # the other session was first
+    monkeypatch.setattr(correction_log, "mark_shown", lambda *a, **k: False)  # the other session was first
     assert _count(_ss(tmp, "s2")) == 0
 
 
@@ -302,3 +302,12 @@ def test_kilit_kancayi_bekletmez(env):
         assert not real(vault, session_id="s", project="A", kind="yeni", rule_hash=None)
         timed.append(time.monotonic() - t)
     assert timed[0] < 0.5
+
+
+def test_devam_eden_oturum_kendi_kaydini_kapatmaz(env):
+    vault, tmp = env
+    now = datetime.now(timezone.utc)
+    for sid in ("s1", "s2"):
+        correction_log.record(vault, session_id=sid, project="A", kind="yeni", rule_hash=None, now=now)
+    assert _count(_ss(tmp, "s2")) == 1  # s2 resumed: shows s1's record, keeps its own
+    assert [_count(_ss(tmp, sid)) for sid in ("s3", "s4")] == [1, 0]

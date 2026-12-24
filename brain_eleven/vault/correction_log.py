@@ -203,9 +203,9 @@ def record(vault, *, session_id: str, project, kind: str, rule_hash, now=None) -
         return False
 
 
-def _close(entries: list, project: str) -> None:
+def _close(entries: list, project: str, keep_session: str | None = None) -> None:
     for e in entries:
-        if e["project"] == project:
+        if e["project"] == project and e["session"] != keep_session:
             e["shown"] = True
 
 
@@ -214,11 +214,15 @@ def pending_reminder(vault, *, project, session_id: str):
         me = _session_hash(session_id)
         proj = project or ""
         best = None
+
+        def rank(e):  # a violated rule has a name worth showing; then the newest
+            return e["kind"] == "kural_vardi", _parse_ts(e["ts"])
+
         limit = _utc(None) + _MAX_AHEAD
         for e in read_entries(vault):
             if _parse_ts(e["ts"]) > limit or e["shown"] or e["project"] != proj or e["session"] == me:
                 continue
-            if best is None or _parse_ts(e["ts"]) >= _parse_ts(best["ts"]):
+            if best is None or rank(e) >= rank(best):
                 best = e
         if best is None:
             return None
@@ -227,8 +231,12 @@ def pending_reminder(vault, *, project, session_id: str):
         return None
 
 
-def mark_shown(vault, entry_id: str) -> bool:
-    """Close this record and every other open one of its project; True only for the call that did it."""
+def mark_shown(vault, entry_id: str, *, session_id: str | None = None) -> bool:
+    """Close this record and every other open one of its project; True only for the call that did it.
+
+    Records of *session_id*, the calling session, stay open: a resumed session must leave its own correction
+    for a later one.
+    """
     try:
         path = _path(vault)
         if not path.exists():
@@ -238,7 +246,7 @@ def mark_shown(vault, entry_id: str) -> bool:
             hit = next((e for e in entries if _entry_id(e) == entry_id and not e["shown"]), None)
             if hit is None:
                 return False
-            _close(entries, hit["project"])
+            _close(entries, hit["project"], None if session_id is None else _session_hash(session_id))
             _write(path, entries)
             return True
     except Exception:

@@ -195,3 +195,32 @@ def test_detection_stays_fast():
     for t in texts:
         c.is_correction(t)
     assert time.perf_counter() - start < 0.5
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Böyle birleştir, sonra PC'me kur",
+        "yeni sürümü pcme kur",
+        "sonucu ekranıma getir",
+        "kodu repoma yükle",
+        "sunucuma bağlan",
+        "karakterime zıplama ver",
+        "yeni çalışma başlat",
+    ],
+)
+def test_noun_in_ma_is_not_a_prohibition(text):
+    assert not c.is_correction(text)
+
+
+@pytest.mark.parametrize("text", ["sormadan paket kurma, önce sor", "dosyayı silme arşive taşı", "gizli dosyaları okuma"])
+def test_prohibition_before_a_command_still_counts(text):
+    assert c.is_correction(text)
+
+
+def test_long_suffix_does_not_backtrack():
+    import time
+
+    start = time.perf_counter()
+    assert not c._same_word("mesaj" + "ini" * 25 + "x", "mesajlari")
+    assert time.perf_counter() - start < 0.5

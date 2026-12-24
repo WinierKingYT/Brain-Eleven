@@ -53,6 +53,7 @@ _TYPOS = (
     (re.compile(r"\b(\w+)m[iu]ssn\b"), r"\1missin"),
 )
 _QUOTED_RE = re.compile(r"\"[^\"]*\"|“[^”]*”|`[^`]*`")
+_NAME_DATIVE_RE = re.compile(r"\w+['’]\w*m[ae]\b", re.IGNORECASE)  # PC'me, Drive'ıma: a name, never "do not"
 _CLAUSE_RE = re.compile(r"[,;:!\n()]+|\.(?=\s|$)|\s-\s|\b(?:ama|fakat|cunku|yoksa)\b")
 
 _QUESTION_RE = re.compile(
@@ -81,13 +82,17 @@ _DAMAGE_RE = re.compile(r"\b(sil|boz|degistir|kaldir|elle|dokun|calistir|kapat|a
 # Imperatives. Turkish writes both "do not X" and "the act of X" as X-ma/-me, so nouns are listed out and
 # the word must stand where a verb stands (see _forbids).
 _NEG_WORD_RE = re.compile(r"[a-z]{2,}m[ae](?:y[iu]n(?:[iu]z)?|s[ae]n[ae])?$")
+# Turkish verb stems end in a consonant, in -la/-le or in this closed list; any other vowel before -ma/-me means
+# a noun with "my ... to": ekranima, repoma, listeme. A stem without a vowel ("pcme") is no verb either.
+_VERB_STEM_RE = re.compile(
+    r"(?=[a-z]*[aeiou])(?:[a-z]*(?:[^aeiou]|l[ae])"
+    r"|(?:oku|koru|tasi|tani|yuru|uyu|buyu|kazi|eri|ara|oyna|kapa|iste|boya|dene|ode|yasa|tara|sina|uza|kuru))$"
+)
 _NOT_NEG = frozenset(
     # borrowed / plain nouns and datives that merely end in -ma/-me
     "ama cuma tema sema firma elma kume kelime resume readme theme name frame volume runtime time home some same resme "
     "sisteme bolume gundeme probleme isleme isme cisme mekanizma platforma forma diyagrama programa dogma "
-    "plazma sinema klima drama roma yama alarma reklama rakama adama aksama kisma gorunume donanima yazilima "
-    "tasarima kullanima oturuma kuruma yoruma duruma konuma bicime isime degisime adima takima resime hesabima klasorume dosyama projeme "
-    "bilgisayarima masaustume telefonuma depoma siteme "
+    "plazma sinema klima drama roma yama alarma reklama rakama adama aksama kisma "
     # reassurance or a request about right now, not a rule
     "bekleme endiselenme korkma uzulme".split()
 )
@@ -100,10 +105,10 @@ _NOUN_LIKE = frozenset(
 )
 _IDIOM_NEG_RE = re.compile(r"\b(merak|acele|dert|telas|zahmet) etme\w*|\b(kusura|takma|aldirma|bos ?ver)\b|\bcanini sikma\b")
 _TEMPORARY_RE = re.compile(r"\b(simdilik|henuz|su an(lik)?|bu seferlik|bugunluk|ben (gelene|bakana|donene|diyene) kadar)\b")
-_OBJECT_RE = re.compile(r"\b(?:[a-z0-9]+(?:y[iu]|s[iu]n[iu]|n[iu]|l[ae]r[iu]|[iu])|bana|sana|benden|m[ae]dan|[a-z]+m[ae]d[ae]n)$")
+_OBJECT_RE = re.compile(r"\b(?!(?:yeni|eski|iki|ayni|iyi)$)(?:[a-z0-9]+(?:y[iu]|s[iu]n[iu]|n[iu]|l[ae]r[iu]|[iu])|bana|sana|benden|m[ae]dan|[a-z]+m[ae]d[ae]n)$")
 # What may follow a verb in the same clause: adverbs, "dedim", a new object or a new sentence.
 _AFTER_NOUN_RE = re.compile(
-    r"(?!(?:bunu|onu|sunu|bunlari|onlari|bizi|beni|simdi|kendi|hani|yeni|eski|iki|ayni|iyi)\b)"
+    r"(?!(?:bunu|onu|sunu|bunlari|onlari|bizi|beni|simdi|kendi|hani|yeni|eski|iki|ayni|iyi|hepsini|altina|ustune|yerine)\b)"
     r"[a-z]+(?:[iu]|l[ae]r[iu])(?:n[iuae]|nd[ae]|nd[ae]n|n[iu]n|yl[ae])?$"
 )
 # "X-ma" followed by one of these is the subject or name of something: "derleme bitti", "satin alma kapansin".
@@ -115,7 +120,7 @@ _VERBS = (
     "yap yaz al sor kullan calistir konus et ol tut anlat goster soyle ver koy ekle bak at oku basla bitir don gonder ac "
     "kapat sil sec uygula hazirla guncelle kes birak bekle cevapla yanitla acikla ozetle kaydet olustur kur cevir "
     "kontrol et test et commitle pushla tasi yukselt duzelt degistir kaldir cagir ilerle dene sirala adlandir paylas bildir "
-    "haber ver danis dogrula incele uret bas tasarla ciz yedekle not et belirt gec oner listele topla iste kopyala"
+    "haber ver danis dogrula incele uret bas tasarla ciz yedekle not et belirt gec oner listele topla iste kopyala baslat yukle getir indir"
 ).split()
 _IMPERATIVE_RE = re.compile(rf"\b(?:{'|'.join(sorted(set(_VERBS)))})(?:[iu]n|s[ae]n[ae]|[iu]ver)?$")
 # After an imperative: "... yaz lutfen", "... yaz bana".
@@ -187,7 +192,8 @@ _CONTRAST_RE = re.compile(rf"\b(?!{_NOT_CONTRAST}\b)([a-z0-9]+) degil (?:de )?(?
 
 
 def _normalize(text: str) -> str:
-    n = normalize_turkish(_QUOTED_RE.sub(" x ", text).replace("'", "").replace("’", ""))
+    text = _NAME_DATIVE_RE.sub("x", _QUOTED_RE.sub(" x ", text))
+    n = normalize_turkish(text.replace("'", "").replace("’", ""))
     n = "\n".join(" ".join(line.split()) for line in n.splitlines())
     for pat, repl in _TYPOS:
         n = pat.sub(repl, n)
@@ -205,6 +211,8 @@ def _forbids(clause: str) -> bool:
             continue
         if re.search(r"(?:y[iu]n(?:[iu]z)?|s[ae]n[ae])$", w):  # yapmayin: never a noun
             return True
+        if not _VERB_STEM_RE.match(w[:-2]):
+            continue
         before = words[i - 1] if i else ""
         nxt = words[i + 1] if i + 1 < len(words) else ""
         if before in ("neden", "nasil"):
@@ -212,6 +220,10 @@ def _forbids(clause: str) -> bool:
         definite = bool(before and _OBJECT_RE.search(before))
         if w in _NOUN_LIKE and not (before and (marked or definite)):
             continue
+        if nxt and nxt == words[-1] and _commands(nxt) and not definite and w not in ("yapma", "etme"):  # "ziplama ekle", "yeni calisma baslat"
+            continue
+        if nxt == "once" and definite:  # "kodu yazma once plani goster"
+            return True
         if nxt and (_AFTER_NOUN_VERB_RE.match(nxt) or (_AFTER_NOUN_RE.match(nxt) and not marked)):
             continue
         return True
@@ -407,7 +419,8 @@ def _same_word(a: str, b: str) -> bool:
     pairs = zip(a.translate(_SOFTEN), b.translate(_SOFTEN))
     n = next((i for i, (x, y) in enumerate(pairs) if x != y), min(len(a), len(b)))
     # "mesajini" / "mesajlari": the same stem when only case and possessive endings differ.
-    return n >= 4 and all(_SUFFIX_RE.match(w[n:]) for w in (a, b))
+    # The length cap keeps the nested suffix pattern from backtracking for seconds on a crafted word.
+    return n >= 4 and all(len(w) - n <= 12 and _SUFFIX_RE.match(w[n:]) for w in (a, b))
 
 
 def _similarity(msg_tokens: list[str], rule_tokens: list[str]) -> float:

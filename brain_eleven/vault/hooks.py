@@ -1045,7 +1045,7 @@ def _correction_reminder(vault_root: Path, project: str | None, session_id: str)
         return None
     changed = correction_log.rules_changed(vault_root, proj)
     # Mark before showing: of two sessions starting together, only the one that did the marking shows the line.
-    if not correction_log.mark_shown(vault_root, r["id"]) or changed:
+    if not correction_log.mark_shown(vault_root, r["id"], session_id=session_id) or changed:
         return None
     if r.get("rule"):
         head = rule_head_for_hash(vault_root, proj or None, r["rule"])

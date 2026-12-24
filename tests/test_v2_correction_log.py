@@ -203,3 +203,9 @@ def test_rule_change_between_corrections_closes_the_older(vault):
     (vault / "Companion" / "Kurallar.md").write_text("- Yeni kural\n", encoding="utf-8")
     rec(vault, sid="b")
     assert [e["shown"] for e in cl.read_entries(vault)] == [True, False]
+
+
+def test_pending_prefers_the_violated_rule(vault):
+    rec(vault, sid="a", kind="kural_vardi", rule=H, now=NOW - timedelta(minutes=5))
+    rec(vault, sid="b", kind="yeni")
+    assert cl.pending_reminder(vault, project="p", session_id="c")["rule"] == H
