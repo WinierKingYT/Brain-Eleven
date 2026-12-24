@@ -24,7 +24,9 @@ Paket kayıtlarına (PyPI vb.) yayın yapılmaz.
 ### Eklendi
 - Not alanı `soz`: `eleven-karar`, `eleven-fikir`, `ajan`. `note-create --soz`, `learn --soz` ve MCP `brain_note_create` / `brain_learn` kabul eder; tanınmayan değer reddedilir. Aramada, bağlam paketinde ve hook'ta not başlığının yanında yazar.
 - Eleven'ın kararını yalnız Eleven'ın yeni kararı aramadan kaldırır: ajan notunun `yerine` bağı, aynı başlıklı yeni not ve `dream apply` bunu yapamaz. Yazan ajan `soz_warning` ile hemen, `doctor` ile sonradan görür.
-- `learn` ve maden, etiketi farklı bir nota ek yapınca ekin altına `- Söz: ...` satırı koyar.
+- `learn`, maden ve `dream apply` etiketi farklı bir nota ek yapınca ekin altına `- Söz: ...` satırı koyar. Eleven'ın kararı başkasının notuna eklenmez, kendi notunu alır.
+- Eleven'ın kararını geçersiz kılan ya da etiketini değiştiren `note-edit` uyarı döndürür.
+- Maden özetinde Eleven'ın yazmadığı mesajlar (sıkıştırma özeti, alt ajan istemi) `[Otomatik n]` diye ayrılır.
 - Maden: Eleven'ın sözü denen öğenin kanıtı kullanıcı mesajında geçmiyorsa not `ajan` olarak yazılır (`soz_lowered`).
 - `doctor`: karar ve ders notlarında kimin sözü sayımı (`index.soz`, `--ozet` satırı) ve tanınmayan değer uyarısı.
 

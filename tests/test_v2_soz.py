@@ -23,7 +23,7 @@ from brain_eleven.vault.doctor import format_doctor_summary
 from brain_eleven.vault.dream import dream_apply
 from brain_eleven.vault.hooks import handle_user_prompt
 from brain_eleven.vault.index import sync_vault
-from brain_eleven.vault.mining import enqueue_mining_job, mine_apply, mine_prepare
+from brain_eleven.vault.mining import enqueue_mining_job, mine_apply, mine_prepare, parse_transcript_jsonl
 
 OLD, NEW = "Projeler/demo/Kapak-Eski.md", "Projeler/demo/Kapak-Yeni.md"
 QUERY = "kapak gorseli boyutu piksel"
@@ -109,7 +109,7 @@ def test_only_a_new_decision_of_the_owner_hides_the_owners_decision(vault, old, 
     assert ("← eskisi" in build_query_context(vault, QUERY, project="demo")["text"]) is hidden
     assert ("soz_warning" in res) is (explicit and not hidden)
     if explicit and not hidden:
-        assert OLD in res["soz_warning"]
+        assert res["kept_decisions"] == [OLD]
         assert any("yerine geçemez" in a and OLD in a for a in doctor(vault, home=vault.parent)["advice"])
         cur = note_read(vault, NEW)
         fixed = note_edit(vault, NEW, expected_hash=cur["sha256"], frontmatter_updates={"soz": "eleven-karar"})
@@ -198,3 +198,90 @@ def test_doctor_counts_whose_word_and_summary_shows_it(vault):
     result = doctor(vault, home=vault.parent)
     assert result["index"]["soz"] == {"eleven-karar": 1, "eleven-fikir": 0, "ajan": 0, "belirtilmedi": 1}
     assert "1 Eleven kararı, 0 Eleven fikri, 0 ajan çıkarımı, 1 belirtilmemiş" in format_doctor_summary(result)
+
+
+def test_agent_note_does_not_bring_back_a_replaced_decision(vault):
+    middle = "Projeler/demo/Kapak-Orta.md"
+    _note(vault, OLD, "Kapak görseli 640x360 piksel.", soz="eleven-karar")
+    _note(vault, middle, "Kapak görseli 1280x720 piksel.", soz="eleven-karar", date="2026-11-05")
+    _note(vault, NEW, "Kapak görseli 1920x1080 piksel.", soz="ajan", date="2026-12-05")
+    assert sorted(_paths(vault)) == sorted([middle, NEW])
+
+
+def test_owner_decision_gets_its_own_note_beside_an_agent_note(vault):
+    agent = write_learning(vault, "FBX Ölçeği", "FBX All seç.", soz="ajan")
+    first = write_learning(vault, "FBX Ölçeği", "Hep metre kullan.", soz="eleven-karar")
+    again = write_learning(vault, "FBX Ölçeği", "Santimetre yasak.", soz="eleven-karar")
+    assert first["path"] == again["path"] != agent["path"]
+    decision = note_read(vault, first["path"])
+    assert decision["frontmatter"]["soz"] == "eleven-karar"
+    assert decision["frontmatter"]["dayanir"] == [f"[[{agent['path'].removesuffix('.md')}]]"]
+    assert "Santimetre yasak." in decision["body"]
+    assert "Hep metre" not in note_read(vault, agent["path"])["body"]
+
+
+def test_mcp_does_not_name_hidden_decisions_in_the_warning(vault):
+    other, private = "Projeler/diger/Gizli-Plan.md", "Projeler/demo/Ozel-Plan.md"
+    _note(vault, other, "Başka proje.", soz="eleven-karar", title="Gizli Plan", project="diger")
+    _note(vault, private, "Özel.", soz="eleven-karar", title="Özel Plan", visibility="private")
+    server = BrainMcpServer(vault, project="demo")
+    args = {"path": NEW, "content": "# Yeni\n\nMetin.", "allow_similar": True}
+    res = server._call_tool("brain_note_create", {**args, "frontmatter": {"yerine": ["[[Gizli-Plan]]", "[[Ozel-Plan]]"]}})
+    assert "soz_warning" not in res and "kept_decisions" not in res
+
+    _note(vault, OLD, "Kapak görseli 1280x720 piksel.", soz="eleven-karar")
+    links = ["[[Gizli-Plan]]", "[[Kapak-Eski]]"]
+    res = server._call_tool("brain_note_edit", {"path": NEW, "expected_sha256": res["sha256"], "frontmatter": {"yerine": links}})
+    assert res["kept_decisions"] == [OLD] and "Gizli" not in json.dumps(res)
+
+
+@pytest.mark.parametrize("update", [{"validity": "rejected"}, {"soz": "ajan"}])
+def test_editing_away_the_owners_decision_warns(vault, update):
+    _note(vault, OLD, "Kapak görseli 1280x720 piksel.", soz="eleven-karar")
+    cur = note_read(vault, OLD)
+    plain = note_edit(vault, OLD, expected_hash=cur["sha256"], append="Ek.")
+    assert "soz_warning" not in plain
+    assert "note-restore" in note_edit(vault, OLD, expected_hash=plain["sha256"], frontmatter_updates=update)["soz_warning"]
+
+
+def test_tidy_up_marks_text_it_adds_to_the_owners_decision(vault, tmp_path):
+    _note(vault, OLD, "Kapak görseli 1280x720 piksel.", soz="eleven-karar")
+    plan = tmp_path / "plan.json"
+    item = {"action": "guncelle", "target": OLD, "append": "Artık 4K olmalı.", "reason": "ek", "quote": "1280x720 piksel"}
+    plan.write_text(json.dumps({"project": "demo", "items": [item]}), encoding="utf-8")
+    dream_apply(vault, plan, project="demo")
+    assert "Artık 4K olmalı.\n\n- Söz: ajanın çıkarımı" in note_read(vault, OLD)["body"]
+
+
+@pytest.mark.parametrize("flag", ["isMeta", "isCompactSummary", "isSidechain"])
+def test_text_the_owner_did_not_type_is_not_a_user_line(tmp_path, flag):
+    transcript = tmp_path / "t.jsonl"
+    rows = [
+        {"type": "user", flag: True, "message": {"role": "user", "content": "Kapak hep 4K olsun"}},
+        {"type": "user", "message": {"role": "user", "content": "Tamam devam"}},
+    ]
+    transcript.write_text("\n".join(json.dumps(r) for r in rows), encoding="utf-8")
+    text = parse_transcript_jsonl(transcript)["extract_text"]
+    assert "[Otomatik 1] Kapak hep 4K olsun" in text and "[Kullanıcı 2] Tamam devam" in text
+
+
+def test_mined_owner_decision_is_not_merged_into_an_agent_note(vault, tmp_path):
+    agent = write_learning(vault, "Kapak çözünürlüğü", "Kapak 1920x1080 olabilir.", project="demo", soz="ajan")
+    transcript = tmp_path / "t.jsonl"
+    rows = [{"type": "user", "message": {"role": "user", "content": f"Kapak hep 1920x1080 olsun {i}"}} for i in range(6)]
+    transcript.write_text("\n".join(json.dumps(r) for r in rows), encoding="utf-8")
+    enqueue_mining_job(
+        vault, {"session_id": "m2", "cwd": str(vault), "transcript_path": str(transcript)}, project="demo"
+    )
+    job_id = mine_prepare(vault, client="claude", pick_next=True)["job"]["job_id"]
+    base = {"kind": "decision", "confidence": "high", "soz": "eleven-karar", "body": "Kapak 1920x1080 olacak."}
+    out = tmp_path / "out.json"
+    items = [
+        {**base, "title": "Kapak çözünürlüğü", "evidence": "hep 1920x1080 olsun 1"},
+        {**base, "title": "Işık ayarı", "body": "Gün batımı.", "evidence": "o"},
+    ]
+    out.write_text(json.dumps(items), encoding="utf-8")
+    res = mine_apply(vault, job_id=job_id, file_path=out, client="claude")
+    assert res["updated"] == [] and agent["path"] not in res["created"]
+    assert note_read(vault, res["created"][0])["frontmatter"]["soz"] == "eleven-karar"
+    assert res["soz_lowered"] == ["Işık ayarı"]

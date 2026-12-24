@@ -27,7 +27,7 @@ from brain_eleven.runtime.capture_safety import contains_any_secret
 from brain_eleven.runtime.path_safety import is_reparse_or_symlink, replace_with_retry
 from brain_eleven.runtime.secret_check import contains_secret
 
-from .frontmatter import decode_note_bytes, extract_title, parse_note, render_note, validate_description, validate_soz, validate_trace_id
+from .frontmatter import SOZ_DECISION, decode_note_bytes, extract_title, note_soz, parse_note, render_note, validate_description, validate_soz, validate_trace_id
 from .index import _is_similarity_eligible, _norm_rel_fold, find_similar_notes, protected_decisions, update_note_in_index
 from .paths import is_safe_vault_file, resolve_vault_note, state_dir_for_vault, validate_vault_root
 
@@ -526,7 +526,7 @@ def note_read(vault: str | Path, rel_path: str | Path) -> dict[str, Any]:
     }
 
 
-def _decision_warning(vault_root: Path, clean_rel: str, frontmatter: dict[str, Any]) -> dict[str, str]:
+def _decision_warning(vault_root: Path, clean_rel: str, frontmatter: dict[str, Any]) -> dict[str, Any]:
     """Tell the writer at once when `yerine` names an owner decision this note may not hide."""
     if not frontmatter.get("yerine"):
         return {}
@@ -537,8 +537,9 @@ def _decision_warning(vault_root: Path, clean_rel: str, frontmatter: dict[str, A
     if not kept:
         return {}
     return {
-        "soz_warning": f"Eleven'ın kararı aramada kalır, bu not onun yerine geçmez: {', '.join(kept)}. "
-        'Yeni kararı Eleven verdiyse bu nota "soz": "eleven-karar" yaz.'
+        "soz_warning": "Eleven'ın kararı (kept_decisions) aramada kalır, bu not onun yerine geçmez. "
+        'Yeni kararı Eleven verdiyse bu nota "soz": "eleven-karar" yaz.',
+        "kept_decisions": kept,
     }
 
 
@@ -796,7 +797,8 @@ def note_edit(
 
         validate_note_content_safe(updated_text)
         final_fm, _ = parse_note(updated_text)
-        if final_fm.get("soz") != orig_fm.get("soz"):
+        soz_given = "soz" in (eff_updates or {}) or content is not None or replace_old is not None
+        if soz_given and final_fm.get("soz") != orig_fm.get("soz"):
             validate_soz(final_fm.get("soz"))  # an old hand-written value never blocks another edit
         if check_frontmatter is not None:
             check_frontmatter(final_fm)
@@ -820,6 +822,15 @@ def note_edit(
         **_decision_warning(vault_root, clean_rel, final_fm),
         "size": len(payload_bytes),
     }
+    if note_soz(orig_fm) == SOZ_DECISION and (
+        note_soz(final_fm) != SOZ_DECISION
+        or (str(final_fm.get("validity") or "").strip().lower() == "rejected" != orig_fm.get("validity"))
+    ):
+        res.pop("kept_decisions", None)
+        res["soz_warning"] = (
+            "Bu not Eleven'ın kararıydı; bu düzenleme onu geçersiz kıldı ya da etiketini değiştirdi. "
+            "Eleven istemediyse `note-restore` ile geri al."
+        )
     if history_note:
         res["history"] = history_note  # the old text held a secret: kept without those paragraphs, or not at all
     if index_stale:

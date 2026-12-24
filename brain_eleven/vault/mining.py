@@ -18,7 +18,7 @@ from brain_eleven.runtime.secret_check import contains_secret
 from brain_eleven.runtime.token_estimate import ConservativeTokenEstimator
 from brain_eleven.runtime.path_safety import replace_with_retry
 
-from .frontmatter import note_soz, soz_section_line, validate_soz
+from .frontmatter import SOZ_DECISION, note_soz, soz_section_line, validate_soz
 from .index import (
     _connect,
     _ensure_schema,
@@ -478,6 +478,7 @@ def parse_transcript_jsonl(
 
     turns: list[dict[str, str]] = []
     current_user = ""
+    current_auto = False
     current_assistant_final = ""
     decisions: list[str] = []
     tool_errors: list[str] = []
@@ -500,7 +501,8 @@ def parse_transcript_jsonl(
     def _flush_turn() -> None:
         nonlocal current_user, current_assistant_final
         if current_user or current_assistant_final:
-            turns.append({"user": current_user, "assistant": current_assistant_final})
+            label = "Otomatik" if current_auto else "Kullanıcı"
+            turns.append({"user": current_user, "assistant": current_assistant_final, "label": label})
             current_user = ""
             current_assistant_final = ""
 
@@ -554,6 +556,10 @@ def parse_transcript_jsonl(
                     _add_error(er)
                 safe_texts = [_clean_line(t) for t in texts if t.strip() and not _has_secret(t)]
                 current_user = " ".join(safe_texts).strip()
+                # Not typed by the owner: harness text, a compaction summary, a sub-agent's prompt.
+                current_auto = any(
+                    entry.get(k) is True for k in ("isMeta", "isCompactSummary", "isSidechain")
+                ) or current_user.casefold().startswith(_TRANSCRIPT_NOISE_PREFIXES)
                 continue
 
             if etype == "assistant" or (not etype and role == "assistant"):
@@ -620,7 +626,7 @@ def parse_transcript_jsonl(
     for idx, tr in enumerate(turns, start=1):
         parts: list[str] = []
         if tr["user"]:
-            parts.append(f"[Kullanıcı {idx}] {tr['user']}")
+            parts.append(f"[{tr['label']} {idx}] {tr['user']}")
         if tr["assistant"]:
             parts.append(f"[Asistan {idx}] {tr['assistant']}")
         if not parts:
@@ -744,6 +750,7 @@ def mine_prepare(
     }
 
 
+_MIN_OWNER_EVIDENCE_CHARS = 4  # "evet" counts, a stray letter does not
 _OWNER_LINE = re.compile(r"\[Kullanıcı \d+\] ")
 
 
@@ -883,7 +890,9 @@ def mine_apply(
             continue
 
         soz = it["soz"]
-        if soz.startswith("eleven-") and not any(norm_ev in ln for ln in owner_lines):
+        if soz.startswith("eleven-") and (
+            len(norm_ev) < _MIN_OWNER_EVIDENCE_CHARS or not any(norm_ev in ln for ln in owner_lines)
+        ):
             soz = "ajan"
             soz_lowered.append(it["title"])
 
@@ -922,9 +931,10 @@ def mine_apply(
             continue
 
         similar = find_similar_notes(vault_root, it["title"], it["body"], project=item_proj, limit=1)
-        if similar:
-            target_rel = similar[0]["rel_path"]
-            cur = note_read(vault_root, target_rel)
+        cur = note_read(vault_root, similar[0]["rel_path"]) if similar else None
+        # The owner's decision goes into another decision note or its own, never into a note of someone else's.
+        if cur is not None and (soz != SOZ_DECISION or note_soz(cur["frontmatter"]) == SOZ_DECISION):
+            target_rel = cur["path"]
             ek = (
                 f"## Ek Kanıt ({date_str})\n\n{it['body']}\n\n"
                 f"> Kanıt: {it['evidence']}\n"

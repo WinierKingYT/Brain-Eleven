@@ -61,7 +61,7 @@ birikip birikmediğini söyler (50 gerçek not, 20 gerçek soru; tahmini eşik).
 Notları Obsidian'da serbestçe düzenleyebilirsin; dizin bir sonraki oturumda ya da `sync` ile güncellenir.
 Ajanlar notları düzeltip silebilir; eski hâli kasanın dışında saklanır. "Şu notu geri al" ya da "silinen notları göster" demen yeter. Son 20 sürüm hep durur, daha eskilerden günde biri 180 gün kalır, silinen notun son hâli hiç atılmaz. Obsidian'da kendi elinle sildiğin ya da değiştirdiğin not kaydedilmez.
 
-Notun `soz` alanı kimin sözü olduğunu söyler: `eleven-karar` (senin kararın), `eleven-fikir` (senin fikrin, iş emri değil), `ajan` (ajanın çıkarımı). Ajanlar yazar; yanlışsa Obsidian'da düzelt ya da "bu benim kararım" de. Senin kararını ajan notu aramadan kaldıramaz.
+Notun `soz` alanı kimin sözü olduğunu söyler: `eleven-karar` (senin kararın), `eleven-fikir` (senin fikrin, iş emri değil), `ajan` (ajanın çıkarımı). Ajanlar yazar; yanlışsa Obsidian'da düzelt ya da "bu benim kararım" de. Bir ajan notu senin kararının yerine geçemez; ajan kararının kendisini düzeltir ya da silerse uyarı alır ve eski hâli geri gelebilir.
 
 Frontmatter'ına `visibility: private` yazdığın not aramaya ve oturum bağlamına girmez, MCP ile de okunamaz.
 

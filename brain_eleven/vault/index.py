@@ -1078,12 +1078,14 @@ def _compute_implicit_replace_edges(conn: sqlite3.Connection) -> list[tuple[str,
         if len(members) < 2:
             continue
         members.sort(key=lambda m: (m[0], m[1]))
+        # The owner's decisions are versions of each other only; a newer agent note neither hides nor revives one.
+        decided = [m for m in members if m[1] in decisions]
+        if len(decided) > 1 and decided[-1][0] != decided[-2][0]:
+            edges.extend((decided[-1][1], rel) for _, rel in decided[:-1])
         newest_stamp, newest_rel = members[-1]
         if members[-2][0] == newest_stamp:
             continue  # two notes share the newest date: no version order, hide nothing
-        edges.extend(
-            (newest_rel, rel) for _, rel in members[:-1] if rel not in decisions or newest_rel in decisions
-        )
+        edges.extend((newest_rel, rel) for _, rel in members[:-1] if rel not in decisions)
     return edges
 
 

@@ -20,7 +20,7 @@ from typing import Any
 from brain_eleven.runtime.secret_check import contains_secret
 from brain_eleven.runtime.token_estimate import ConservativeTokenEstimator
 
-from .frontmatter import SOZ_DECISION, note_soz, relation_links, validate_soz
+from .frontmatter import SOZ_DECISION, note_soz, relation_links, soz_section_line, validate_soz
 from .index import (
     _build_target_lookup,
     _connect,
@@ -426,6 +426,10 @@ def _validate_items(
                 append = str(raw.get("append") or "").strip()
                 if not append:
                     raise ValueError(f"Madde {idx}: `guncelle` için `append` gerekli")
+                try:
+                    item["soz"] = validate_soz(raw.get("soz")) or "ajan"
+                except ValueError as exc:
+                    raise ValueError(f"Madde {idx}: {exc}") from None
                 item["append"] = append
             else:
                 item["new"] = resolve(raw.get("new"), "new", idx)
@@ -502,7 +506,10 @@ def dream_apply(
                 applied.append({"index": item["index"], "action": action, "path": item["path"]})
             elif action == "guncelle":
                 cur = note_read(vault_root, item["target"])
-                note_edit(vault_root, item["target"], expected_hash=cur["sha256"], append=item["append"])
+                own = note_soz(cur["frontmatter"])
+                line = soz_section_line(own, item["soz"]) if own else ""
+                text = f"{item['append']}\n\n{line}" if line else item["append"]
+                note_edit(vault_root, item["target"], expected_hash=cur["sha256"], append=text)
                 applied.append({"index": item["index"], "action": action, "path": item["target"]})
             else:
                 old_rel, new_rel = item["target"], item["new"]

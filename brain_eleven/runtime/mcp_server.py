@@ -400,6 +400,15 @@ class BrainMcpServer:
         except (PermissionError, OSError, ValueError):
             return False
 
+    def _show_kept(self, res: dict[str, Any]) -> dict[str, Any]:
+        """Name only the kept decisions this client may see; with none left, the warning goes too."""
+        if "kept_decisions" not in res:
+            return res
+        shown = [rel for rel in res["kept_decisions"] if self._may_show(rel)]
+        if shown:
+            return {**res, "kept_decisions": shown}
+        return {k: v for k, v in res.items() if k not in ("kept_decisions", "soz_warning")}
+
     def _summaries(self, rel_paths: list[Any]) -> list[dict[str, str]]:
         paths = [str(p) for p in rel_paths if p]
         info = note_summaries(self.vault_root, paths)
@@ -609,7 +618,7 @@ class BrainMcpServer:
                         "if it builds on it."
                     ),
                 }
-            return res
+            return self._show_kept(res)
 
         if name == "brain_note_edit":
             clean_rel = self._assert_path_in_scope(str(args.get("path") or ""))
@@ -619,7 +628,7 @@ class BrainMcpServer:
             fm_up = args.get("frontmatter")
             if fm_up is not None and not isinstance(fm_up, dict):
                 raise ValueError("frontmatter must be an object")
-            return note_edit(
+            res = note_edit(
                 self.vault_root,
                 clean_rel,
                 expected_hash=str(args.get("expected_sha256") or ""),
@@ -634,6 +643,7 @@ class BrainMcpServer:
                 if self.allow_all_projects
                 else (lambda fm: self._assert_path_in_scope(clean_rel, frontmatter=fm)),
             )
+            return self._show_kept(res)
 
         if name == "brain_note_delete":
             clean_rel = self._assert_path_in_scope(str(args.get("path") or ""))

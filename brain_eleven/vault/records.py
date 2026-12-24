@@ -21,7 +21,7 @@ import unicodedata
 from brain_eleven.runtime.capture_safety import contains_any_secret
 from brain_eleven.runtime.secret_check import contains_secret
 
-from .frontmatter import parse_note, read_note_text, note_soz, relation_links, resolve_trace_id, soz_section_line, validate_description, validate_soz
+from .frontmatter import SOZ_DECISION, SOZ_LABELS, note_soz, parse_note, read_note_text, relation_links, resolve_trace_id, soz_section_line, validate_description, validate_soz
 from .paths import is_safe_vault_file, state_dir_for_vault, validate_vault_root
 from .search_text import normalize_turkish
 from .writer import (
@@ -408,12 +408,23 @@ def write_learning(
     now_iso = now_local.isoformat(timespec="seconds")
     clean_tags = [t.strip() for t in (tags or []) if t and t.strip()]
 
+    decision_suffix = f" ({SOZ_LABELS[SOZ_DECISION]})"
+    base_link = ""
     for _ in range(5):
         try:
             current = note_read(vault_root, rel_path)
             existing_title = str(current["frontmatter"].get("title") or "")
             if existing_title and normalize_turkish(existing_title) != normalize_turkish(clean_title):
                 rel_path = f"{base_dir}/{slug}-{title_hash}.md"
+                continue
+            if clean_soz == SOZ_DECISION != note_soz(current["frontmatter"]) and not clean_title.endswith(decision_suffix):
+                # Inside someone else's note the decision would lose its label and its protection: give it its own.
+                base_link = f"[[{rel_path.removesuffix('.md')}]]"
+                clean_title += decision_suffix
+                slug = _slug(clean_title, limit=48)
+                title_hash = hashlib.sha256(normalize_turkish(clean_title).encode("utf-8")).hexdigest()[:6]
+                rel_path = f"{base_dir}/{slug}.md"
+                allow_similar = True
                 continue
             section = f"## Öğrenim ({now_iso[:10]})\n\n{clean_content}\n"
             if source:
@@ -498,8 +509,9 @@ def write_learning(
                 fm["soz"] = clean_soz
             if relation_links(yerine):
                 fm["yerine"] = relation_links(yerine)
-            if relation_links(dayanir):
-                fm["dayanir"] = relation_links(dayanir)
+            based_on = [*relation_links(dayanir), *relation_links(base_link)]
+            if based_on:
+                fm["dayanir"] = list(dict.fromkeys(based_on))
             body = f"# {clean_title}\n\n{clean_content}\n"
             if source:
                 body += f"\n- Kaynak: {source}\n"
@@ -528,7 +540,7 @@ def write_learning(
                     else "ok"
                 )
                 out_new: dict[str, Any] = {"status": "CREATED", "path": res["path"], "sha256": res["sha256"]}
-                for key in ("similar_to", "soz_warning"):
+                for key in ("similar_to", "soz_warning", "kept_decisions"):
                     if res.get(key):
                         out_new[key] = res[key]
                 if clean_trace_id:

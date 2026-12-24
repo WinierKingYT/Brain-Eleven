@@ -21,7 +21,7 @@ geçemez (`tests/test_v2_status_file.py`): biten işin ayrıntısı PR'da ve
 
 ## Şu an (2026-12-24)
 
-- **Sürüm 2.9.0:** `soz` alanı (Eleven'ın kararı, Eleven'ın fikri, ajanın çıkarımı); Eleven'ın kararını ajan notu aramadan kaldıramaz. Eski notlar etiketlenmedi.
+- **Sürüm 2.9.0:** `soz` alanı (Eleven'ın kararı, Eleven'ın fikri, ajanın çıkarımı); ajan notu Eleven'ın kararının yerine geçemez. Eski notlar etiketlenmedi.
 - **Sürüm 2.8.0:** not geçmişi, `note-delete`, `note-history`, `note-restore` ve MCP karşılıkları. Saklama süreleri (20 sürüm, 180 gün) tahmin.
 - **Sürüm 2.7.1:** gizli anahtar filtresi (eksik biçimler eklendi, `task-...` gibi not adları artık reddedilmiyor), büyük mesajda kapanan hook, yeni kasada yanlış toparlama hatırlatması, bu dosyanın kısaltılması.
 - **Amaç sayfası ([AMAC.md](AMAC.md)):** projenin neden var olduğu, başarı ölçüsü ve sınırları; her işten önce okunur (PR #222).
