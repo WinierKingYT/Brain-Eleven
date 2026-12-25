@@ -368,7 +368,7 @@ def remove_section_item(body: str, heading: str, number: int) -> tuple[str, str]
     i = start + 1
     while i < end:
         line = lines[i]
-        if re.match(r"^\s*[-*]\s+", line) and not line.startswith((" ", "\t")):
+        if _ITEM_START_RE.match(line):
             j = i + 1
             while j < end and lines[j].strip() and (lines[j].startswith((" ", "\t"))):
                 j += 1
@@ -610,7 +610,10 @@ def standard_record(
 ESSENCE_SECTIONS: tuple[str, ...] = ("Kontrol Listesi", LEARNED_SECTION, "Doğrulama", "Teknikler", "Kaçınılacaklar")
 ESSENCE_LEARNED_MAX = 5
 _LEARNED_PREFIX_RE = re.compile(r"^([-*]\s+)\d{4}-\d{2}-\d{2} · [^·]* · ")
-_SENTENCE_END_RE = re.compile(r"(?<=[.!?])\s+(?=[A-ZÇĞİÖŞÜ])")
+ESSENCE_LEARNED_CHARS = 240  # one long difference must not take the room of the others
+_ITEM_START_RE = re.compile(r"^(?:[-*]|\d+[.)])\s+")
+_SENTENCE_END_RE = re.compile(r"[.!?]\s+(?=(?:\*\*)?[A-ZÇĞİÖŞÜ])")
+_NOT_SENTENCE_END_RE = re.compile(r"^(?:[-*]\s+(?:\[[ xX]\]\s*)?)?\d+$|(?:^|[\s(])(?:örn|vb|vs|bkz|yak|yakl|min|maks|max|no)$", re.IGNORECASE)
 DEFAULT_ESSENCE_CHARS = 2000
 _PLACEHOLDER_RE = re.compile(r"^\s*(?:[-*]\s*(?:\[[ xX]\]\s*)?)?\([^()]*\)\s*$")
 
@@ -645,7 +648,7 @@ def _section_items(lines: list[str]) -> list[str]:
             continue
         if contains_secret(line) or contains_any_secret(line):
             continue
-        if re.match(r"^\s*[-*]\s+", line) and not line.startswith((" ", "\t")):
+        if _ITEM_START_RE.match(line):
             items.append([line])
         elif items:
             items[-1].append(line)
@@ -660,14 +663,28 @@ def _section_items(lines: list[str]) -> list[str]:
     return out
 
 
+def _first_sentence(text: str) -> str:
+    for m in _SENTENCE_END_RE.finditer(text):
+        if text[m.start()] != "." or not _NOT_SENTENCE_END_RE.search(text[: m.start()]):
+            return text[: m.start() + 1]
+    return text
+
+
 def _essence_items(name: str, lines: list[str]) -> list[str]:
     """Items as the essence shows them: newest learned differences first, only the first sentence of a technique."""
     items = _section_items(lines)
-    if name == LEARNED_SECTION:
-        return [_LEARNED_PREFIX_RE.sub(r"\1", item) for item in reversed(items)][:ESSENCE_LEARNED_MAX]
+    if name not in (LEARNED_SECTION, "Teknikler"):
+        return items
+    from brain_eleven.runtime.capture_safety import contains_any_secret
+    from brain_eleven.runtime.secret_check import contains_secret
+
+    # Joined first, then checked again: a secret split over two lines is only visible in one line.
+    joined = [" ".join(item.split()) for item in items]
+    joined = [t for t in joined if not (contains_secret(t) or contains_any_secret(t))]
     if name == "Teknikler":
-        return [_SENTENCE_END_RE.split(" ".join(item.split()), maxsplit=1)[0] for item in items]
-    return items
+        return [_first_sentence(t) for t in joined]
+    recent = [_LEARNED_PREFIX_RE.sub(r"\1", t) for t in reversed(joined)][:ESSENCE_LEARNED_MAX]
+    return [t if len(t) <= ESSENCE_LEARNED_CHARS else t[: ESSENCE_LEARNED_CHARS - 1].rstrip() + "…" for t in recent]
 
 
 def essence_from_body(body: str, slug: str, *, max_chars: int = DEFAULT_ESSENCE_CHARS, header: str | None = None) -> str:
@@ -689,16 +706,16 @@ def essence_from_body(body: str, slug: str, *, max_chars: int = DEFAULT_ESSENCE_
     for name, items in parts:
         title = f"### {name}"
         if used + len(title) + 1 > max_chars:
-            break
+            continue
         kept: list[str] = []
         cost = len(title) + 1
         for item in items:
             if used + cost + len(item) + 1 > max_chars:
-                break
+                continue  # a shorter item or section after it may still fit
             kept.append(item)
             cost += len(item) + 1
         if not kept:
-            break
+            continue
         lines.append(title)
         lines.extend(kept)
         used += cost

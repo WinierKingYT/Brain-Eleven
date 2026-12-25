@@ -838,7 +838,7 @@ def test_b3_standard_essence_sections_order_clip_secret_and_placeholder(tmp_path
     assert text.endswith("Tam kart: Bilgi/Standartlar/react-kart/Kart.md")
     small = standard_essence(vault, "react-kart", max_chars=400)
     assert len(small["text"]) <= 400 and small["truncated"] is True
-    assert all(ln.startswith(("###", "- [ ] Madde", "Tam kart:")) for ln in small["text"].splitlines())
+    assert "- [ ] Madde 0" in small["text"] and set(small["text"].splitlines()) < set(text.splitlines())  # whole items only
 
 
 def test_b3_session_start_full_vault_keeps_essence_within_budget(tmp_path):

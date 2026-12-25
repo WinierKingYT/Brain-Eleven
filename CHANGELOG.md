@@ -22,7 +22,7 @@ Paket kayıtlarına (PyPI vb.) yayın yapılmaz.
 Örnekten öğrenilen teknik ve denemede bulunan fark sonraki işe ulaşır. 2.13.0 numarası anlamca aramaya ayrılı.
 
 ### Eklendi
-- Standart özü artık tekniklerin ilk cümlesini ve son 5 öğrenilen farkı da taşır (en yeni önce). Önceden ikisi de kartta kalıyor, ajana hiç gitmiyordu. Özün karakter sınırı aynı; uzun kartta Kaçınılacaklar önce kısalır.
+- Standart özü artık tekniklerin ilk cümlesini ve son 5 öğrenilen farkı da taşır (en yeni önce). Önceden ikisi de kartta kalıyor, ajana hiç gitmiyordu. Özün karakter sınırı aynı; sığmayan madde atlanır, sonraki bölümler yine gelir; uzun fark 240 karakterde kesilir.
 - Oturum başında ve mesajda verilen özün altında, bitince sonucu örnekle karşılaştırıp farkı kaydetmeyi isteyen hazır `standard-record` komutu durur. Alt ajanlara verilmez.
 
 ### Değişti
