@@ -23,7 +23,7 @@ from typing import Any, Callable
 import unicodedata
 import uuid
 
-from brain_eleven.projects.registry import ProjectRegistry
+from brain_eleven.projects.registry import ProjectRegistry, normalize_registry_root
 from brain_eleven.runtime.capture_safety import contains_any_secret
 from brain_eleven.runtime.secret_check import contains_secret
 from brain_eleven.runtime.path_safety import replace_with_retry
@@ -255,9 +255,12 @@ def resolve_project_label(vault: str | Path, cwd: str | None) -> str | None:
     # folder only by separators (11-orchestration vs "11 Orchestration") still finds its project.
     # Nearest folder first; at each level the old exact (Turkish-folded) match wins, then a match that
     # ignores spaces, -, _ and dots; two vault folders matching one level is ambiguous and skipped.
-    for name in _cwd_candidate_names(cwd):
+    for folder in _cwd_candidates(cwd):
+        name = folder.name
         target = normalize_turkish(name)
         exact = [f for f in folders if normalize_turkish(f) == target]
+        if exact and _is_namesake(vault_root, folder, name):
+            continue
         if len(exact) == 1:
             return exact[0]
         if exact:
@@ -266,9 +269,35 @@ def resolve_project_label(vault: str | Path, cwd: str | None) -> str | None:
         if not loose:
             continue
         near = [f for f in folders if _loose_project_key(f) == loose]
-        if len(near) == 1:
+        if len(near) == 1 and not _is_namesake(vault_root, folder, near[0]):
             return near[0]
     return None
+
+
+def _is_namesake(vault_root: Path, folder: Path, project: str) -> bool:
+    """True when *project* is enrolled at another, still existing folder with the same name as *folder*.
+
+    Two clients' ``site`` folders are two projects. An enrolled folder that is gone (moved) or lies inside
+    *folder* does not count.
+    """
+    reg_path = state_dir_for_vault(vault_root) / "project-registry.json"
+    if not reg_path.is_file():
+        return False
+    try:
+        here = Path(normalize_registry_root(folder))
+        for item in ProjectRegistry(reg_path).list_projects():
+            root = Path(str(item.get("root") or ""))
+            if (
+                item.get("status") == "active"
+                and _loose_project_key(str(item.get("project_label") or "")) == _loose_project_key(project)
+                and _loose_project_key(root.name) == _loose_project_key(folder.name)
+                and here not in (root, *root.parents)
+                and root.is_dir()
+            ):
+                return True
+    except (OSError, ValueError, RuntimeError):
+        pass
+    return False
 
 
 _PROJECT_ANCESTOR_LEVELS = 6
@@ -345,18 +374,18 @@ def _git_location(cwd: str) -> tuple[Path, Path] | None:
     return None
 
 
-def _cwd_candidate_names(cwd: str) -> list[str]:
-    """Folder names from *cwd* upward (nearest first), stopping before the home folder or the root.
+def _cwd_candidates(cwd: str) -> list[Path]:
+    """Folders from *cwd* upward (nearest first), stopping before the home folder or the root.
 
-    B27: in a linked worktree the main repository's name comes right after the worktree folder.
+    B27: in a linked worktree the main repository comes right after the worktree folder.
     """
     ancestors = _cwd_ancestors(cwd)
-    names = [p.name for p in ancestors]
+    found = list(ancestors)
     loc = _git_location(cwd)
     if loc and loc[1] != loc[0] and loc[0] in ancestors:
         at = ancestors.index(loc[0]) + 1
-        names[at:at] = [loc[1].name]
-    return names
+        found[at:at] = [loc[1]]
+    return found
 
 
 def _repo_name_hint(vault_root: Path, cwd: str | None) -> str | None:
@@ -379,7 +408,10 @@ def _repo_name_hint(vault_root: Path, cwd: str | None) -> str | None:
             pass
         except OSError:
             return None
-    return _safe_project_name(loc[1].name)
+    name = _safe_project_name(loc[1].name)
+    if name and _is_namesake(vault_root, loc[1], name):
+        return f"{_safe_project_name(loc[1].parent.name) or 'ayrı'}-{name}"
+    return name
 
 
 def _session_state_path(vault: str | Path, client: str, session_id: str) -> Path:

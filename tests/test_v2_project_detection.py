@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from brain_eleven.vault import init_vault, note_create
-from brain_eleven.vault.hooks import handle_session_start, resolve_project_label
+from brain_eleven.vault.hooks import _repo_name_hint, handle_session_start, resolve_project_label
 from brain_eleven.vault.paths import state_dir_for_vault
 
 
@@ -97,3 +97,29 @@ def test_session_start_from_subfolder_brings_handoff_card(tmp_path):
     )
     text = json.dumps(out, ensure_ascii=False)
     assert "Kamera geçişi yarım kaldı" in text
+
+
+def test_a_namesake_of_an_enrolled_folder_is_another_project(tmp_path):
+    from brain_eleven.projects.registry import ProjectRegistry
+
+    vault = _vault(tmp_path, "site")
+    ours = tmp_path / "musteriA" / "site"
+    theirs = tmp_path / "musteriB" / "site"
+    ours.mkdir(parents=True)
+    (theirs / ".git").mkdir(parents=True)
+    registry = ProjectRegistry(state_dir_for_vault(vault) / "project-registry.json")
+    entry = registry.register(ours, project_label="site")
+    assert resolve_project_label(vault, str(ours / "src")) == "site"
+    assert resolve_project_label(vault, str(theirs / "src")) is None
+    note_create(vault, "Projeler/site/Last-Session.md", "# Son Oturum\n\nA müşterisinin işi.\n", allow_similar=True)
+    out = handle_session_start(vault, {"session_id": "s", "cwd": str(theirs), "source": "startup"})
+    assert "A müşterisinin işi" not in json.dumps(out, ensure_ascii=False)
+    assert _repo_name_hint(vault, str(theirs / "src")) == "musteriB-site"
+
+    # The enrolled folder is inside this one (site/site), or it moved away: the name still finds the project.
+    inner = theirs / "site"
+    inner.mkdir()
+    registry.relocate(entry["project_id"], inner)
+    assert resolve_project_label(vault, str(theirs)) == "site"
+    registry.relocate(entry["project_id"], tmp_path / "artik-yok" / "site")
+    assert resolve_project_label(vault, str(theirs)) == "site"
