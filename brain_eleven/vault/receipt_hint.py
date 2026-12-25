@@ -6,40 +6,47 @@ import re
 import unicodedata
 
 # Receipts mostly report finished events (past tense), status or next steps. Lasting text either names a
-# decision or cause (_CUES), or says how something behaves or must be done: a clause that ends in a
-# non-past verb. Patterns see lower-case ASCII, so "çalışmıyor" and "calismiyor" are the same word.
+# decision (_CUES), or has a sentence about how something behaves or must be done, which ends a clause in
+# a non-past verb. Patterns see lower-case ASCII, so "çalışmıyor" and "calismiyor" are the same word.
 _CUES = re.compile(
-    r"""\bkarari?\s*: | \bkararlastir | \bkarar\s+(?:ver|al|kil) | \bvazgec | \bsecildi\b
-    | \b(?:birakildi|donuldu|reddedildi)\b | \bise\s+yarama
-    | \w\s+yerine\s.*(?:secildi|gecildi|kullan|[ae]c[ae]k|yor|m[ae]li)  # not "14 dk yerine 6 dk sürdü"
+    r"""\bkarari?\s*: | \bkararlastir | \bkarar\s+(?:ver|al|kil) | \bvazgec | \bsecildi[;:] | \bdonuldu\b
+    | \w\s+yerine\s[^.;,]*(?:secildi|gecildi|kullan|[ae]c[ae]k|m[ae]li)  # not "14 dk yerine 6 dk sürdü"
     | \bdegil\s+(?!ama\b|ancak\b|fakat\b|ve\b)\w
     | \beleven\b.*\b(?:iste(?:di|medi)|dedi|secti|onayladi|reddetti)\b
-    | \bkural(?:i|iyla|lari|lariyla)\b.*\b(?:ekle|isle|guncelle|kon)
-    | \b(?:hatasiydi|sorunuydu) | yuzunden | \bkok\s+neden | \b(?:sebebi|nedeni)(?:yle)?\b(?!\s+(?:arastir|aran|bil|bul|belli))
-    | \bcunku\b
-    | [dt][iu]g[iu](?:\s+icin|nd[ae]n)\b(?!.*\b(?:\w+m[ae]di|atlandi|isaretlendi|takildi|yeniden|tekrar|bekliyor)\b)
+    | \b(?:hatasiydi|sorunuydu) | yuzundendi | \bkok\s+neden
+    | \b(?:sebebi|nedeni)(?:yle)?\b(?!\s+(?:arastir|aran|bil|bul|belli))
+    # "çünkü pili bitmişti" and "kırık olduğu için silindi" are one-off causes
+    | (?:\bcunku|[dt][iu]g[iu]\s+icin)\b(?!(?:[^.;]|\.\w)*(?:(?<!yor)[dt][iu]|bekliyor)\b)
     | \bmeger\b | (?:yor|[aeiu]y)m[iu]s\b
     | \bbundan\s+(?:sonra|boyle)\b | \bartik\b.*[ae]c[ae]k | \bogrenildi\b | \basla\b | \bders\s*:
-    | \b(?:root\ cause|decided|instead\ of|because|lesson|from\ now\ on
-        |even\ when|unless|until|breaks|fails?\ (?:if|when|silently)|never|always|must|cannot|can't|do(?:es)?(?:\ not|n't))\b
+    | \b(?:root\ cause|decided|instead\ of|because|lesson|from\ now\ on|never|always|cannot|can't|do(?:es)?(?:\ not|n't))\b
     """,
     re.X,
 )
-_CLAUSE = re.compile(r"[.,;:!?()]+(?:\s+|$)|\s+(?:ama|ancak|fakat|cunku|yoksa)\s+")
-_PENDING = re.compile(
-    r"\b(?:henuz|hala|simdilik|sirada\w*|yarin|sonraki|kaldi"
-    r"|bekl(?:iyor|en|er|emede)\w*|onay(?:i|a|in)?|(?:duzeltil|tamamlan|bitiril|bakil)m[ae]\w*)\b"
+_SENTENCE = re.compile(r"[.;!?]+(?:\s+|$)")
+_CLAUSE = re.compile(r"[,:()]+(?:\s+|$)|\s+(?:ama|ancak|fakat|cunku|yoksa)\s+")
+# A sentence with one of these is about unfinished work, a release or the delivered work itself.
+_STATUS = re.compile(
+    r"\b(?:henuz|hala|simdilik|sirada\w*|yarin|haftaya|cuma\w*|pazartesi\w*|bu\s+(?:aksam|hafta)|sonraki|kaldi|eksik|artik|onay(?:i|a|in)?|bekl(?:iyor|en|er|emede)\w*"
+    r"|(?:duzeltil|tamamlan|bitiril|bakil|arastiril|birlestiril|incelen)(?:m[ae]|[ae]c|[iu]y)\w*"
+    r"|main'de|birlesti|yayinda|yayinlandi|surum\w*)\b|\d\.\d+\.\d"
 )
-_OPEN_DEFECT = re.compile(r"\b(?:bakil|duzeltil|arastiril|birlestiril|incelen)(?:[ae]c[ae]k|[iu]yor)\b")
-_RELEASE = re.compile(r"\d\.\d+\.\d|\b(?:main'de|birlesti|yayinda|yayinlandi|surum\w*)\b")
-_DONE = re.compile(r"\b(?!(?:kendi|simdi|alti|kredi)\b)[a-z]+[dt][iu](?:lar|ler)?\b|\b(?:hazir|tamam)\b")
-_CONDITION = re.compile(r"(?:[iu]nc[ae]|[dt][iu]g[iu]nd[ae]|[aeiu]rs[ae]|m[ae]d[ae]n|m[ae]k)\b")
-# Clause endings, strongest first.
-_MUST = re.compile(r"(?:m[ae]li|\w{2}s[iu]n(?:lar|ler)?|\bgerek(?:iyor|ir|li)?|\bsart|\blazim|\bzorunlu|\byasak|\bkullan(?:ma)?)$")
+_DONE = re.compile(r"\b(?!(?:kendi|simdi|alti|kredi)\b)[a-z]+(?:d|(?<!n)t)[iu](?:lar|ler)?\b|\b(?:hazir|tamam)\b")
 _NEVER = re.compile(r"(?:\w{2}m[ae](?:z|zlar|zler|yiz)|[iu]yoruz|m[ae]y[ae]c[ae]k)$")
-_HABIT = re.compile(r"(?:m[iu]yor(?:lar)?|\w{2}(?<![ae]b)[aeiu][ln][iu]r|\b(?:kalir|olur|eder|verir))$")
-_NOW = re.compile(r"\w[iu]yor(?:uz|lar)?$")
-_NOW_STATUS = re.compile(r"\b(?:sur|gec|calis|gorun|incel|yaz|hazirl|ed|ist|\w{2,}(?<!boz)[aeiu][ln])[iu]yor(?:uz|lar)?$")
+_RULE = re.compile(
+    r"(?:m[ae]li|\w{2}s[iu]n(?:lar|ler)?|m[ae](?:k|s[iu]|l[ae]ri)\s+(?:gerek\w*|lazim)|\b(?:sart|zorunlu|yasak|kullan(?:ma)?)"
+    r"|m[iu]yor(?:lar)?|\w{2}(?<![ae]b)[aeiu][ln][iu]r|\b(?:kalir|olur|eder|verir))$"
+)
+# "Düğme lambayı açıyor" only describes a feature, so a positive "-yor" needs a sign of harm or of a limit.
+_BEHAVES = re.compile(r"\w[iu]yor(?:lar)?$")
+_HARM = re.compile(
+    r"\b(?:boz|bozul|kiril|cok|kes|kesil|kilitl|kilitlen|redded|engell|engellen|dusur|kaybol|kaybed|yut|atl|kop|kopar|takil"
+    r"|yanil|yanilt|sap|kis|ez|ezil|cakis|sis|sizdir|gecik|yavasl|zorl|cek[iu]l|hata\s+ver|yok\s+say|geri\s+cevir)[iu]yor"
+)
+_LIMIT = re.compile(
+    r"\w[dt][ae]n\s+(?:\w+\s+)?(?:fazla|cok|uzun|kisa|buyuk|kucuk|sik|sonra)\w*\b|\w{2}m[ae]d[ae]n\b"
+    r"|\b(?:varsayilan|sessizce|bile|yanlis|hatali|bozuk|yarida)\b"
+)
 _TITLE_MAX = 60
 PLACEHOLDER = "<dersi buraya yaz>"
 
@@ -49,35 +56,22 @@ def _fold(text: str) -> str:
     return " ".join("".join(c for c in text if not unicodedata.combining(c)).split())
 
 
-def _states_a_rule(clause: str, before: str, whole: str) -> bool:
-    if _PENDING.search(clause):
+def _states_a_rule(sentence: str) -> bool:
+    if _STATUS.search(sentence):
         return False
-    sentence = re.split(r"[.;]\s", before)[-1]
-    done, condition = _DONE.search(sentence), _CONDITION.search(clause)
-    if _MUST.search(clause):
-        return not done  # "ses alındı ama tekrar alınmalı" is a to-do
-    # "2.4 birleşti: liste sayfalı geliyor" and "artık donmuyor" describe the delivered work.
-    if _RELEASE.search(sentence) or _OPEN_DEFECT.search(whole) or re.search(r"\bartik\b", clause):
-        return False
-    if _NEVER.search(clause):
-        return True
-    if _HABIT.search(clause):
-        return bool(condition or not done)
-    if not _NOW.search(clause) or _DONE.search(before):
-        return False
-    return not _NOW_STATUS.search(clause) or bool(condition and not _DONE.search(whole))
+    for clause in _CLAUSE.split(sentence):
+        if _NEVER.search(clause) or _RULE.search(clause):
+            return True
+        if _BEHAVES.search(clause) and (_HARM.search(clause) or _LIMIT.search(clause)):
+            return True
+        if _DONE.search(clause):
+            return False  # what follows a finished event describes the result: "eklendi, 3 öğe gösteriyor"
+    return False
 
 
 def looks_lasting(text: str) -> bool:
     folded = _fold(text[:4000] if text else "")  # keeps the scan fast on a pasted wall of text
-    if _CUES.search(folded):
-        return True
-    start = 0
-    for end in [m.span() for m in _CLAUSE.finditer(folded)] + [(len(folded), len(folded))]:
-        if _states_a_rule(folded[start:end[0]], folded[:start], folded):
-            return True
-        start = end[1]
-    return False
+    return bool(_CUES.search(folded)) or any(map(_states_a_rule, _SENTENCE.split(folded)))
 
 
 def _clean(text: str, extra: str = "") -> str:
