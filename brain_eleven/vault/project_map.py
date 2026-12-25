@@ -6,6 +6,7 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any
 
+from .frontmatter import public_sql
 from .index import _connect, _norm_rel_fold, _safe_meta, index_db_path, row_is_untrusted, sync_vault
 from .paths import is_safe_vault_file, validate_vault_root
 from .search_text import normalize_turkish
@@ -137,10 +138,10 @@ def generate_project_map(vault: str | Path, project: str) -> dict[str, Any]:
     top_linked: list[tuple[str, str, int]] = []
     with closing(_connect(db_path)) as conn:
         all_rows = conn.execute(
-            """
+            f"""
             SELECT rel_path, title, note_type, project, validity, visibility, frontmatter_json, updated_at
             FROM notes
-            WHERE COALESCE(LOWER(visibility), 'public') != 'private'
+            WHERE {public_sql()}
               AND COALESCE(LOWER(validity), 'valid') != 'rejected'
             """
         ).fetchall()
@@ -167,13 +168,13 @@ def generate_project_map(vault: str | Path, project: str) -> dict[str, Any]:
         if proj_paths:
             counts: dict[str, int] = {}
             raw_pairs = conn.execute(
-                """
+                f"""
                 SELECT l.src_rel, l.target_rel
                 FROM links l
                 JOIN notes n ON n.rel_path = l.src_rel
                 WHERE l.status = 'resolved'
                   AND l.target_rel IS NOT NULL
-                  AND COALESCE(LOWER(n.visibility), 'public') != 'private'
+                  AND {public_sql('n.')}
                   AND COALESCE(LOWER(n.validity), 'valid') != 'rejected'
                 """
             ).fetchall()
@@ -280,7 +281,7 @@ def _discover_projects(vault_root: Path) -> list[str]:
         with closing(_connect(db_path)) as conn:
             for row in conn.execute(
                 "SELECT rel_path, project, frontmatter_json FROM notes WHERE project != ''"
-                " AND COALESCE(LOWER(visibility), 'public') != 'private'"
+                f" AND {public_sql()}"
                 " AND COALESCE(LOWER(validity), 'valid') != 'rejected'"
             ):
                 pname = str(row["project"] or "").strip()

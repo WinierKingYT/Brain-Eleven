@@ -14,7 +14,7 @@ from pathlib import Path
 import re
 from typing import Any, Callable
 
-from .frontmatter import SOZ_LABELS, is_untrusted, note_soz, soz_section_line
+from .frontmatter import SOZ_LABELS, FrontmatterEditError, is_private, is_untrusted, note_soz, soz_section_line
 from .paths import is_safe_vault_file, validate_vault_root
 from .search_text import normalize_turkish
 from .writer import (
@@ -332,10 +332,6 @@ def _norm_section(chunk: str) -> str:
     return "\n".join(ln.rstrip() for ln in chunk.replace("\r\n", "\n").strip().splitlines())
 
 
-def _is_private(frontmatter: dict[str, Any]) -> bool:
-    return str(frontmatter.get("visibility") or "").strip().lower() == "private"
-
-
 def _append_note(
     vault_root: Path,
     rel: str,
@@ -353,7 +349,7 @@ def _append_note(
             current = note_read(vault_root, rel)
         except NoteNotFoundError:
             current = None
-        if private and not rel.endswith("-gizli.md") and (current is None or not _is_private(current["frontmatter"])):
+        if private and not rel.endswith("-gizli.md") and (current is None or not is_private(current["frontmatter"].get("visibility"))):
             rel = rel.removesuffix(".md") + "-gizli.md"
             continue
         try:
@@ -436,7 +432,7 @@ def _threads_archives(vault_root: Path) -> list[tuple[str, str | None, bool, lis
         fm = note["frontmatter"]
         if str(fm.get("validity") or "").strip().lower() == "rejected" or is_untrusted(note["path"], fm):
             continue
-        out.append((note["path"], _archive_target(vault_root, path.stem, str(fm.get("source") or "")), _is_private(fm), _units(note["body"])))
+        out.append((note["path"], _archive_target(vault_root, path.stem, str(fm.get("source") or "")), is_private(fm.get("visibility")), _units(note["body"])))
     return out
 
 
@@ -549,7 +545,7 @@ def companion_compact(
                 break
 
             is_threads = rel_path.rsplit("/", 1)[-1].casefold() == "threads.md"
-            private = _is_private(current["frontmatter"])
+            private = is_private(current["frontmatter"].get("visibility"))
             moved: list[str] = []
             if is_threads:
                 lines = body.replace("\r\n", "\n").splitlines()
@@ -600,7 +596,7 @@ def companion_compact(
                 if not is_threads and str(current["frontmatter"].get("validity") or "").strip().lower() != "rejected":
                     _carry_lines(vault_root, rel_path, current["frontmatter"], cards, private=private)
                 note_edit(vault_root, rel_path, expected_hash=current["sha256"], body=new_body)
-            except VaultSafetyError as exc:
+            except (VaultSafetyError, FrontmatterEditError) as exc:
                 skipped.append({"source": rel_path, "reason": str(exc)})
                 completed = True
                 break
@@ -712,7 +708,7 @@ def recover_threads(vault: str | Path, *, apply: bool = False) -> dict[str, Any]
             try:
                 if _append_to_threads(vault_root, target, build, private=private):
                     restored += len(todo)
-            except VaultSafetyError as exc:
+            except (VaultSafetyError, FrontmatterEditError) as exc:
                 skipped.append({"source": target, "reason": str(exc)})
     out: dict[str, Any] = {
         "status": "RECOVERED" if restored else "UNCHANGED" if apply else "LISTED",

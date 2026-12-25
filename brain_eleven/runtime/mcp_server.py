@@ -28,7 +28,7 @@ from brain_eleven.vault import (
     write_learning,
     write_receipt,
 )
-from brain_eleven.vault.frontmatter import SOZ_LABELS
+from brain_eleven.vault.frontmatter import SOZ_LABELS, is_private, parse_note, update_frontmatter
 from brain_eleven.vault.index import _norm_rel_fold, closest_notes, note_summaries
 from brain_eleven.vault.writer import NoteNotFoundError, check_not_root_card
 from brain_eleven.vault.paths import resolve_vault_note, validate_vault_root
@@ -355,8 +355,7 @@ class BrainMcpServer:
             if not self.project_norm or target_proj != self.project_norm:
                 raise PermissionError(f"Path outside server project scope ({self.project or 'global'}): {clean_rel}")
         if frontmatter is not None:
-            vis = str(frontmatter.get("visibility") or "public").strip().lower()
-            if for_read and vis == "private":
+            if for_read and is_private(frontmatter.get("visibility")):
                 raise PermissionError(f"Private note cannot be read over MCP: {clean_rel}")
             if not self.allow_all_projects:
                 fm_proj = normalize_turkish(str(frontmatter.get("project") or "").strip())
@@ -522,6 +521,8 @@ class BrainMcpServer:
 
         if name == "brain_standard_list":
             std = standard_list(self.vault_root)
+            std["standards"] = [s for s in std["standards"] if self._may_show(s["card_path"])]
+            std["count"] = len(std["standards"])
             if _concise(args):
                 cards = [s.get("card_path") for s in std.get("standards") or [] if s.get("card_path")]
                 return {"status": std.get("status", "OK"), "standards": self._summaries(cards)}
@@ -599,12 +600,11 @@ class BrainMcpServer:
             extra = {k: str(args[k]) for k in ("description", "soz") if args.get(k)}
             if extra:
                 if fm is None:
-                    from brain_eleven.vault.frontmatter import parse_note
-
-                    fm, content = parse_note(content)
-                fm = {**fm, **extra}
+                    content = update_frontmatter(content, extra)
+                else:
+                    fm = {**fm, **extra}
             check_not_root_card(resolve_vault_note(self.vault_root, str(args.get("path") or ""))[1])
-            clean_rel = self._assert_path_in_scope(str(args.get("path") or ""), frontmatter=fm)
+            clean_rel = self._assert_path_in_scope(str(args.get("path") or ""), frontmatter=parse_note(content)[0] if fm is None and extra else fm)
             res = note_create(
                 self.vault_root,
                 clean_rel,
@@ -820,7 +820,7 @@ class BrainMcpServer:
                 print(f"[brain-eleven mcp] internal error: {exc}", file=sys.stderr, flush=True)
                 resp = {"jsonrpc": "2.0", "id": None, "error": {"code": -32603, "message": "Internal error"}}
             if resp is not None:
-                raw_out.write((json.dumps(resp, ensure_ascii=False) + "\n").encode("utf-8"))
+                raw_out.write((json.dumps(resp, ensure_ascii=False) + "\n").encode("utf-8", errors="replace"))
                 raw_out.flush()
         return 0
 

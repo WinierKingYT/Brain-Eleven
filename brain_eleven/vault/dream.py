@@ -20,7 +20,7 @@ from typing import Any
 from brain_eleven.runtime.secret_check import contains_secret
 from brain_eleven.runtime.token_estimate import ConservativeTokenEstimator
 
-from .frontmatter import SOZ_DECISION, note_soz, relation_links, soz_section_line, validate_soz
+from .frontmatter import SOZ_DECISION, FrontmatterEditError, note_soz, relation_links, soz_section_line, validate_soz
 from .index import (
     _build_target_lookup,
     _connect,
@@ -547,6 +547,8 @@ def dream_apply(
                 applied.append({"index": item["index"], "action": action, "path": old_rel, "new": new_rel})
         except NoteConflictError as exc:
             skipped.append({"index": item["index"], "action": action, "reason": f"conflict: {exc}"})
+        except FrontmatterEditError as exc:
+            skipped.append({"index": item["index"], "action": action, "reason": str(exc)})
 
     stamp = now or _local_now()
     counts = {a: sum(1 for x in applied if x["action"] == a) for a in VALID_ACTIONS if a != "dokunma"}

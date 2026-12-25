@@ -284,7 +284,7 @@ def test_interrupted_history_move_finishes_on_the_next_install(tmp_path, vault, 
 
 
 def test_damaged_copy_is_refused_and_failed_delete_leaves_nothing(vault, monkeypatch):
-    def locked(_path):
+    def locked(_path, _before):
         raise PermissionError("in use")
 
     monkeypatch.setattr(history_mod, "_unlink_with_retry", locked)
@@ -311,7 +311,7 @@ def _set_public(vault):
 
 
 def test_note_removed_by_another_program_during_delete_keeps_its_copy(vault, monkeypatch):
-    def already_gone(path):
+    def already_gone(path, _before):
         path.unlink()
         raise FileNotFoundError(path)
 
@@ -332,3 +332,46 @@ def test_mcp_survives_a_damaged_copy_and_a_neighbour_removed_by_hand(vault):
     assert len(server._call_tool("brain_note_history", {"path": REL})["versions"]) == 2
     (vault / hidden).unlink()
     assert hidden not in json.dumps(server._call_tool("brain_links", {"note": REL}), ensure_ascii=False)
+
+
+def test_note_gone_when_delete_looks_again_counts_as_deleted(vault, monkeypatch):
+    real = history_mod._unlink_with_retry
+    sha = _sha(vault)
+
+    def vanish_first(path, before):
+        path.unlink()
+        real(path, before)
+
+    monkeypatch.setattr(history_mod, "_unlink_with_retry", vanish_first)
+    assert note_delete(vault, REL, expected_hash=sha, reason="x")["status"] == "DELETED"
+    assert ["-delete-" in v["version"] for v in note_history(vault, REL)["versions"]] == [True]
+    note_restore(vault, REL)
+    assert "izometrik" in (vault / REL).read_text(encoding="utf-8")
+
+
+def test_note_changed_during_delete_stays_and_leaves_no_copy(vault, monkeypatch):
+    real = history_mod._unlink_with_retry
+    sha = _sha(vault)
+
+    def change_first(path, before):
+        path.write_text("başka programın metni", encoding="utf-8")
+        real(path, before)
+
+    monkeypatch.setattr(history_mod, "_unlink_with_retry", change_first)
+    with pytest.raises(ValueError):
+        note_delete(vault, REL, expected_hash=sha, reason="x")
+    assert (vault / REL).read_text(encoding="utf-8") == "başka programın metni"
+    assert note_history(vault, REL)["versions"] == []
+
+
+def test_interrupted_edit_of_a_note_removed_since_keeps_its_new_text(vault):
+    from brain_eleven.vault import writer
+
+    target, new = vault / REL, "# Kamera\n\nyarım kalan yeni metin\n".encode()
+    temp = writer._write_temp_for_target(target, new)
+    writer._write_intent(vault, REL, target, temp, _sha(vault), writer.sha256_bytes(new))
+    target.unlink()
+    writer.recover_intents(vault)
+    assert not target.exists() and not temp.exists()
+    note_restore(vault, REL)
+    assert target.read_bytes() == new

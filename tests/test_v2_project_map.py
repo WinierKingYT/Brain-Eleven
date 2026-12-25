@@ -244,11 +244,11 @@ def test_receipts_section_and_decision_learning_first(tmp_path):
 def test_a_project_named_only_in_a_private_note_gets_no_map(tmp_path):
     vault = tmp_path / "kasa"
     init_vault(vault)
-    for project, fm in (("Gizli Şirket", {"visibility": "private"}), ("Bitti", {"validity": "rejected"}), ("Açık", {})):
+    for project, fm in (("Gizli Şirket", {"visibility": "private"}), ("Gizli Liste", {"visibility": ["private"]}), ("Bitti", {"validity": "rejected"}), ("Açık", {})):
         note_create(
             vault, f"Bilgi/Kavramlar/{project}.md", f"# {project}\n\nnot\n",
             frontmatter={"type": "learning", "project": project, **fm}, allow_similar=True, log_daily=False,
         )
     made = {p["project"] for p in generate_all_project_maps(vault)["projects"]}
-    assert "Açık" in made and not made & {"Gizli Şirket", "Bitti"}
+    assert "Açık" in made and not made & {"Gizli Şirket", "Gizli Liste", "Bitti"}
     assert not (vault / "Projeler" / "Gizli Şirket").exists()

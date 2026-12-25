@@ -7,19 +7,17 @@ geçemez (`tests/test_v2_status_file.py`): biten işin ayrıntısı PR'da ve
 
 ## Eleven'a kalanlar
 
-- Codex: `.\kur.ps1 -Codex` (ya da `install --client codex`), sonra Codex'te `/hooks` ile Brain hook'larını onayla (B12).
+- Codex'te `/hooks` ekranında Brain hook'larını onayla (kurulu, hiç çalışmadı).
 - AI Asset Studio: kartlara `paths` ekle, `standard-rules --exclude` çalıştır (B5).
-- `ollama pull bge-m3` (Ollama kuruluysa). `install` artık vektörü otomatik moda alıyor, model gelince kendiliğinden açılır (B16); ardından vektör açık sınav.
-- Gerçek kasa yolu (`~/.brain-eleven/vault.json`): Görev 6-7 ağırlıkları gerçek veriyle yeniden ölçülecek.
-- Kasada birkaç hafta veri birikince ilk `dream prepare` / `beyin-toparla` (B8).
-- `.secrets.baseline` (detect-secrets) artık olmayan v1 dosyalarını listeliyor ve hiçbir iş akışı kullanmıyor: yerelde pre-commit ile kullanıyorsan `detect-secrets scan > .secrets.baseline` ile yenile, kullanmıyorsan sil. Depoda gerçek gizli anahtar bulunmadı (yalnız testlerdeki sahte örnekler).
-- GitHub Release yayını: depo herkese açık olduğu için yayın senin onayını bekliyor. Hiç etiket atılmadı (son etiket `v2.0.0`). `v2` şimdi 2.9.0'da (`CHANGELOG.md`); 2.1.0–2.8.0 bölümleri de yerinde. "Yayınla" dersen `v2.9.0` etiketi atılır, `release.yml` testleri çalıştırıp arşivi ve SHA256 özetini yayınlar (istersen önceki sürümler de kendi commit'lerine).
-- Gerçek ölçüm sürümü (arama ayarlarını gerçek notlarla yeniden ölçmek; eski planda 2.4.0, numarası başlarken verilir) senin 1-2 haftalık kullanımını bekliyor: `rapor --ozet` çıktısındaki "Ölçüm verisi" satırı "yeterli" deyince başlanır (50 gerçek not ve 20 gerçek soru, tahmin). Vektör ölçümü için `ollama pull bge-m3` de gerekli.
-- G4/G11 sürümü (eski planda 2.5.0; G4/G11 gerçek ajanla, en fazla 60 çalıştırma) AI Asset Studio G7 sonucunu bekliyor.
-- Birleşmiş PR dallarını silmek: otomatik mod engelledi; "dalları sil" dersen yalnız birleşmiş dallar silinir (arşiv dalları ve açık PR'lar kalır).
+- Anlamca arama (2.13.0): `rapor --ozet` "Ölçüm verisi" için "yeterli" deyince ve en az 7 kullanım günü olunca başlar; 25 Aralık'ta gerçek soru 0/20, gün 2. O zaman `ollama pull bge-m3` de gerekir.
+- G4/G11 sürümü (gerçek ajanla, en fazla 60 çalıştırma) AI Asset Studio G7 sonucunu bekliyor.
+- GitHub Release: depo herkese açık, yayın senin onayını bekliyor. Son etiket `v2.0.0`.
+- Birleşmiş PR dallarını silmek: "dalları sil" dersen yalnız birleşmiş dallar silinir.
+- `.secrets.baseline` eski v1 dosyalarını listeliyor, hiçbir iş akışı kullanmıyor: yerelde pre-commit ile kullanmıyorsan silinebilir.
 
-## Şu an (2026-12-24)
+## Şu an (2026-12-25)
 
+- **Sürüm 2.12.11:** not yazarken elle yazılan satır kaybolmaz; gizlilik ve şifre süzgeci sıkılaştı (hata avı 2).
 - **Sürüm 2.12.10:** bozulan dizin kendini onarır; kurulum ve proje tanıma hataları düzeldi (hata avı 1).
 - **Sürüm 2.12.9:** uzun notta soruya uyan bölüm gelir (gelişim paketi 4); alt ajan raporlarına not eklenmez.
 - **Sürüm 2.12.8:** `doctor --mesaj` bir notun neden gelip gelmediğini söyler (gelişim paketi 7).
@@ -35,8 +33,6 @@ geçemez (`tests/test_v2_status_file.py`): biten işin ayrıntısı PR'da ve
 - **Sürüm 2.10.0:** günlük kasa yedeği (`yedek ac`), Antigravity bağlantısı, `receipt --client` araç etiketleri.
 - **Sürüm 2.9.1:** gereksiz not 44/63 -> 23/63; hedef 17 idi, Eleven bu hâliyle kabul etti.
 - **Sürüm 2.9.0:** `soz` alanı (Eleven'ın kararı, Eleven'ın fikri, ajanın çıkarımı); ajan notu Eleven'ın kararının yerine geçemez. Eski notlar etiketlenmedi.
-- **Sürüm 2.8.0:** not geçmişi, `note-delete`, `note-history`, `note-restore` ve MCP karşılıkları. Saklama süreleri (20 sürüm, 180 gün) tahmin.
-- **Sürüm 2.7.1:** gizli anahtar filtresi (eksik biçimler eklendi, `task-...` gibi not adları artık reddedilmiyor), büyük mesajda kapanan hook, yeni kasada yanlış toparlama hatırlatması, bu dosyanın kısaltılması.
 - **Amaç sayfası ([AMAC.md](AMAC.md)):** projenin neden var olduğu, başarı ölçüsü ve sınırları; her işten önce okunur (PR #222).
 
 ## Sırada

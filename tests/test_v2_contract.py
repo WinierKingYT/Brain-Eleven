@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import closing
 import io
 import json
 from pathlib import Path
@@ -500,3 +501,19 @@ def test_g13_trace_id_index_rebuild_v1_upgrade_context_search_and_contract(tmp_p
     by_name = {c["name"]: c for c in contract["commands"]}
     for cmd_name in ("context", "search", "receipt", "learn"):
         assert "--trace-id" in by_name[cmd_name]["flags"]
+
+
+def test_index_of_the_previous_version_is_read_again_and_keeps_vectors(tmp_path, monkeypatch):
+    monkeypatch.setenv("BRAIN_ELEVEN_STATE_DIR", str(tmp_path / "state"))
+    vault = tmp_path / "kasa"
+    init_vault(vault)
+    note_create(vault, "Bilgi/Gizli.md", "metin", frontmatter={"title": "Gizli", "type": "note", "visibility": "private"})
+    sync_vault(vault)
+    with closing(sqlite3.connect(index_db_path(vault))) as conn, conn:
+        conn.execute("UPDATE meta SET value = '5' WHERE key = 'schema_version'")
+        conn.execute("UPDATE notes SET visibility = 'public' WHERE rel_path = 'Bilgi/Gizli.md'")  # as 5 read it
+        conn.execute("INSERT INTO vectors VALUES ('Bilgi/Gizli.md', 'x', 0, 'm', 1, 1.0, x'00')")
+    sync_vault(vault)
+    with closing(sqlite3.connect(index_db_path(vault))) as conn:
+        assert conn.execute("SELECT visibility FROM notes WHERE rel_path = 'Bilgi/Gizli.md'").fetchone()[0] == "private"
+        assert conn.execute("SELECT COUNT(*) FROM vectors").fetchone()[0] == 1

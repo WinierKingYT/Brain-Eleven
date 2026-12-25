@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import random
 from pathlib import Path
 import subprocess
 import sys
@@ -36,6 +37,7 @@ from brain_eleven.vault import (
     write_learning,
     write_receipt,
 )
+from brain_eleven.vault.frontmatter import FrontmatterEditError, parse_note, update_frontmatter
 from brain_eleven.vault.paths import VaultPathError
 from brain_eleven.vault.writer import _lock_digest, sha256_bytes
 
@@ -662,3 +664,118 @@ def test_g11_nfc_nfd_and_case_variants_share_lock(tmp_path):
             holder.wait(timeout=5)
 
 
+_HAND_YAML = """---
+# elle yazıldı
+surum: 2.10
+not: |+
+  satır bir
+
+  # yorum değil
+kisiler:
+  - ad: Ali
+    tel: 0532
+durum: açık  # bekliyor
+tags:
+  - oyun
+uzun: birinci parça
+  devam eden parça
+---
+
+gövde
+"""
+
+
+@pytest.mark.parametrize("eol", ["\n", "\r\n"])
+def test_frontmatter_edit_changes_only_the_named_key(tmp_path, eol):
+    vault = tmp_path / "kasa"
+    init_vault(vault)
+    path = vault / "Bilgi/Elle.md"
+    raw = _HAND_YAML.replace("\n", eol)
+    path.write_bytes(raw.encode())
+
+    def edit(**kw):
+        return note_edit(vault, "Bilgi/Elle.md", expected_hash=note_read(vault, "Bilgi/Elle.md")["sha256"], **kw)
+
+    edit(frontmatter_updates={"durum": "bitti", "yeni": ["a: b"], "surum": 2.1})
+    expected = raw.replace("durum: açık", "durum: bitti").replace(f"parça{eol}---", f"parça{eol}yeni:{eol}  - \"a: b\"{eol}---")
+    assert path.read_bytes() == expected.encode()
+    edit(body="yeni gövde")
+    assert path.read_bytes() == expected.replace("gövde", "yeni gövde").encode()
+    edit(append="ek", frontmatter_updates={"tags": ["oyun", "ses"]})
+    expected = expected.replace("gövde", "yeni gövde").replace(f"  - oyun{eol}", f"  - oyun{eol}  - ses{eol}") + f"ek{eol}"
+    assert path.read_bytes() == expected.encode()
+    for key in ("kisiler", "uzun"):
+        with pytest.raises(ValueError, match="was not changed"):
+            edit(frontmatter_updates={key: "x"})
+    with pytest.raises(ValueError, match="was not changed"):
+        edit(frontmatter_updates={"liste": [{"ad": "Ali"}]})
+    assert path.read_bytes() == expected.encode()
+
+
+def test_frontmatter_update_fuzz():
+    rnd = random.Random(2)
+    values = ["2.10", "a: b", "x # y", "'t'", "- x", "C:\\y\\", "İğne", "", None, True, 7, 2.5, [], ["ı", "#a"], {"k": "v"}, "iki\nsatır"]
+    shapes = [
+        ["K: 1.50"], ["K: düz  # yorum"], ["K:", "  - a", "  - b c"], ["K:", "- a"], ["K: |", "  x: y", "", "  # z"],
+        ["K:", "  - ad: A", "    tel: 05"], ["K: uzun", "  devam"], ["K:", "  a: 1"], ["K:", "  - a", "  # iç", "  - b"], ["K: {a: 1}"], ["# K: yorum"],
+        ["K:", "  - a", "  -", "  - b"], ["K: [a, b] # not"], ["K: # not", "  - a"], ["K: [a,", "  b]"], ["K: [", "  a,", "]"],
+    ]
+    done = refused = 0
+    for _ in range(3000):
+        keys = rnd.sample("abcdef", 4)
+        blocks = {k: [ln.replace("K", k, 1) for ln in rnd.choice(shapes)] for k in keys}
+        eol = rnd.choice(["\n", "\r\n"])
+        text = eol.join(["---", *(ln for b in blocks.values() for ln in b), "---", "", "gövde", ""])
+        key, value = rnd.choice([*keys, "yeni"]), rnd.choice(values)
+        try:
+            new = update_frontmatter(text, {key: value})
+        except FrontmatterEditError:
+            refused += 1
+            continue
+        done += 1
+        assert parse_note(new)[0][key] == ("iki satır" if value == "iki\nsatır" else value)
+        kept = [ln for k, b in blocks.items() if k != key or b[0].startswith("#") for ln in b]
+        lines = iter(new.split(eol))
+        assert all(ln in lines for ln in kept), (text, new)
+        assert new.endswith(eol.join(["---", "", "gövde", ""]))
+    assert done > 1500 and refused > 100
+
+
+@pytest.mark.parametrize(
+    ("old", "value", "new"),
+    [
+        ("tags:\n  - a\n  -\n  - b", ["x"], "tags:\n  - x"),
+        ("tags:\n  - a\n  - ", ["x"], "tags:\n  - x"),
+        ("tags: [a, b] # not", ["x", "y"], "tags:  # not\n  - x\n  - y"),
+        ("tags: # not\n  - a\n  - b", ["x"], "tags:  # not\n  - x"),
+        ("tags: [a,\n  b]", ["x"], "tags:\n  - x"),
+        ("tags: [\n  a,\n  b\n]", ["x"], "tags:\n  - x"),
+        ("tags: a", "bir\r\niki", "tags: bir iki"),
+        ("tags: a", ["bir\niki"], "tags:\n  - bir iki"),
+    ],
+)
+def test_ordinary_frontmatter_edits_are_accepted(old, value, new):
+    note = "---\ntitle: T\n{}\nson: z\n---\ngövde\n"
+    if "\n" in old or "[" in old:
+        assert parse_note(note.format(old))[0]["tags"][0] == "a"  # a merge must see the old items
+    out = update_frontmatter(note.format(old), {"tags": value})
+    assert out == note.format(new)
+    assert parse_note(out)[0]["tags"] == (["x", "y"] if "y" in value else ["x"] if "x" in value else "bir iki" if isinstance(value, str) else ["bir iki"])
+
+
+def test_comment_inside_a_flow_list_is_not_lost():
+    with pytest.raises(FrontmatterEditError):
+        update_frontmatter("---\ntags: [a,\n  b, # ikinci\n  c]\n---\n", {"tags": ["x"]})
+
+
+def test_content_that_starts_with_a_rule_keeps_title_and_project(tmp_path):
+    vault = tmp_path / "kasa"
+    init_vault(vault)
+    note_create(vault, "Bilgi/Cizgi.md", "eski", frontmatter={"title": "Çizgi", "type": "note", "project": "Alfa"})
+    note_edit(
+        vault, "Bilgi/Cizgi.md", expected_hash=note_read(vault, "Bilgi/Cizgi.md")["sha256"],
+        content="---\nilk bölüm\n\n---\nikinci bölüm\n", frontmatter_updates={"tags": ["x"]},
+    )
+    note = note_read(vault, "Bilgi/Cizgi.md")
+    assert note["frontmatter"]["title"] == "Çizgi" and note["frontmatter"]["project"] == "Alfa"
+    assert "ilk bölüm" in note["body"] and "ikinci bölüm" in note["body"]

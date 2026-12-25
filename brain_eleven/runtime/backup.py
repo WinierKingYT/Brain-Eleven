@@ -19,6 +19,7 @@ import re
 import shutil
 import subprocess
 import sys
+import unicodedata
 import zipfile
 import zlib
 from collections.abc import Iterator
@@ -30,6 +31,7 @@ from typing import Any
 from brain_eleven.infrastructure.locking import MemoryStoreLockTimeout, file_lock
 from brain_eleven.runtime import capture_safety as _capture
 from brain_eleven.runtime.secret_check import KEY_PATTERNS, LABEL_PATTERNS
+from brain_eleven.vault.frontmatter import note_readings
 from brain_eleven.vault.paths import state_dir_for_vault
 
 # 3 days: one missed daily run plus a weekend-style gap is normal; older means backups silently stopped.
@@ -72,7 +74,7 @@ _PATH_REST = r"/[a-z0-9_./@-]{0,200}(?:[\\\"'`\s]|$)"
 _NOT_A_VALUE = r"(?!" + _POINTER + r"|(?:~|\.{1,2})?" + _PATH_REST + r")"  # only /x, ./x, ../x and ~/x: a base64 key holds slashes too
 _NOT_AN_ENV_VALUE = r"(?!" + _POINTER + r"|(?:[~.]{0,2}|[a-z0-9_.@-]{1,200})" + _PATH_REST + r")"
 _MIXED_VALUE = r"""(?=[^\s"'`]{0,200}\d)(?=[^\s"'`]{0,200}[^\W\d_])[^\s"'`]{8,}"""
-_PASSWORD_LABEL = r"password|passwd|passphrase|(?:[şs]|\\u015f)ifre|parola"
+_PASSWORD_LABEL = r"password|passwd|passphrase|(?:[şs\ufffd]|Å[Ÿž]|\\u015f)ifre|parola"
 _SECRET_LABEL = r"api[_ -]?key|access[_ -]?key|private[_ -]?key|token|secret|credentials?|authorization|" + _PASSWORD_LABEL
 _JSON_LABEL = r"""\\?["'][^"'\\\n]{0,60}?(?:%s)\\?["']\s{0,20}:\s{0,20}"""
 _JSON_PATTERNS = (
@@ -345,19 +347,19 @@ _READABLE = re.compile(rb"(?:[\t\r\n\x20-\x7e]|[\xc3-\xc5][\x80-\xbf]){12,}")  #
 
 
 def _texts(data: bytes) -> list[str]:
-    """The readings of *data* to search: one, or three when it may hold UTF-16."""
+    """The readings of *data* to search: one, or more when it may hold ANSI or UTF-16."""
     bom = data[:2] in (b"\xff\xfe", b"\xfe\xff")
     if not bom and b"\0" in data:
         control = len(data) - len(data.translate(None, _CONTROL_BYTES))
         if max(control, 4 * data.count(b"\0" * 4)) > len(data) / 20:  # image, video, archive, database
             data = re.sub(rb"(?:[\x20-\x7e]\0){4,}", lambda m: m.group(0)[::2], data)  # UTF-16 strings inside
             return [b"\0".join(_READABLE.findall(data)).decode("utf-8", errors="replace")]
-    texts = [data.decode("utf-8", errors="replace")]
+    texts = note_readings(data)
     if bom or b"\0" in data:
         # UTF-16: by BOM, else by which half of the pairs is zero. NULs dropped as well, for files that mix encodings.
         big = data[:2] == b"\xfe\xff" or (data[:2] != b"\xff\xfe" and data[:4096:2].count(0) > data[1:4096:2].count(0))
         texts += [data.decode("utf-16-be" if big else "utf-16-le", errors="replace"), data.replace(b"\0", b"").decode("utf-8", errors="replace")]
-    return texts
+    return [unicodedata.normalize("NFC", text) for text in texts]
 
 
 def _has_secret(data: bytes, paths: set[str]) -> bool:

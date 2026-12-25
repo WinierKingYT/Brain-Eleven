@@ -33,7 +33,9 @@ from .frontmatter import (
     extract_links,
     extract_title,
     first_meaningful_sentence,
+    is_private,
     is_untrusted,
+    public_sql,
     note_description,
     note_soz,
     parse_note,
@@ -43,7 +45,7 @@ from .frontmatter import (
 from .paths import is_safe_vault_file, resolve_vault_note, state_dir_for_vault, validate_vault_root
 from .search_text import meaningful_tokens, normalize_turkish, token_matches, tokenize
 
-SCHEMA_VERSION = "5"
+SCHEMA_VERSION = "6"
 HOOK_SYNC_INTERVAL_S = 60.0
 LAST_FULL_SYNC_FILENAME = "last_full_sync.json"
 SIMILAR_BODY_SAMPLE_CHARS = 500
@@ -103,6 +105,10 @@ def drop_corrupt_index(db_path: Path) -> bool:
                 Path(f"{db_path}{suffix}").unlink(missing_ok=True)
             except PermissionError:
                 pass
+        from .embeddings import BG_SYNC_STATE_FILENAME
+
+        # The vectors go too: without this the background run would wait hours, thinking nothing changed.
+        db_path.with_name(BG_SYNC_STATE_FILENAME).unlink(missing_ok=True)
         damaged = db_path.with_name(f"{db_path.name}.bozuk")
         replace_with_retry(db_path, damaged)
         try:
@@ -1195,7 +1201,7 @@ def _compute_implicit_replace_edges(conn: sqlite3.Connection) -> list[tuple[str,
     """The B14 rule itself, independent of the flag; ``None`` when the index can't be read."""
     placeholders = ",".join("?" for _ in _IMPLICIT_REPLACE_TYPES)
     live = (
-        "COALESCE(LOWER(validity), 'valid') != 'rejected' AND COALESCE(LOWER(visibility), 'public') != 'private'"
+        "COALESCE(LOWER(validity), 'valid') != 'rejected' AND " + public_sql()
     )
     try:
         rows = conn.execute(
@@ -1300,9 +1306,9 @@ def replaced_notes_of(
 
 def _replaces_edges(conn: sqlite3.Connection, *, live_only: bool) -> list[tuple[str, str]]:
     live = (
-        """
+        f"""
               AND COALESCE(LOWER(n.validity), 'valid') != 'rejected'
-              AND COALESCE(LOWER(n.visibility), 'public') != 'private'
+              AND {public_sql('n.')}
         """
         if live_only
         else ""
@@ -1428,7 +1434,7 @@ def _filter_row_eligible(
     replaced: frozenset[str] | set[str] = frozenset(),
     trusted_only: bool = False,
 ) -> tuple[bool, str]:
-    if row["visibility"] == "private" or row["validity"] == "rejected":
+    if is_private(row["visibility"]) or row["validity"] == "rejected":
         return False, ""
     if trusted_only and row_is_untrusted(row):
         return False, ""
@@ -1472,7 +1478,7 @@ def _filter_row_eligible(
 
 def _drop_reason(row: sqlite3.Row, replaced: set[str]) -> str:
     """Why :func:`_filter_row_eligible` left the note out of a plain prompt search, checked in its order."""
-    if row["visibility"] == "private":
+    if is_private(row["visibility"]):
         return "private"
     if row["validity"] == "rejected":
         return "rejected"
@@ -2021,7 +2027,7 @@ def _row_in_scope(
     include_daily: bool = False,
     include_rejected: bool = False,
 ) -> bool:
-    if row["visibility"] == "private" or (row["validity"] == "rejected" and not include_rejected):
+    if is_private(row["visibility"]) or (row["validity"] == "rejected" and not include_rejected):
         return False
     rel_folded = _norm_rel_fold(row["rel_path"])
     if not include_archive and rel_folded.startswith("arşiv/"):
@@ -2166,11 +2172,11 @@ def build_query_context(
             map_fold = _norm_rel_fold(f"Projeler/{project.strip()}/Harita.md")
             with closing(_connect(db_path)) as conn:
                 for mrow in conn.execute(
-                    """
+                    f"""
                     SELECT rel_path, sha256, title, note_type, project, topic, trace_id, updated_at, frontmatter_json, body
                     FROM notes
                     WHERE note_type = 'project_map'
-                      AND COALESCE(LOWER(visibility), 'public') != 'private'
+                      AND {public_sql()}
                       AND COALESCE(LOWER(validity), 'valid') != 'rejected'
                     """
                 ).fetchall():

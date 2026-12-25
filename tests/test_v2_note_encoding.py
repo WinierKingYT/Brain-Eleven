@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from brain_eleven.vault import dispatch_hook, doctor, init_vault, note_create
+from brain_eleven.vault import dispatch_hook, doctor, init_vault, note_create, note_edit, note_read
 from brain_eleven.vault.frontmatter import decode_note_bytes, parse_note
 from brain_eleven.vault.index import search_notes
 from brain_eleven.vault.paths import state_dir_for_vault
@@ -77,3 +77,55 @@ def test_cp1254_task_and_companion_do_not_break_list_or_doctor(tmp_path):
     companion.write_bytes("# Son oturum\n\nçalışılan iş: gölge\n".encode("cp1254"))
     result = doctor(vault)
     assert result.get("status") in ("READY", "ATTENTION"), result.get("status")
+
+
+def test_edit_of_an_ansi_note_keeps_turkish_letters(tmp_path):
+    vault = _vault(tmp_path)
+    path = vault / "Bilgi" / "Ansi.md"
+    path.write_bytes("# Gölge işi\n\nİğne, şeker\n".encode("cp1254"))
+    note_edit(vault, "Bilgi/Ansi.md", expected_hash=note_read(vault, "Bilgi/Ansi.md")["sha256"], append="ğüşıöç")
+    assert path.read_text(encoding="utf-8") == "# Gölge işi\n\nİğne, şeker\nğüşıöç\n"
+
+
+def test_damaged_utf8_is_not_read_as_ansi():
+    assert decode_note_bytes("şöyle böyle ığdır".encode() + b"\xfe") == "şöyle böyle ığdır\ufffd"
+
+
+def test_real_replacement_characters_are_kept(tmp_path):
+    vault = _vault(tmp_path)
+    path = vault / "Bilgi" / "Bozuk.md"
+    path.write_text("# Kay\ufffdp harf\n\n\ufffd\ufffd\n", encoding="utf-8")
+    note_edit(vault, "Bilgi/Bozuk.md", expected_hash=note_read(vault, "Bilgi/Bozuk.md")["sha256"], append="ek")
+    assert path.read_text(encoding="utf-8") == "# Kay\ufffdp harf\n\n\ufffd\ufffd\nek\n"
+
+
+def test_secret_in_a_file_that_mixes_utf8_and_ansi_is_found(tmp_path):
+    from brain_eleven.runtime import backup
+    from brain_eleven.vault.records import vault_yakala
+
+    ansi = "ğüşıöç İĞÜŞ\n".encode("cp1254") * 5
+    secret = "şifre: " + "kedi" + "4829xyz\n"
+    vault = _vault(tmp_path)
+    for data in (ansi + secret.encode(), ("ğüşıöç\n" * 5).encode() + secret.encode("cp1254")):
+        assert backup._has_secret(data, {"n.txt"})
+        (tmp_path / "ek.txt").write_bytes(data)
+        with pytest.raises(ValueError):
+            vault_yakala(vault, "ekle", str(tmp_path / "ek.txt"))
+    assert not backup._has_secret(ansi + "ğüş düz satır\n".encode(), {"n.txt"})
+
+
+@pytest.mark.parametrize("label", ["şifre", "Şifre", "ŞİFRE", "şifremiz", "| şifre |", "parolası", "parolanız"])
+@pytest.mark.parametrize("ansi_first", [True, False])
+def test_a_mixed_note_cannot_hide_a_password_by_an_edit(tmp_path, label, ansi_first):
+    from brain_eleven.runtime import backup
+
+    vault = _vault(tmp_path)
+    path = vault / "Bilgi" / "Karisik.md"
+    secret = f"{label}{'' if '|' in label else ':'} " + "kedi" + "4829xyz\n"
+    many = "ğüşıöç düz satır\n" * 6
+    data = many.encode("cp1254") + secret.encode() if ansi_first else many.encode() + secret.encode("cp1254")
+    path.write_bytes(data)
+    assert backup._has_secret(data, {"n.md"})
+    with pytest.raises(ValueError):
+        note_edit(vault, "Bilgi/Karisik.md", expected_hash=note_read(vault, "Bilgi/Karisik.md")["sha256"], append="ek")
+    assert path.read_bytes() == data

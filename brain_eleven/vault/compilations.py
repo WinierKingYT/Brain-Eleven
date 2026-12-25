@@ -13,7 +13,7 @@ from typing import Any
 from brain_eleven.runtime.secret_check import contains_secret
 from brain_eleven.runtime.token_estimate import ConservativeTokenEstimator
 
-from .frontmatter import extract_links, extract_title, parse_note
+from .frontmatter import FrontmatterEditError, extract_links, extract_title, parse_note
 from .index import (
     _build_target_lookup,
     _connect,
@@ -460,12 +460,12 @@ def compile_apply(
 
     comp_rel = _target_compilation_rel(canon_tag, proj_clean)
     comp_target = re.sub(r"\.md$", "", comp_rel, flags=re.IGNORECASE)
-    title = str(fm_in.get("title") or "").strip() or extract_title(body, fallback=f"{canon_tag} Derlemesi")
+    title = str(fm_in.get("title") or "").strip() or extract_title("", {}, body) or f"{canon_tag} Derlemesi"
 
     existing_tags = fm_in.get("tags") if isinstance(fm_in.get("tags"), list) else []
     merged_tags = canonicalize_tags(vault_root, [canon_tag, *existing_tags], dict_data=tag_dict)
     source_wikilinks = [
-        f"[[{re.sub(r'\.md$', '', s_rel, flags=re.IGNORECASE)}]]"
+        "[[" + re.sub(r"\.md$", "", s_rel, flags=re.IGNORECASE) + "]]"  # no backslash in an f-string: Python 3.11
         for s_rel in resolved_sources
     ]
 
@@ -532,7 +532,7 @@ def compile_apply(
                 frontmatter_updates={"compiled_into": comp_wikilink},
             )
             updated_sources.append(s_rel)
-        except NoteConflictError:
+        except (NoteConflictError, FrontmatterEditError):
             skipped_conflicts.append(s_rel)
 
     try:

@@ -13,6 +13,7 @@ import unicodedata
 import uuid
 
 from brain_eleven.runtime.token_estimate import ConservativeTokenEstimator
+from brain_eleven.vault.frontmatter import is_private
 from brain_eleven.vault.hooks import _session_state_path, handle_session_start, handle_user_prompt, resolve_project_label
 from brain_eleven.vault.index import index_db_path, sync_vault
 from brain_eleven.vault.search_text import normalize_turkish
@@ -80,7 +81,7 @@ def probe(
     public_notes = [
         r
         for r in notes_rows
-        if r["visibility"] != "private"
+        if not is_private(r["visibility"])
         and r["validity"] != "rejected"
         and not unicodedata.normalize("NFC", str(r["rel_path"])).casefold().startswith("arşiv/")
     ]

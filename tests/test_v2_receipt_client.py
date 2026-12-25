@@ -123,6 +123,21 @@ def test_mcp_brain_receipt_client(vault):
             proc.wait(timeout=5)
 
 
+def test_a_cut_off_write_is_not_taken_for_the_receipt(tmp_path, monkeypatch):
+    from brain_eleven.vault import init_vault, note_read, write_receipt
+    from brain_eleven.vault.hooks import _current_receipt_names
+
+    monkeypatch.setenv("BRAIN_ELEVEN_STATE_DIR", str(tmp_path / "state"))
+    vault = tmp_path / "kasa"
+    init_vault(vault)
+    (vault / "Sonuçlar").mkdir(exist_ok=True)
+    (vault / "Sonuçlar" / ".b11tmp-abc.md").write_text("---\nid: x\ntype: receipt\nevent_id: ev-1\n---\n\nyarım\n", encoding="utf-8")
+    assert _current_receipt_names(vault) == []
+    res = write_receipt(vault, summary="iş bitti", event_id="ev-1")
+    assert res["status"] == "CREATED" and note_read(vault, res["path"])["frontmatter"]["event_id"] == "ev-1"
+    assert write_receipt(vault, summary="iş bitti", event_id="ev-1")["path"] == res["path"]
+
+
 def test_receipt_in_an_unknown_repo_uses_the_repo_name(vault, tmp_path, capsys, monkeypatch):
     repo = tmp_path / "kod" / "Balık Oyunu"
     main_git = repo / ".git" / "worktrees" / "cesur"

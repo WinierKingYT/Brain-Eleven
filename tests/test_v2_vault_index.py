@@ -556,7 +556,10 @@ def test_a_query_that_meets_a_damaged_page_repairs_the_index(tmp_path):
     init_vault(vault)
     note_create(vault, "Bilgi/Kavramlar/Turşu.md", "# Turşu\n\npancar tarifi\n")
     _damage(vault, "idx_note_terms_term")
+    waiting = index_db_path(vault).with_name("embed-bg-sync.json")
+    waiting.write_text("{}", encoding="utf-8")
     assert [h["rel_path"] for h in search_notes(vault, "pancar tarifi", auto_sync=False)] == ["Bilgi/Kavramlar/Turşu.md"]
+    assert not waiting.exists()  # the vectors went with the index: the next background run must not wait
     _damage(vault, "idx_note_terms_term")
     assert term_spread(vault, ["pancar"])["pancar"][0] == 1
 

@@ -1,8 +1,11 @@
 import time
+import unicodedata
 
 import pytest
 
+from brain_eleven.runtime.backup import _has_secret
 from brain_eleven.runtime.secret_check import contains_secret
+from brain_eleven.vault import VaultSafetyError, init_vault, vault_yakala
 from brain_eleven.vault.writer import validate_note_content_safe
 
 
@@ -125,3 +128,42 @@ def test_known_key_prefixes_rejected(prefix):
 )
 def test_key_prefix_lookalikes_pass(line):
     assert not contains_secret(line)
+
+
+_VALUE = "kedi" + "4829xyz"
+
+
+@pytest.mark.parametrize("label", ["Wifi şifremiz", "şifreniz", "Parolanız", "ŞİFRENİZ", unicodedata.normalize("NFD", "Şifre"), "\ufffdifre"])
+def test_possessive_decomposed_and_ansi_labels_rejected(label):
+    assert contains_secret(f"{label}: {_VALUE}")
+    assert contains_secret(f"| {label} | {_VALUE} |")
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "Şifremiz değişti, yenisini Eleven bilir.",
+        "Şifreniz en az 8 karakter olmalı",
+        "Şifreniz: en az 8 karakter olmalı",
+        "Parolanız: kullanıcıdan alınır",
+        "Şifremizi 3 kez yanlış girdik",
+        "| şifreniz | kullanıcıdan alınır |",
+        "Hata metni: şifreniz yanlış (kod 401)",
+    ],
+)
+def test_possessive_labels_without_a_value_pass(line):
+    assert not contains_secret(line)
+
+
+def test_ansi_and_decomposed_files_are_scanned(tmp_path, monkeypatch):
+    monkeypatch.setenv("BRAIN_ELEVEN_STATE_DIR", str(tmp_path / "state"))
+    vault = tmp_path / "kasa"
+    init_vault(vault)
+    text = f"Wifi\nŞifre: {_VALUE}\n"
+    source = tmp_path / "wifi.txt"
+    for data in (text.encode("cp1254"), unicodedata.normalize("NFD", text).encode()):
+        source.write_bytes(data)
+        with pytest.raises(VaultSafetyError):
+            vault_yakala(vault, "ekle", str(source))
+        assert _has_secret(data, {"wifi.txt"})
+    assert not _has_secret("Şeker, çay ve ığdır kayısısı\n".encode("cp1254"), {"liste.txt"})

@@ -13,6 +13,7 @@ from brain_eleven.vault import (
     init_vault,
     log_daily_activity,
     note_create,
+    note_edit,
     note_read,
     records as vault_records,
     search_notes,
@@ -177,3 +178,19 @@ def test_g16_failure_isolation_concurrency_and_day_boundary(tmp_path, monkeypatc
     conc_content = note_read(vault, "Günlük/2026-12-06.md")["content"]
     for idx in range(50):
         assert f"Paralel olay {idx:02d}" in conc_content
+
+
+def test_private_notes_do_not_reach_the_daily_note(tmp_path):
+    vault = tmp_path / "kasa"
+    init_vault(vault)
+    fm = {"title": "Panik atak tedavisi", "visibility": "private"}
+    note_create(vault, "Bilgi/Kavramlar/panik-atak-tedavisi.md", "özel", frontmatter=fm)
+    write_learning(vault, "Panik atak tedavisi", "ek bilgi")
+    task = task_create(vault, "Diş randevusu")
+    cur = note_read(vault, task["path"])
+    note_edit(vault, task["path"], expected_hash=cur["sha256"], frontmatter_updates={"visibility": "private"})
+    task_update(vault, task["id"], expected_revision=1, status="done")
+    note_create(vault, "Bilgi/Acik.md", "# Açık konu\n")
+    day = "".join(p.read_text(encoding="utf-8") for p in (vault / "Günlük").glob("*.md"))
+    assert "Açık konu" in day
+    assert "anik" not in day and "görev (done)" not in day

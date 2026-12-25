@@ -215,3 +215,90 @@ def test_cli_promote_and_supersede_flags(tmp_path, capsys):
     assert main(["--vault", str(vault), "contract"]) == 0
     out = capsys.readouterr().out
     assert "--supersedes" in out and "--promote" in out
+
+
+def test_promote_and_supersede_keep_every_line_and_a_refused_card_keeps_the_candidate(tmp_path):
+    vault = tmp_path / "kasa"
+    init_vault(vault)
+    standard_init(vault, "Sis Kartı")
+    folder = vault / "Bilgi" / "Standartlar" / "sis-karti"
+    card, trials = folder / "Kart.md", folder / "Denemeler.md"
+    trials.write_text(trials.read_text(encoding="utf-8") + "\n## Aday Farklar\n\n- Sis kullan\n  Neden: ufuk\n- İkinci aday\n", encoding="utf-8")
+    standard_promote(vault, "sis-karti", 1)
+    assert "- Sis kullan\n  Neden: ufuk" in card.read_text(encoding="utf-8")
+    assert "Neden: ufuk" not in trials.read_text(encoding="utf-8")
+    standard_record(vault, "sis-karti", outcome="ok", diff_note="Sis yok", supersedes=1)
+    assert "Neden: ufuk" in trials.read_text(encoding="utf-8")
+
+    before = trials.read_bytes()
+    with pytest.raises(ValueError):
+        standard_record(vault, "sis-karti", outcome="ok", diff_note="x", supersedes=99)
+    card.write_text(card.read_text(encoding="utf-8") + "\npassword: " + "Kedi" + "1234xyz\n", encoding="utf-8")
+    with pytest.raises(ValueError):
+        standard_promote(vault, "sis-karti", 1)
+    assert trials.read_bytes() == before
+
+
+def test_promote_again_after_a_crash_does_not_double_the_item(tmp_path):
+    vault = tmp_path / "kasa"
+    init_vault(vault)
+    standard_init(vault, "Sis Kartı")
+    folder = vault / "Bilgi" / "Standartlar" / "sis-karti"
+    card, trials = folder / "Kart.md", folder / "Denemeler.md"
+    trials.write_text(trials.read_text(encoding="utf-8") + "\n## Aday Farklar\n\n- Sis kullan\n  Neden: ufuk\n", encoding="utf-8")
+    before = trials.read_bytes()
+    standard_promote(vault, "sis-karti", 1)
+    trials.write_bytes(before)  # the crash: the card was written, the candidate was not removed
+    standard_promote(vault, "sis-karti", 1)
+    assert card.read_text(encoding="utf-8").count("Sis kullan") == 1
+    assert "Sis kullan" not in trials.read_text(encoding="utf-8")
+
+
+def test_trial_of_a_private_standard_stays_out_of_the_daily_note(tmp_path):
+    vault = tmp_path / "kasa"
+    init_vault(vault)
+    standard_init(vault, "Maaş Kartı")
+    card = vault / "Bilgi/Standartlar/maas-karti/Kart.md"
+    text = card.read_text(encoding="utf-8")
+    card.write_text(re.sub(r"(?m)^visibility:.*\n", "", text).replace("---\n", "---\nvisibility: Private\n", 1), encoding="utf-8")
+    for path in (vault / "Günlük").glob("*.md"):
+        path.unlink()
+    res = standard_record(vault, "maas-karti", outcome="gizli sonuç")
+    assert res["status"] == "RECORDED" and "daily_note" not in res
+    assert not any("maas-karti" in p.read_text(encoding="utf-8") for p in (vault / "Günlük").glob("*.md"))
+
+
+def test_supersede_that_dies_keeps_the_old_item_and_a_retry_retires_no_other(tmp_path, monkeypatch):
+    from brain_eleven.vault import standards
+
+    vault = tmp_path / "kasa"
+    init_vault(vault)
+    standard_init(vault, "Sis Kartı")
+    folder = vault / "Bilgi" / "Standartlar" / "sis-karti"
+    card, trials = folder / "Kart.md", folder / "Denemeler.md"
+    for diff in ("Birinci", "İkinci"):
+        standard_record(vault, "sis-karti", outcome="ok", diff_note=diff)
+    real = standards.note_edit
+    dies = {"before": False}
+
+    def edit(root, rel, **kw):
+        if rel.endswith("Kart.md") and dies["before"]:
+            raise RuntimeError("öldü")
+        res = real(root, rel, **kw)
+        if rel.endswith("Kart.md"):
+            raise RuntimeError("öldü")
+        return res
+
+    def items(path, heading):
+        return [ln for ln in standards._section_lines(path.read_text(encoding="utf-8"), heading) if ln.startswith("- ")]
+
+    monkeypatch.setattr(standards, "note_edit", edit)
+    for before in (True, False):  # dies before, then right after the card is written
+        dies["before"] = before
+        with pytest.raises(RuntimeError):
+            standard_record(vault, "sis-karti", outcome="ok", diff_note="Yeni", supersedes=1)
+        assert len(items(trials, "Eskiyen Farklar")) == 1 and "Birinci" in items(trials, "Eskiyen Farklar")[0]
+    monkeypatch.setattr(standards, "note_edit", real)
+    assert "1. maddeye dokunulmadı" in standard_record(vault, "sis-karti", outcome="ok", diff_note="Yeni", supersedes=1)["warning"]
+    assert [ln.split(" · ")[2] for ln in items(card, "Öğrenilen Farklar")] == ["İkinci", "Yeni"]
+    assert len(items(trials, "Eskiyen Farklar")) == 1

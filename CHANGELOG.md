@@ -17,6 +17,26 @@ Paket kayıtlarına (PyPI vb.) yayın yapılmaz.
 
 ## [Yayınlanmadı]
 
+## [2.12.11] - 2026-12-25
+
+Not yazarken metin kaybolmaz; şifre süzgeci ve gizlilik sıkılaştı.
+
+### Düzeltildi
+- Not yazılırken Obsidian ya da başka program aynı notu değiştirirse elle yazılan satır kaybolmaz; komut çakışma hatası verir.
+- Bir özelliği değiştirmek notun öteki özelliklerine dokunmaz (yorum, tırnak, liste biçimi, satır sonu aynı kalır). Güvenle yazılamayacak bir özellik bozulmak yerine reddedilir.
+- Silinirken kaybolan notun son kopyası ve yarım kalan düzenlemenin metni geçmişte kalır.
+- `visibility` liste biçiminde yazılan gizli not da gizlidir. Gizli notun başlığı günlük nota düşmez.
+- Şifre süzgeci eski Windows kodlamalı notları, "şifremiz/şifreniz" gibi ekleri ve karışık kodlamalı dosyayı da tanır.
+- `learn` reddedilmiş nota ekleme yapmaz, notun kapsamını değiştirmez, `--yerine`, `--dayanir`, `--description` değerlerini güncellemede de yazar.
+- `standard-record --promote` ve `--supersedes` yarıda kesilirse madde kaybolmaz.
+- MCP sunucusu yarım emoji yüzünden kapanmaz.
+- Onarılan dizinin vektörleri saatlerce beklemeden yeniden kurulur.
+- Python 3.11'de `compilations.py` açılmıyordu; CI artık 3.11'de derlemeyi de dener.
+
+### Bilinen sınırlar
+- Güncellemeden sonra ilk kullanımda dizin bir kez yeniden kurulur (160 notta 0,2 saniye). Açık kalan eski ajan pencereleri kapatılıp açılmalı.
+- İç içe ya da JSON biçimli özellik bloğu düzenlenmez, hata verir.
+
 ## [2.12.10] - 2026-12-25
 
 Bozulan arama dizini kendini onarır; kurulum ve proje hataları düzeldi.

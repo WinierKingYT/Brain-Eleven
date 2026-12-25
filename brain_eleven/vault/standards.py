@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 from typing import Any
 
-from .frontmatter import UNTRUSTED_LABEL, is_untrusted, label_untrusted, note_description, parse_note, validate_description
+from .frontmatter import UNTRUSTED_LABEL, is_private, is_untrusted, label_untrusted, note_description, parse_note, validate_description
 from .index import sync_vault
 from .paths import is_safe_vault_file, validate_vault_root
 from .search_text import normalize_turkish
@@ -328,6 +328,12 @@ def _section_bounds(lines: list[str], heading: str) -> tuple[int, int] | None:
     return (start, len(lines)) if start is not None else None
 
 
+def _section_lines(body: str, heading: str) -> list[str]:
+    lines = (body or "").splitlines()
+    bounds = _section_bounds(lines, heading)
+    return lines[slice(*bounds)] if bounds else []
+
+
 def insert_section_lines(body: str, heading: str, new_lines: list[str]) -> str:
     """Add lines at the end of a ``## heading`` section (created at the end of the note when missing)."""
     lines = (body or "").rstrip("\n").split("\n") if (body or "").strip() else []
@@ -380,6 +386,19 @@ def remove_section_item(body: str, heading: str, number: int) -> tuple[str, str]
     return "\n".join(lines), item
 
 
+def _remove_item_text(body: str, heading: str, item: str) -> str:
+    """Remove the item that reads exactly *item*; its number may have changed. Unchanged when it is gone."""
+    number = 1
+    while True:
+        try:
+            rest, found = remove_section_item(body, heading, number)
+        except ValueError:
+            return body
+        if found == item:
+            return rest
+        number += 1
+
+
 def _edit_trials_section(vault_root: Path, trials_rel: str, heading: str, new_lines: list[str]) -> None:
     for attempt in range(5):
         cur = note_read(vault_root, trials_rel)
@@ -421,31 +440,33 @@ def standard_promote(vault: str | Path, slug: str, number: int) -> dict[str, Any
     card_rel = _card_rel(std_slug)
     trials_rel = f"Bilgi/Standartlar/{std_slug}/Denemeler.md"
     note_read(vault_root, card_rel)
-    item = ""
-    for attempt in range(5):
-        cur = note_read(vault_root, trials_rel)
-        body, item = remove_section_item(cur["body"], CANDIDATE_SECTION, number)
-        try:
-            note_edit(vault_root, trials_rel, expected_hash=cur["sha256"], body=body)
-            break
-        except NoteConflictError:
-            if attempt == 4:
-                raise
-    line = item.splitlines()[0].strip()
+    _, item = remove_section_item(note_read(vault_root, trials_rel)["body"], CANDIDATE_SECTION, number)
+    # The card first: when that write fails the candidate is still in Denemeler.md.
     for attempt in range(5):
         card_cur = note_read(vault_root, card_rel)
+        if _remove_item_text(card_cur["body"], LEARNED_SECTION, item) != card_cur["body"]:
+            break  # already there: an earlier run stopped before the candidate was removed
         try:
             note_edit(
                 vault_root,
                 card_rel,
                 expected_hash=card_cur["sha256"],
-                body=insert_section_lines(card_cur["body"], LEARNED_SECTION, [line]),
+                body=insert_section_lines(card_cur["body"], LEARNED_SECTION, item.splitlines()),
             )
             break
         except NoteConflictError:
             if attempt == 4:
                 raise
-    return {"status": "PROMOTED", "slug": std_slug, "card_path": card_rel, "item": line}
+    for attempt in range(5):
+        cur = note_read(vault_root, trials_rel)
+        try:
+            body = _remove_item_text(cur["body"], CANDIDATE_SECTION, item)
+            note_edit(vault_root, trials_rel, expected_hash=cur["sha256"], body=body)
+            break
+        except NoteConflictError:
+            if attempt == 4:
+                raise
+    return {"status": "PROMOTED", "slug": std_slug, "card_path": card_rel, "item": item}
 
 
 def standard_record(
@@ -496,6 +517,15 @@ def standard_record(
     card_info = note_read(vault_root, card_rel)
     card_project = str(card_info["frontmatter"].get("project") or "")
 
+    # An earlier run that died after the card was written: the number now points to another item.
+    replaced = supersedes is not None and (
+        any(ln.split(" · ", 2)[2:] == [clean_diff] for ln in _section_lines(card_info["body"], LEARNED_SECTION))
+        and any(ln.endswith(f" · yerine: {clean_diff}") for ln in _section_lines(note_read(vault_root, trials_rel)["body"], RETIRED_SECTION))
+    )
+    superseded = ""
+    if supersedes is not None and not replaced:
+        _, superseded = remove_section_item(card_info["body"], LEARNED_SECTION, supersedes)  # a wrong number stops here, before anything is written
+
     now = _local_now()
     entry_lines = [f"## {now.strftime('%Y-%m-%d %H:%M')} · {mode}", "", f"- **Sonuç:** {clean_outcome}"]
     if clean_feedback:
@@ -518,15 +548,22 @@ def standard_record(
                 raise
 
     card_updated = False
-    superseded = ""
-    if clean_diff:
+    if clean_diff and not replaced:
         stamp = now.strftime("%Y-%m-%d")
+        if superseded:
+            # Denemeler.md first: when the card's write fails the old item is still there.
+            first, *details = superseded.splitlines()
+            old_text = re.sub(r"^\s*[-*]\s+", "", first).strip()
+            tail = f"{old_text} · yerine: {clean_diff}"
+            trials = _section_lines(note_read(vault_root, trials_rel)["body"], RETIRED_SECTION)
+            if not any(ln.endswith(f" · {tail}") for ln in trials):
+                _edit_trials_section(vault_root, trials_rel, RETIRED_SECTION, [f"- {stamp} · {tail}", *details])
         diff_line = f"- {stamp} · {clean_source} · {clean_diff}"
         for attempt in range(5):
             card_cur = note_read(vault_root, card_rel)
             body = card_cur["body"]
-            if supersedes is not None:
-                body, superseded = remove_section_item(body, LEARNED_SECTION, supersedes)
+            if superseded:
+                body = _remove_item_text(body, LEARNED_SECTION, superseded)
             body = insert_section_lines(body, LEARNED_SECTION, [diff_line])
             try:
                 note_edit(vault_root, card_rel, expected_hash=card_cur["sha256"], body=body)
@@ -535,24 +572,18 @@ def standard_record(
             except NoteConflictError:
                 if attempt == 4:
                     raise
-        if superseded:
-            old_text = re.sub(r"^\s*[-*]\s+", "", superseded.splitlines()[0]).strip()
-            _edit_trials_section(
-                vault_root,
-                trials_rel,
-                RETIRED_SECTION,
-                [f"- {stamp} · {old_text} · yerine: {clean_diff}"],
-            )
 
     from .records import log_daily_activity
 
-    daily_status = log_daily_activity(
-        vault_root,
-        rel_path=trials_rel,
-        summary=f"{std_slug}: {clean_outcome}",
-        project=card_project,
-        action="standart denemesi",
-    )
+    daily_status = "ok"
+    if not is_private(card_info["frontmatter"].get("visibility")):  # the daily note is public
+        daily_status = log_daily_activity(
+            vault_root,
+            rel_path=trials_rel,
+            summary=f"{std_slug}: {clean_outcome}",
+            project=card_project,
+            action="standart denemesi",
+        )
     out: dict[str, Any] = {
         "status": "RECORDED",
         "slug": std_slug,
@@ -563,6 +594,8 @@ def standard_record(
     }
     if superseded:
         out["superseded"] = superseded
+    if replaced:
+        out["warning"] = f"Bu fark kartta zaten var ve bir maddenin yerine geçmiş; {supersedes}. maddeye dokunulmadı."
     if daily_status == "skipped":
         out["daily_note"] = "skipped"
     return out

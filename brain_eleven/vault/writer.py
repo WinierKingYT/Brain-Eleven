@@ -27,7 +27,7 @@ from brain_eleven.runtime.capture_safety import contains_any_secret
 from brain_eleven.runtime.path_safety import is_reparse_or_symlink, replace_with_retry
 from brain_eleven.runtime.secret_check import contains_secret
 
-from .frontmatter import SOZ_DECISION, UNTRUSTED_LABEL, decode_note_bytes, extract_title, is_untrusted, label_untrusted, note_soz, parse_note, render_note, validate_description, validate_soz, validate_trace_id
+from .frontmatter import SOZ_DECISION, UNTRUSTED_LABEL, FrontmatterEditError, decode_note_bytes, extract_title, is_untrusted, label_untrusted, note_soz, parse_note, render_note, split_note, update_frontmatter, validate_description, validate_soz, validate_trace_id
 from .index import _is_similarity_eligible, _norm_rel_fold, find_similar_notes, protected_decisions, update_note_in_index
 from .paths import is_safe_vault_file, resolve_vault_note, state_dir_for_vault, validate_vault_root
 
@@ -314,6 +314,20 @@ def _mark_index_stale(vault_root: Path) -> None:
         pass
 
 
+def check_unchanged(target_path: Path, expected_sha256: str | None, clean_rel: str) -> None:
+    """Raise when the note on disk is not the version this write was made for (saved meanwhile in Obsidian)."""
+    try:
+        actual = sha256_bytes(target_path.read_bytes())
+    except FileNotFoundError:
+        if expected_sha256 is None:
+            return
+        raise NoteConflictError(expected_sha256, "(missing)", clean_rel) from None
+    if expected_sha256 is None:
+        raise NoteExistsError(f"Note already exists: {clean_rel}")
+    if actual != expected_sha256:
+        raise NoteConflictError(expected_sha256, actual, clean_rel)
+
+
 def _publish_atomic(
     vault_root: Path,
     clean_rel: str,
@@ -326,7 +340,7 @@ def _publish_atomic(
     intent_path: Path | None = None
     try:
         intent_path = _write_intent(vault_root, clean_rel, target_path, temp_path, expected_sha256, new_hash)
-        replace_with_retry(temp_path, target_path)
+        replace_with_retry(temp_path, target_path, before=lambda: check_unchanged(target_path, expected_sha256, clean_rel))
         intent_path.unlink(missing_ok=True)
         intent_path = None
     except Exception:
@@ -396,14 +410,17 @@ def _process_intent_under_lock(vault_root: Path, intent_path: Path) -> tuple[int
             return 0, 1
         if current_sha == expected_sha:
             try:
-                replace_with_retry(temp_path, target_path)
+                replace_with_retry(temp_path, target_path, before=lambda: check_unchanged(target_path, expected_sha, clean_rel))
                 update_note_in_index(vault_root, target_path, clean_rel, temp_bytes)
                 intent_path.unlink(missing_ok=True)
                 return 1, 0
-            except OSError:
-                temp_path.unlink(missing_ok=True)
-                intent_path.unlink(missing_ok=True)
-                return 0, 1
+            except (OSError, NoteConflictError):
+                pass
+        if expected_sha and not target_path.exists():
+            # The note was removed after the crash: it is not brought back, but its newest text stays in the history.
+            from .history import save_version
+
+            save_version(vault_root, clean_rel, temp_bytes, "edit")
         temp_path.unlink(missing_ok=True)
         intent_path.unlink(missing_ok=True)
         return 0, 1
@@ -551,6 +568,14 @@ def _normalize_text(text: str) -> str:
     return clean
 
 
+def _with_tags(text: str, tags: list[str]) -> str:
+    """Write the canonical *tags*; a tag field that cannot be edited safely stays as the agent wrote it."""
+    try:
+        return update_frontmatter(text, {"tags": tags})
+    except FrontmatterEditError:
+        return text
+
+
 ROOT_CARD_NAMES = ("last-session.md", "threads.md", "kurallar.md")
 
 
@@ -606,7 +631,7 @@ def note_create(
         canon_tags = canonicalize_tags(vault_root, eff_fm["tags"])
         if canon_tags != eff_fm["tags"]:
             eff_fm["tags"] = canon_tags
-            final_text = render_note(eff_fm, eff_body)
+            final_text = render_note(eff_fm, eff_body) if frontmatter is not None else _with_tags(final_text, canon_tags)
             validate_note_content_safe(final_text)
 
     note_type = str(eff_fm.get("type") or "").strip().lower()
@@ -647,7 +672,10 @@ def note_create(
                 eff_fm["similar_to"] = list(dict.fromkeys([*existing_sim, *similar_links]))
             else:
                 eff_fm["similar_to"] = similar_links
-            final_text = render_note(eff_fm, eff_body)
+            if frontmatter is not None:
+                final_text = render_note(eff_fm, eff_body)
+            else:
+                final_text = update_frontmatter(final_text, {"similar_to": eff_fm["similar_to"]})
             validate_note_content_safe(final_text)
 
     payload_bytes = final_text.encode("utf-8")
@@ -764,30 +792,27 @@ def note_edit(
         if actual_hash != expected_hash.strip():
             raise NoteConflictError(expected_hash.strip(), actual_hash, clean_rel)
 
-        current_text = decode_note_bytes(current_bytes).replace("\r\n", "\n").replace("\r", "\n")
-        orig_fm, orig_body = parse_note(current_text)
+        raw_text = decode_note_bytes(current_bytes)
+        current_text = raw_text.replace("\r\n", "\n").replace("\r", "\n")
+        crlf = "\n" in current_text and current_text.replace("\n", "\r\n") == raw_text
+        orig_fm, _ = parse_note(current_text)
+        orig_head = split_note(current_text)[0]
 
         if body is not None:
-            merged_fm = dict(orig_fm)
-            if eff_updates:
-                merged_fm.update(eff_updates)
-            updated_text = render_note(merged_fm, body)
+            updated_text = orig_head + ("\n" if orig_head else "") + render_note(None, body) if body.strip("\r\n") else orig_head
         elif content is not None:
             updated_text = _normalize_text(content)
             if eff_updates is not None:
-                fm, parsed_body = parse_note(updated_text)
-                merged = dict(fm if fm else orig_fm)
-                merged.update(eff_updates)
-                updated_text = render_note(merged, parsed_body)
+                if not parse_note(updated_text)[0] and orig_head:
+                    updated_text = f"{orig_head}\n{updated_text}"
             elif not is_tag_dict:
-                fm, parsed_body = parse_note(updated_text)
+                fm, _ = parse_note(updated_text)
                 if fm.get("tags"):
                     from .tags import canonicalize_tags
 
                     canon_tags = canonicalize_tags(vault_root, fm["tags"])
                     if canon_tags != fm["tags"]:
-                        fm["tags"] = canon_tags
-                        updated_text = render_note(fm, parsed_body)
+                        updated_text = _with_tags(updated_text, canon_tags)
         elif replace_old is not None:
             norm_old = replace_old.replace("\r\n", "\n").replace("\r", "\n")
             norm_new = (replace_new or "").replace("\r\n", "\n").replace("\r", "\n")
@@ -797,11 +822,6 @@ def note_edit(
             if occurrences > 1:
                 raise ValueError("replace_old matched multiple times; provide a more specific snippet")
             updated_text = _normalize_text(current_text.replace(norm_old, norm_new, 1))
-            if eff_updates is not None:
-                fm, parsed_body = parse_note(updated_text)
-                merged = dict(fm)
-                merged.update(eff_updates)
-                updated_text = render_note(merged, parsed_body)
         elif append is not None:
             sep = "" if (not current_text or current_text.endswith("\n")) else "\n"
             added = append.replace("\r\n", "\n").lstrip("\n")
@@ -809,15 +829,12 @@ def note_edit(
             if re.match(r"#{1,6}[ \t]", added) and current_text.strip() and not (current_text + sep).endswith("\n\n"):
                 sep += "\n"
             updated_text = _normalize_text(current_text + sep + added)
-            if eff_updates is not None:
-                fm, parsed_body = parse_note(updated_text)
-                merged = dict(fm)
-                merged.update(eff_updates)
-                updated_text = render_note(merged, parsed_body)
         else:
-            merged = dict(orig_fm)
-            merged.update(eff_updates or {})
-            updated_text = render_note(merged, orig_body)
+            updated_text = raw_text  # only the changed keys' lines differ; mixed line ends stay as they are
+        if crlf and updated_text is not raw_text:
+            updated_text = updated_text.replace("\n", "\r\n")
+        if eff_updates:
+            updated_text = update_frontmatter(updated_text, eff_updates)
 
         validate_note_content_safe(updated_text)
         final_fm, _ = parse_note(updated_text)

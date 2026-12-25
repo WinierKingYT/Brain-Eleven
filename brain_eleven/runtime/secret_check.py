@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 
 
 # What follows a password label but only points somewhere: a file path (line number optional) or a task id. The whole
@@ -24,6 +25,11 @@ _PASSWORD_VALUE_START = (
 # Start of a key. An escaped newline or a URL escape right before it also counts ("\\nsk-...", "%3Dsk-...").
 _B = r"(?:(?<![A-Za-z0-9])|(?<=\\[nrt])|(?<=%[0-9A-Fa-f]{2}))"
 _PEM_HEADER = r"-----BEGIN (?:[A-Z0-9]{2,12} ){0,3}PRIVATE KEY(?: BLOCK)?-----"
+
+# "şifre", "parola" with a possessive ending; "ş" and "ı" also as a note that mixes ANSI and UTF-8 lines stores them:
+# U+FFFD, or the two ANSI letters of their UTF-8 bytes ("ÅŸ", "Ä±").
+_I = r"(?:[iıİ\ufffd]|Ä[±°])"
+_TR_PASSWORD = r"(?:(?:[şs\ufffd]|Å[Ÿž])" + _I + r"fre|parola)(?:m|s" + _I + r"|[mn]" + _I + r"z)?"
 
 # Keys known by their own shape: precise enough for program code too.
 KEY_PATTERNS = (
@@ -58,7 +64,7 @@ LABEL_PATTERNS = (
     re.compile(r"(?i)\b(?:api[_ -]?key|secret|password|passwd|token|credential|aws[_ -]?secret[_ -]?access[_ -]?key)\s*[:=]\s*['\"]?[^\s'\"]{12,}"),
     # Turkish labels. The value must mix letters and digits, so prose such as "parola: kullanıcıdan alınır" passes.
     re.compile(
-        r"(?i)(?<![^\W_])(?:[şs]ifre|parola)(?:m|s[iıİ])?[*_]{0,3}\s{0,5}[:=][*_]{0,3}\s{0,5}['\"`]?"
+        r"(?i)(?<![^\W_])" + _TR_PASSWORD + r"[*_]{0,3}\s{0,5}[:=][*_]{0,3}\s{0,5}['\"`]?"
         r"(?!https?://|\$\{|argon2|bcrypt|scrypt|pbkdf2|sha-?\d)"
         r"(?=[^\s'\"`]{0,200}\d)(?=[^\s'\"`]{0,200}[^\W\d_])[^\s'\"`]{8,}"
     ),
@@ -69,7 +75,7 @@ LABEL_PATTERNS = (
     ),
     # Markdown table: a cell ending in a password label, then a value cell like the one above.
     re.compile(
-        r"(?i)\|[^|\n]{0,40}?(?<![^\W_])(?:[şs]ifre(?:m|s[iıİ])?|parola(?:m|s[iıİ])?|password|passwd)"
+        r"(?i)\|[^|\n]{0,40}?(?<![^\W_])(?:" + _TR_PASSWORD + r"|password|passwd)"
         r"[*_`]{0,3}:?[*_`]{0,3}\s{0,20}\|\s{0,20}" + _PASSWORD_VALUE_START +
         r"(?=[^\s|'\"`]{0,200}\d)(?=[^\s|'\"`]{0,200}[^\W\d_])[^\s|'\"`]{8,}"
     ),
@@ -88,5 +94,6 @@ _SECRET_PATTERNS = KEY_PATTERNS + LABEL_PATTERNS
 
 
 def contains_secret(text: str) -> bool:
+    text = unicodedata.normalize("NFC", text)  # "ş" typed as s + cedilla
     return any(pattern.search(text) is not None for pattern in _SECRET_PATTERNS)
 

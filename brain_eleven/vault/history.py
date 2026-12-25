@@ -14,12 +14,12 @@ import os
 from pathlib import Path
 import re
 import time
-from typing import Any
+from typing import Any, Callable
 import uuid
 
 from brain_eleven.runtime.path_safety import replace_with_retry
 
-from .frontmatter import UNTRUSTED_LABEL, decode_note_bytes, extract_title, is_untrusted, parse_note
+from .frontmatter import UNTRUSTED_LABEL, decode_note_bytes, extract_title, is_private, is_untrusted, parse_note
 from .index import _norm_rel_fold, get_note_links, sync_vault
 from .paths import is_safe_vault_file, resolve_vault_note, state_dir_for_vault, validate_vault_root
 from .writer import (
@@ -30,6 +30,7 @@ from .writer import (
     _lock_digest,
     _mark_index_stale,
     _publish_atomic,
+    check_unchanged,
     has_secret,
     recover_intents,
     sha256_bytes,
@@ -298,8 +299,8 @@ def note_delete(vault: str | Path, rel_path: str | Path, *, expected_hash: str, 
         if version is None:
             raise VaultSafetyError("Note holds a secret, so no copy can be kept; remove the secret first, then delete")
         try:
-            _unlink_with_retry(target_path)
-        except OSError:
+            _unlink_with_retry(target_path, lambda: check_unchanged(target_path, actual, clean_rel))
+        except (NoteConflictError, OSError):
             # Still there: nothing was deleted, so drop the "delete" copy. Gone (removed by Obsidian or
             # a sync tool meanwhile): this copy may be the only one left, so keep it.
             if target_path.exists():
@@ -354,11 +355,12 @@ def note_restore(vault: str | Path, rel_path: str | Path, version: str | None = 
     return res
 
 
-def _unlink_with_retry(path: Path, timeout: float = 2.0) -> None:
-    """Delete *path*, waiting out a short Windows sharing violation (antivirus, Obsidian)."""
+def _unlink_with_retry(path: Path, before: Callable[[], None], timeout: float = 2.0) -> None:
+    """Delete *path*, waiting out a short Windows sharing violation (antivirus, Obsidian); *before* runs ahead of every try."""
     deadline = time.monotonic() + timeout
     while True:
         try:
+            before()
             path.unlink()
             return
         except PermissionError:
@@ -382,7 +384,7 @@ def _log(vault_root: Path, clean_rel: str, data: bytes, action: str, reason: str
         from .records import log_daily_activity
 
         frontmatter, body = parse_note(decode_note_bytes(data))
-        if str(frontmatter.get("visibility") or "").strip().lower() == "private":
+        if is_private(frontmatter.get("visibility")):
             return
         title = extract_title(clean_rel, frontmatter, body)
         log_daily_activity(

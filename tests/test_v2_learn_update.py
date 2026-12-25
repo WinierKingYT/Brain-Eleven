@@ -10,8 +10,9 @@ from __future__ import annotations
 import pytest
 
 from brain_eleven.vault import init_vault
+from brain_eleven.vault.index import search_notes
 from brain_eleven.vault.frontmatter import parse_note
-from brain_eleven.vault.records import write_learning
+from brain_eleven.vault.records import vault_yakala, write_learning
 from brain_eleven.vault.writer import note_create, note_edit, note_read
 
 
@@ -68,3 +69,43 @@ def test_appended_heading_gets_blank_line_but_list_lines_do_not(vault):
     assert cur["content"].endswith("yeni\n- satır\n")
     note_edit(vault, created["path"], expected_hash=cur["sha256"], append="#etiket satırı\n")
     assert note_read(vault, created["path"])["content"].endswith("- satır\n#etiket satırı\n")
+
+
+def test_lesson_is_not_added_to_a_rejected_note(vault):
+    first = write_learning(vault, title="Işık ayarı", content="ilk")
+    note_edit(vault, first["path"], expected_hash=first["sha256"], frontmatter_updates={"validity": "rejected"})
+    second = write_learning(vault, title="Işık ayarı", content="zambakmor doğru bilgi")
+    assert second["status"] == "CREATED" and second["path"] != first["path"]
+    assert [h["rel_path"] for h in search_notes(vault, "zambakmor")] == [second["path"]]
+    assert write_learning(vault, title="Işık ayarı", content="üçüncü")["path"] == second["path"]
+
+
+def test_update_records_replaced_notes_and_description(vault):
+    write_learning(vault, title="Eski kural", content="eski")
+    rel = write_learning(vault, title="Yeni kural", content="yeni", allow_similar=True, dayanir="Bilgi/A")["path"]
+    write_learning(vault, title="Yeni kural", content="ek", yerine="Bilgi/Kavramlar/eski-kural", dayanir="Bilgi/B", description="kısa")
+    fm = note_read(vault, rel)["frontmatter"]
+    assert fm["yerine"] == ["[[Bilgi/Kavramlar/eski-kural]]"]
+    assert fm["dayanir"] == ["[[Bilgi/A]]", "[[Bilgi/B]]"] and fm["description"] == "kısa"
+
+
+def test_update_keeps_the_scope_and_does_not_open_another_projects_note(vault):
+    own = write_learning(vault, title="Müşteri fiyatı", content="gizemli", project="Ajans", scope="project")["path"]
+    before = (vault / own).read_bytes()
+    other = write_learning(vault, title="Müşteri fiyatı", content="selam", project="Oyun", allow_similar=True)
+    assert other["status"] == "CREATED" and (vault / own).read_bytes() == before
+    write_learning(vault, title="Müşteri fiyatı", content="ek", project="Ajans")
+    assert note_read(vault, own)["frontmatter"]["scope"] == "project"
+
+
+def test_shared_note_still_takes_lessons_from_every_project(vault):
+    first = write_learning(vault, title="Ortak ders", content="a", project="Ajans")
+    second = write_learning(vault, title="Ortak ders", content="b", project="Oyun")
+    assert second["status"] == "UPDATED" and second["path"] == first["path"]
+
+
+def test_text_starting_with_a_tilde_is_captured(vault, tmp_path, monkeypatch):
+    for name in ("HOME", "USERPROFILE"):  # a home folder not named after the user makes "~200" an unknown user
+        monkeypatch.setenv(name, str(tmp_path / "ev"))
+    res = vault_yakala(vault, "ekle", "~200 TL harcadım")
+    assert "~200 TL harcadım" in note_read(vault, res["path"])["body"]
