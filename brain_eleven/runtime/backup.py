@@ -395,9 +395,20 @@ def _unpacked(data: bytes, budget: list[int] | None = None) -> Iterator[tuple[st
         elif data[:4] == b"PK\x03\x04" or zipfile.is_zipfile(io.BytesIO(data)):  # also with bytes before the archive
             with zipfile.ZipFile(io.BytesIO(data)) as archive:
                 files = []
-                for info in archive.infolist():
+                unlisted, end = [], 0
+                for info in sorted(archive.infolist(), key=lambda i: i.header_offset):
+                    # zipfile unpacks bz2 and lzma in one go, whatever the read limit: a small file could fill the memory.
+                    if info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+                        raise ValueError("unreadable archive")
+                    start = info.header_offset
+                    unlisted.append(data[end:start])
+                    names = data[start + 26 : start + 30]
+                    end = max(end, start + 30 + int.from_bytes(names[:2], "little") + int.from_bytes(names[2:], "little") + info.compress_size)
                     with archive.open(info) as stream:
                         files.append((info.filename, read(stream)))
+                # A member the index does not list stays packed and unseen here, but other unzip tools can read it.
+                if any(b"PK\x03\x04" in gap for gap in [*unlisted, data[end:]]):
+                    raise ValueError("unreadable archive")
         else:
             return
     except (zipfile.BadZipFile, NotImplementedError, RuntimeError, OSError, EOFError, zlib.error, lzma.LZMAError) as exc:

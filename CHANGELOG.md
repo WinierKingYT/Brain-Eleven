@@ -34,6 +34,9 @@ Gereksiz not azaldı, uzun mesaj notunu kaybetmiyor.
 ### Bilinen sınırlar
 - Doğru not kısa sorularda biraz azaldı (300 soruda 145'ten 140'a). Kasanın konusuna yakın ama cevabı olmayan sorular ("Kuzey Tekstil'in vergi numarası") hâlâ not getirir.
 
+### Güvenlik
+- Günlük yedek, içindekiler listesinde görünmeyen dosya taşıyan zip'te ve bz2/LZMA ile sıkıştırılmış zip'te durur, dosyanın adını yazar. Önceden ilki taranmadan geçebiliyor, ikincisi belleği doldurabiliyordu.
+
 ## [2.12.1] - 2026-12-25
 
 İş kaydındaki kalıcı bilgi daha sık fark edilir.
