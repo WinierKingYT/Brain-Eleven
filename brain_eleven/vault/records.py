@@ -21,7 +21,7 @@ import unicodedata
 from brain_eleven.runtime.capture_safety import contains_any_secret
 from brain_eleven.runtime.secret_check import contains_secret
 
-from .frontmatter import SOZ_DECISION, SOZ_LABELS, UNTRUSTED_LABEL, is_untrusted, label_untrusted, note_soz, parse_note, read_note_text, relation_links, resolve_trace_id, soz_section_line, validate_description, validate_soz
+from .frontmatter import SOZ_DECISION, SOZ_LABELS, UNTRUSTED_LABEL, decode_note_bytes, is_private, is_untrusted, label_untrusted, note_soz, parse_note, read_note_text, relation_links, resolve_trace_id, soz_section_line, validate_description, validate_soz
 from .paths import get_default_vault, is_safe_vault_file, state_dir_for_vault, validate_vault_root
 from .receipt_hint import PLACEHOLDER, build_hint, looks_lasting
 from .search_text import normalize_turkish
@@ -157,6 +157,10 @@ def log_daily_activity(
     time_str = cur.strftime("%H:%M")
     line = format_daily_line(time_str, project, action, summary, rel_path, trace_id=trace_id)
     try:
+        # The daily note is open to every agent: a private note's title or path does not go there.
+        source = vault_root / rel_path
+        if source.is_file() and is_private(parse_note(read_note_text(source))[0].get("visibility")):
+            return "ok"
         _append_daily_line(vault_root, day_str, line)
         return "ok"
     except Exception:
@@ -426,12 +430,25 @@ def write_learning(
 
     decision_suffix = f" ({SOZ_LABELS[SOZ_DECISION]})"
     base_link = ""
-    for _ in range(5):
+    copies = 0
+
+    def next_path() -> str:
+        nonlocal copies
+        copies += 1
+        return f"{base_dir}/{slug}-{title_hash}{f'-{copies}' if copies > 1 else ''}.md"
+
+    for _ in range(8):
         try:
             current = note_read(vault_root, rel_path)
             existing_title = str(current["frontmatter"].get("title") or "")
             if existing_title and normalize_turkish(existing_title) != normalize_turkish(clean_title):
-                rel_path = f"{base_dir}/{slug}-{title_hash}.md"
+                rel_path = next_path()
+                continue
+            cur_scope = str(current["frontmatter"].get("scope") or "").strip()
+            cur_project = normalize_turkish(str(current["frontmatter"].get("project") or "").strip())
+            foreign = cur_project and cur_scope.lower() != "shared" and cur_project != normalize_turkish((project or "").strip())
+            if foreign or str(current["frontmatter"].get("validity") or "").strip().lower() == "rejected":
+                rel_path = next_path()  # nobody would find the lesson there, or it would open another project's note
                 continue
             if clean_soz == SOZ_DECISION != note_soz(current["frontmatter"]) and not clean_title.endswith(decision_suffix):
                 # Inside someone else's note the decision would lose its label and its protection: give it its own.
@@ -440,6 +457,7 @@ def write_learning(
                 slug = _slug(clean_title, limit=48)
                 title_hash = hashlib.sha256(normalize_turkish(clean_title).encode("utf-8")).hexdigest()[:6]
                 rel_path = f"{base_dir}/{slug}.md"
+                copies = 0
                 allow_similar = True
                 continue
             section = f"## Öğrenim ({now_iso[:10]})\n\n{clean_content}\n"
@@ -448,7 +466,16 @@ def write_learning(
             soz_line = soz_section_line(note_soz(current["frontmatter"]), clean_soz)
             if soz_line:
                 section += f"\n{soz_line}\n"
-            updates: dict[str, Any] = {"updated_at": now_iso, "scope": target_scope}
+            updates: dict[str, Any] = {"updated_at": now_iso}
+            if not cur_scope:
+                updates["scope"] = target_scope
+            if clean_desc:
+                updates["description"] = clean_desc
+            own_link = f"[[{rel_path.removesuffix('.md')}]]"
+            for field, links in (("yerine", relation_links(yerine)), ("dayanir", [*relation_links(dayanir), *relation_links(base_link)])):
+                added = [link for link in links if link != own_link]
+                if added:
+                    updates[field] = list(dict.fromkeys([*relation_links(current["frontmatter"].get(field)), *added]))
             if clean_review:
                 updates["review_at"] = clean_review
             if clean_client:
@@ -489,6 +516,9 @@ def write_learning(
                 else "ok"
             )
             out_upd: dict[str, Any] = {"status": "UPDATED", "path": res["path"], "sha256": res["sha256"]}
+            for key in ("soz_warning", "kept_decisions"):
+                if res.get(key):
+                    out_upd[key] = res[key]
             if clean_trace_id:
                 out_upd["trace_id"] = clean_trace_id
             if daily_status == "skipped":
@@ -679,7 +709,7 @@ def vault_recap(
 def _decode_for_secret_scan(raw_bytes: bytes) -> str:
     if raw_bytes.startswith((b"\xff\xfe", b"\xfe\xff")) or b"\x00" in raw_bytes[:512]:
         return raw_bytes.decode("utf-16", errors="ignore")
-    return raw_bytes.decode("utf-8", errors="ignore")
+    return decode_note_bytes(raw_bytes)
 
 
 def _windows_clipboard() -> str:
@@ -778,7 +808,10 @@ def vault_yakala(
         if not isinstance(value, str) or not value.strip():
             raise ValueError("Nothing to capture")
         raw = value.strip()
-        candidate = Path(raw).expanduser()
+        try:
+            candidate = Path(raw).expanduser()
+        except RuntimeError:  # text such as "~200 TL": no such user
+            candidate = Path(raw)
         now_local = _local_now()
         copied_target: Path | None = None
         if "\n" not in raw and len(raw) < 1000 and candidate.is_file():

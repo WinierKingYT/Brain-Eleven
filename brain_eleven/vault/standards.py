@@ -380,6 +380,19 @@ def remove_section_item(body: str, heading: str, number: int) -> tuple[str, str]
     return "\n".join(lines), item
 
 
+def _remove_item_text(body: str, heading: str, item: str) -> str:
+    """Remove the item that reads exactly *item*; its number may have changed. Unchanged when it is gone."""
+    number = 1
+    while True:
+        try:
+            rest, found = remove_section_item(body, heading, number)
+        except ValueError:
+            return body
+        if found == item:
+            return rest
+        number += 1
+
+
 def _edit_trials_section(vault_root: Path, trials_rel: str, heading: str, new_lines: list[str]) -> None:
     for attempt in range(5):
         cur = note_read(vault_root, trials_rel)
@@ -421,17 +434,8 @@ def standard_promote(vault: str | Path, slug: str, number: int) -> dict[str, Any
     card_rel = _card_rel(std_slug)
     trials_rel = f"Bilgi/Standartlar/{std_slug}/Denemeler.md"
     note_read(vault_root, card_rel)
-    item = ""
-    for attempt in range(5):
-        cur = note_read(vault_root, trials_rel)
-        body, item = remove_section_item(cur["body"], CANDIDATE_SECTION, number)
-        try:
-            note_edit(vault_root, trials_rel, expected_hash=cur["sha256"], body=body)
-            break
-        except NoteConflictError:
-            if attempt == 4:
-                raise
-    line = item.splitlines()[0].strip()
+    _, item = remove_section_item(note_read(vault_root, trials_rel)["body"], CANDIDATE_SECTION, number)
+    # The card first: when that write fails the candidate is still in Denemeler.md.
     for attempt in range(5):
         card_cur = note_read(vault_root, card_rel)
         try:
@@ -439,13 +443,22 @@ def standard_promote(vault: str | Path, slug: str, number: int) -> dict[str, Any
                 vault_root,
                 card_rel,
                 expected_hash=card_cur["sha256"],
-                body=insert_section_lines(card_cur["body"], LEARNED_SECTION, [line]),
+                body=insert_section_lines(card_cur["body"], LEARNED_SECTION, item.splitlines()),
             )
             break
         except NoteConflictError:
             if attempt == 4:
                 raise
-    return {"status": "PROMOTED", "slug": std_slug, "card_path": card_rel, "item": line}
+    for attempt in range(5):
+        cur = note_read(vault_root, trials_rel)
+        try:
+            body = _remove_item_text(cur["body"], CANDIDATE_SECTION, item)
+            note_edit(vault_root, trials_rel, expected_hash=cur["sha256"], body=body)
+            break
+        except NoteConflictError:
+            if attempt == 4:
+                raise
+    return {"status": "PROMOTED", "slug": std_slug, "card_path": card_rel, "item": item}
 
 
 def standard_record(
@@ -496,6 +509,9 @@ def standard_record(
     card_info = note_read(vault_root, card_rel)
     card_project = str(card_info["frontmatter"].get("project") or "")
 
+    if supersedes is not None:
+        remove_section_item(card_info["body"], LEARNED_SECTION, supersedes)  # a wrong number stops here, before anything is written
+
     now = _local_now()
     entry_lines = [f"## {now.strftime('%Y-%m-%d %H:%M')} · {mode}", "", f"- **Sonuç:** {clean_outcome}"]
     if clean_feedback:
@@ -536,12 +552,13 @@ def standard_record(
                 if attempt == 4:
                     raise
         if superseded:
-            old_text = re.sub(r"^\s*[-*]\s+", "", superseded.splitlines()[0]).strip()
+            first, *details = superseded.splitlines()
+            old_text = re.sub(r"^\s*[-*]\s+", "", first).strip()
             _edit_trials_section(
                 vault_root,
                 trials_rel,
                 RETIRED_SECTION,
-                [f"- {stamp} · {old_text} · yerine: {clean_diff}"],
+                [f"- {stamp} · {old_text} · yerine: {clean_diff}", *details],
             )
 
     from .records import log_daily_activity

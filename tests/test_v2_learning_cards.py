@@ -215,3 +215,25 @@ def test_cli_promote_and_supersede_flags(tmp_path, capsys):
     assert main(["--vault", str(vault), "contract"]) == 0
     out = capsys.readouterr().out
     assert "--supersedes" in out and "--promote" in out
+
+
+def test_promote_and_supersede_keep_every_line_and_a_refused_card_keeps_the_candidate(tmp_path):
+    vault = tmp_path / "kasa"
+    init_vault(vault)
+    standard_init(vault, "Sis Kartı")
+    folder = vault / "Bilgi" / "Standartlar" / "sis-karti"
+    card, trials = folder / "Kart.md", folder / "Denemeler.md"
+    trials.write_text(trials.read_text(encoding="utf-8") + "\n## Aday Farklar\n\n- Sis kullan\n  Neden: ufuk\n- İkinci aday\n", encoding="utf-8")
+    standard_promote(vault, "sis-karti", 1)
+    assert "- Sis kullan\n  Neden: ufuk" in card.read_text(encoding="utf-8")
+    assert "Neden: ufuk" not in trials.read_text(encoding="utf-8")
+    standard_record(vault, "sis-karti", outcome="ok", diff_note="Sis yok", supersedes=1)
+    assert "Neden: ufuk" in trials.read_text(encoding="utf-8")
+
+    before = trials.read_bytes()
+    with pytest.raises(ValueError):
+        standard_record(vault, "sis-karti", outcome="ok", diff_note="x", supersedes=99)
+    card.write_text(card.read_text(encoding="utf-8") + "\npassword: " + "Kedi" + "1234xyz\n", encoding="utf-8")
+    with pytest.raises(ValueError):
+        standard_promote(vault, "sis-karti", 1)
+    assert trials.read_bytes() == before
