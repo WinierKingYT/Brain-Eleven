@@ -1406,7 +1406,8 @@ def passes_prompt_gate(
         (weights or {}).get(group[0], 1.0) * (g**3 + HOOK_TITLE_WEIGHT * _best(group, title_index) ** 3)
         for group, g in zip(variants, found)
     )
-    score = total / (min(len(variants), HOOK_GATE_LENGTH_CAP) if sentence else len(variants)) ** 0.5
+    size = sum((weights or {}).get(group[0], 1.0) for group in variants)  # a word every note holds counts neither for nor against
+    score = total / max(1.0, min(size, HOOK_GATE_LENGTH_CAP) if sentence else size) ** 0.5
     if clear_lead and score >= HOOK_LEAD_MIN_GATE_SCORE:
         return True
     return sum(g > 0 for g in found) >= HOOK_MIN_MATCHED and score >= HOOK_MIN_GATE_SCORE

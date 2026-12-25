@@ -105,9 +105,9 @@ def test_words_every_note_shares_or_any_message_holds_are_no_evidence(tmp_path):
     vault = _vault(tmp_path)
     folder = vault / "Bilgi" / "Kavramlar"
     for i in range(20):
-        (folder / f"Not-{i:02d}.md").write_text(f"# Konu {i}\n\nproje ajan metin{i} paragraf{i}\n", encoding="utf-8")
+        (folder / f"Not-{i:02d}.md").write_text(f"# Konu {i}\n\nproje ajan {"zencefil" if i == 7 else "metin"} paragraf{i}\n", encoding="utf-8")
     sync_vault(vault)
-    assert _ask(vault, "proje ajan metin7", "rare") != ""
+    assert _ask(vault, "proje ajan zencefil", "rare") != ""
     assert _ask(vault, "proje ajan", "common") == ""
 
 

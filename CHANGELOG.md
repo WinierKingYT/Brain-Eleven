@@ -32,7 +32,7 @@ Gereksiz not azaldı, uzun mesaj notunu kaybetmiyor.
 - `eval-retrieval --set long`: sınav sorularını sohbet cümleleriyle sarar; testlerde geçme koşuludur.
 
 ### Bilinen sınırlar
-- Doğru not kısa sorularda biraz azaldı (300 soruda 145'ten 135'e). Kasanın konusuna yakın ama cevabı olmayan sorular ("Kuzey Tekstil'in vergi numarası") hâlâ not getirir.
+- Doğru not kısa sorularda biraz azaldı (300 soruda 145'ten 138'e). Kasanın konusuna yakın ama cevabı olmayan sorular ("Kuzey Tekstil'in vergi numarası") hâlâ not getirir.
 
 ## [2.12.0] - 2026-12-25
 
