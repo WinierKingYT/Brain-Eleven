@@ -175,7 +175,7 @@ def _tool_definitions(*, read_only: bool) -> list[dict[str, Any]]:
         {
             "name": "brain_standard_load",
             "description": (
-                "Load the short essence (Kontrol Listesi + Kaçınılacaklar) of a quality standard card, by slug or "
+                "Load the short essence (kontrol listesi, öğrenilen farklar, teknikler) of a quality standard card, by slug or "
                 "for the server project. Example: {\"slug\": \"roblox-sahne\"} or {} for the project's best match."
             ),
             "inputSchema": {

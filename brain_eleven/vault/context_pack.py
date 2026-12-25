@@ -456,7 +456,7 @@ def build_context_pack(
                 if not raw_excerpt:
                     raw_excerpt = build_match_excerpt(row["body"], q_tokens, max_chars=2400)
             elif std_slug:
-                # B3: a standard card contributes its essence (Kontrol Listesi + Kaçınılacaklar), not a head clip.
+                # B3: a standard card contributes its essence (kontrol listesi, öğrenilen farklar, teknikler), not a head clip.
                 raw_excerpt = essence_from_body(row["body"], std_slug, max_chars=2400) or build_match_excerpt(
                     row["body"], q_tokens, max_chars=2400
                 )

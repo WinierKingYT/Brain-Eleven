@@ -506,7 +506,7 @@ def main(argv: list[str] | None = None) -> int:
 
     sload_cmd = sub.add_parser(
         "standard-load",
-        help="print a standard card essence (Kontrol Listesi + Kaçınılacaklar) by slug or for a project",
+        help="print a standard card essence (kontrol listesi, öğrenilen farklar, teknikler) by slug or for a project",
     )
     sload_cmd.add_argument("slug", nargs="?", default=None)
     sload_cmd.add_argument("--project", default=None, help="load the best matching standards of this project (max 2)")

@@ -127,7 +127,7 @@ CODEX_MAX_CONTEXT_TOKENS = 2200
 CODEX_MAX_CONTEXT_BYTES = (CODEX_MAX_CONTEXT_TOKENS - 1) * 3
 LAST_HOOK_BY_CLIENT = "last-hook-by-client.json"
 HIDDEN_RULES = "hidden-rules.json"  # client -> [project, rules left out] of its last session start
-# B3: room for a standard card essence (Kontrol Listesi + Kaçınılacaklar) per hook (estimates)
+# B3: room for a standard card essence (kontrol listesi, öğrenilen farklar, teknikler) per hook (estimates)
 SESSION_STANDARD_CHARS = 2000
 SUBAGENT_STANDARD_CHARS = 1200
 PROMPT_STANDARD_CHARS = 1200
@@ -770,17 +770,29 @@ def _card_slug(item: dict[str, Any]) -> str:
     return parts[2] if len(parts) >= 4 else str(item.get("slug") or "")
 
 
-def _standard_essence_block(vault_root: Path, item: dict[str, Any], max_chars: int) -> tuple[str, dict[str, str]]:
-    """B3: ``## Standart Özü (<slug>)`` + Kontrol Listesi + Kaçınılacaklar, or ("", {}) when the card is empty."""
+# Without this line a finished job never went back into the card. Only the main agent gets it, so parallel
+# sub-agents do not write to one card.
+_STD_CLOSING = (
+    "Bu kartla iş yaptıysan bitince sonucu örnekle karşılaştır, kalan farkı yaz: "
+    '`standard-record {slug} --outcome "..." --diff-note "..."`'
+)
+
+
+def _standard_essence_block(
+    vault_root: Path, item: dict[str, Any], max_chars: int, *, closing: bool = False
+) -> tuple[str, dict[str, str]]:
+    """B3: ``## Standart Özü (<slug>)`` + the card essence, or ("", {}) when the card is empty."""
     slug = _card_slug(item)
     if not slug:
         return "", {}
     note = _read_public_note(vault_root, f"Bilgi/Standartlar/{slug}/Kart.md")
     if note is None:
         return "", {}
-    text = essence_from_body(note["body"], slug, max_chars=max_chars, header=f"## Standart Özü ({slug})")
+    tail = "\n" + _STD_CLOSING.format(slug=slug) if closing else ""
+    text = essence_from_body(note["body"], slug, max_chars=max_chars - len(tail), header=f"## Standart Özü ({slug})")
     if not text:
         return "", {}
+    text += tail
     return text, {note["rel_path"]: note["sha256"]}
 
 
@@ -790,6 +802,7 @@ def _standards_block(
     proj_note: dict[str, Any] | None,
     *,
     max_chars: int,
+    closing: bool = False,
 ) -> tuple[str, dict[str, str]]:
     """B3: essence of the single best matching standard; names + ``standard-load`` when the match is a tie."""
     if not project:
@@ -804,7 +817,7 @@ def _standards_block(
         top = matched[0]["match_score"]
         names = ", ".join([str(m["slug"]) for m in matched if m["match_score"] == top][:3])
         return _fit_text(f"Standartlar ({names}): standard-load --project {project}", 300), {}
-    text, refs = _standard_essence_block(vault_root, matched[0], max_chars)
+    text, refs = _standard_essence_block(vault_root, matched[0], max_chars, closing=closing)
     if text:
         return text, refs
     return _matching_standards_line(vault_root, project, proj_note, max_chars=300), {}
@@ -1142,11 +1155,15 @@ def _build_session_start_response(
 
     threads_warning_at = len(candidates)
 
-    # 1b. B3: essence of the matching standard (Kontrol Listesi + Kaçınılacaklar), up to
+    # 1b. B3: essence of the matching standard (kontrol listesi, öğrenilen farklar, teknikler), up to
     # SESSION_STANDARD_CHARS, ahead of Core so a full vault cannot crowd it out. Unused room rolls over.
     std_proj = _safe_project_name(project)
     std_block, std_refs = _standards_block(
-        vault_root, std_proj, _find_project_main_note(vault_root, std_proj), max_chars=SESSION_STANDARD_CHARS
+        vault_root,
+        std_proj,
+        _find_project_main_note(vault_root, std_proj),
+        max_chars=SESSION_STANDARD_CHARS,
+        closing=True,
     )
     if std_block:
         candidates.append(Section(std_block, std_refs))
@@ -1475,7 +1492,7 @@ def prompt_candidates(
     if std_item is None:
         std_item = _tied_standard_for_prompt(vault_root, project, m_tokens)
     if std_item is not None:
-        cand_text, cand_refs = _standard_essence_block(vault_root, std_item, PROMPT_STANDARD_CHARS)
+        cand_text, cand_refs = _standard_essence_block(vault_root, std_item, PROMPT_STANDARD_CHARS, closing=True)
         for std_path, sha in cand_refs.items():
             repeat = injected.get(std_path) == sha
             std_text = "" if repeat else cand_text

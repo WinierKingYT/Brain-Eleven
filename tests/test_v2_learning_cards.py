@@ -9,8 +9,9 @@ import re
 import pytest
 
 from brain_eleven.__main__ import main
-from brain_eleven.vault import enqueue_mining_job, init_vault, mine_apply, mine_prepare, note_read
+from brain_eleven.vault import dispatch_hook, enqueue_mining_job, init_vault, mine_apply, mine_prepare, note_edit, note_read
 from brain_eleven.vault.standards import (
+    essence_from_body,
     standard_essence,
     standard_init,
     standard_list,
@@ -113,6 +114,62 @@ def test_essence_adds_verification_and_clips_avoid_list_first(tmp_path):
     assert small["chars"] <= 400
     assert "Render al" in small["text"] and "Kontrol bir" in small["text"]
     assert small["truncated"]
+
+
+def test_technique_and_recorded_difference_reach_the_next_job(tmp_path):
+    """The loop: a technique taken from the example and a difference recorded after a trial are given to the next agent."""
+    vault = _vault(tmp_path)
+    slug = standard_init(vault, "Karakter Model", domain="karakter", tags=["npc", "model"])["slug"]
+    rel = f"Bilgi/Standartlar/{slug}/Kart.md"
+    note = note_read(vault, rel)
+    head, tail = note["body"].split("## Kaçınılacaklar", 1)
+    body = head.split("## Teknikler")[0] + (
+        "## Teknikler\n\n- **Baş büyük.** Baş boyun 1.5 katı geniş. Neden: uzaktan okunur.\n  Ek satır.\n\n## Kaçınılacaklar"
+    ) + tail
+    note_edit(vault, rel, expected_hash=note["sha256"], body=body)
+    for i in range(7):
+        standard_record(vault, slug, outcome="ok", diff_note=f"Fark no {i}", source="deneme")
+
+    text = standard_essence(vault, slug, max_chars=2000)["text"]
+    assert "- **Baş büyük.** Baş boyun 1.5 katı geniş.\n" in text and "Neden:" not in text
+    assert text.index("- Fark no 6") < text.index("- Fark no 2")  # newest first, without date and source
+    assert "Fark no 1" not in text and "deneme" not in text
+
+    out = dispatch_hook(vault, "claude", "UserPromptSubmit", {"session_id": "s1", "prompt": "yeni bir npc karakter yap"})
+    ctx = out["hookSpecificOutput"]["additionalContext"]
+    assert "Baş boyun 1.5 katı geniş." in ctx and "Fark no 6" in ctx
+    assert f"`standard-record {slug} --outcome" in ctx and len(ctx) <= 1200
+
+
+def test_essence_long_difference_does_not_silence_the_other_sections():
+    checklist = "".join(f"- [ ] Madde {i} " + "k" * 85 + "\n" for i in range(6))
+    body = (
+        f"## Kontrol Listesi\n\n{checklist}\n## Doğrulama\n\n- Render al.\n\n## Teknikler\n\n- Baş büyük.\n\n"
+        "## Kaçınılacaklar\n\n- Kopya.\n\n## Öğrenilen Farklar\n\n- 2026-12-01 · a · Kısa fark.\n"
+        "- 2026-12-02 · b · " + "uzun " * 200 + "\n"
+    )
+    text = essence_from_body(body, "kart", max_chars=1200)
+    assert len(text) <= 1200
+    for part in ("uzun uzun", "Kısa fark.", "Render al.", "Baş büyük.", "Kopya."):
+        assert part in text
+
+
+@pytest.mark.parametrize(
+    ("technique", "expected"),
+    [
+        ("1. Baş 1.5 kat. Neden: okunur.\n2. Kol 2 kat.", ["1. Baş 1.5 kat.", "2. Kol 2 kat."]),
+        ("- 1. Baş büyük. İkinci.", ["- 1. Baş büyük."]),
+        ("- Köşe 12. Gövde ince.", ["- Köşe 12."]),
+        ("- Örn. Roblox'ta baş 1.5 kat. Neden: okunur.", ["- Örn. Roblox'ta baş 1.5 kat."]),
+        ("- Pah vb. Kenarlar 2 mm. Sonra bak.", ["- Pah vb. Kenarlar 2 mm."]),
+        ("- 3 renk. **Neden:** okunur.", ["- 3 renk."]),
+        ("- **Önce ölç.** Sonra çiz. En son boya.", ["- **Önce ölç.** Sonra çiz."]),
+        ("- parola:\n  hunter2Xy9!\n- Kol ince.", ["- Kol ince."]),
+    ],
+)
+def test_essence_technique_first_sentence(technique, expected):
+    text = essence_from_body(f"## Teknikler\n\n{technique}\n", "kart")
+    assert text.splitlines()[1:-1] == expected
 
 
 def test_supersedes_moves_item_to_trials_without_deleting(tmp_path):
