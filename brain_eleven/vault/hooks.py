@@ -28,7 +28,7 @@ from brain_eleven.runtime.capture_safety import contains_any_secret
 from brain_eleven.runtime.secret_check import contains_secret
 from brain_eleven.runtime.path_safety import replace_with_retry
 
-from .compact import _split_sections, companion_compact
+from .compact import STALE_TOPIC_DAYS, _split_sections, has_closed_topic, companion_compact, open_topic_counts
 from .frontmatter import decode_note_bytes, parse_note, read_note_text, soz_suffix
 from .index import HOOK_SYNC_INTERVAL_S, build_match_excerpt, index_db_path, search_notes, sync_vault, sync_vault_if_needed, term_spread
 from .paths import is_safe_vault_file, is_v2_vault, state_dir_for_vault, validate_vault_root
@@ -70,6 +70,8 @@ _NOT_PAST_WE = frozenset(
 _WORK_REPORT_WORD = re.compile(r"(?:yaptim|yaptiklar\w*|yapildi|yapilan(?:lar\w*)?|bitti|bitirdim|ozet(?:i|ini|le|ler|leyin)?)$")
 # Typed questions often lack the "?": a capital letter after a lower-case word also starts a sentence.
 _GATE_SENTENCE = re.compile(r"(?<=[.!?…;])\s+|\n+|(?<=[a-zçğıöşü])\s+(?=[A-ZÇĞİÖŞÜ][a-zçğıöşü])")
+# People also string their thoughts together with commas; each part is judged like a sentence.
+_GATE_CLAUSE = re.compile(r",\s+|\s+(?:ama|fakat|bu arada|neyse|yani)\s+")
 _GATE_SUFFIX = re.compile(r"(?<=\w)['’]\w+")
 _GATE_QUESTION_WORDS = frozenset(
     "kac kaci kacinci kacta kaca neydi nedir neler neyi nerde nereden nasildi hangisi kimin kimdi misin misiniz "
@@ -83,17 +85,16 @@ _GATE_GENERIC = frozenset(
     "yeni yenisi eski eskisi ayni ayri baska baskasi diger digeri farkli ilk son sonuncu sonraki onceki once simdiki ileri geri geriye "
     "buyuk kucuk iyi kotu uzun kisa yuksek dusuk hizli yavas kolay zor onemli gerekli gereken gerekenler zorunlu uygun mumkun ozel genel "
     "normal tam tamamen yarim bos dolu acik kapali dogru yanlis guzel cogu bircok hepsini herkes herkese kimse birlikte beraber "
-    "iki uc dort yedi sekiz dokuz bin tek cift kere defa an anda ara arada sira siralar sure suredir suresi "
+    "iki uc dort yedi sekiz dokuz bin tek cift kere defa an anda ara arada suredir "
     "gun gunu gunde gunluk hafta haftada haftalik ay ayda aylik yil yilda yillik yilki saat saatlerde bugun dun yarin "
-    "gecen gelecek sey seyi seyler seyleri kisi kisim kismi taraf tarafi yer yeri yerde yerine durum durumu sekil sekilde konu konusu "
+    "gecen gelecek sey seyi seyler seyleri kisim kismi taraf tarafi yer yeri yerde yerine durum durumu sekil sekilde konu konusu "
     "sebep yuzunden sayesinde dolayi ragmen ayrica sadece yalniz yalnizca bile zaten hala henuz hemen sonunda "
-    "calistir calistirip soyle anlat acikla acikliyor kontrol incele arastir baksana bitir baslat baslayalim yukle dene "
-    "sonuc sonucu sonuclari dosyada dosyadaki dosyalari kodlari kodda sorun sorunu hata hatasi hatalari mesaj mesaji "
-    "please check fix run test tests file files code error new old same first last next".split()
+    "calistir calistirip soyle anlat acikla acikliyor incele arastir baksana bitir baslat baslayalim yukle dene "
+    "please check fix run new old same first last next".split()
 )
 # Everyday verbs in finite or participle form ("veriliyor", "yaptigimiz", "olacak"); nouns that look alike stay counted.
 _GATE_LIGHT_VERB = re.compile(
-    r"(?!(?:alarm|alan|alici|veri(?!yor)|kalip|gider|gelir|yapilandir|yapilan)(?:l[ae]r|[iu]n?|[ae]|lma|t)?\w{0,3}$)"
+    r"(?!alti$|altini?$|alinti|ciktil|cikti(?:yi|nin|si)|cikarim|gitar|(?:alarm|alan|alici|veri(?!yor)|kalip|gider|gelir|yapilandir|yapilan)(?:l[ae]r|[iu]n?|[ae]|lma|t)?\w{0,3}$)"
     r"(?:yap|yapil|et|ed|edil|ol|olun|ver|veril|al|alin|iste|isten|gel|git|gid|cik|cikar|kal|basla|bit|gerek)"
     r"(?:[iu]yor|[iu]yord|[ae]c[ae][kg]|d[iu]|t[iu]|m[iu]s|d[iu][kg]|t[iu][kg]|[iu]r|[ae]r|m[ae]z|m[ae]l[iu])"
     r"(?:[iu]?[mnkz]|[iu]?m[iu]z\w*|l[ae]r\w*|[iu]n?|d[iu]\w*)?$"
@@ -951,19 +952,33 @@ def _project_companion_paths(project: str | None) -> tuple[str, str, str, str]:
     return ("Companion/Last-Session.md", "Last-Session", "Companion/Threads.md", "Threads")
 
 
-def _auto_compact_if_oversized(vault_root: Path, rel_path: str, archive_stem: str) -> None:
-    """Compact an oversized handoff/threads note on SessionStart (fail-open, verbatim archive)."""
+def _auto_compact_if_oversized(vault_root: Path, rel_path: str, archive_stem: str) -> str | None:
+    """Compact an oversized handoff/threads note on SessionStart (fail-open, verbatim archive).
+
+    Returns a warning when open topics alone keep Threads.md over the limit.
+    """
     try:
         note = _read_public_note(vault_root, rel_path)
-        if note and len(note["body"]) > _AUTO_COMPACT_MAX_CHARS:
+        if not note or len(note["body"]) <= _AUTO_COMPACT_MAX_CHARS:
+            return None
+        is_threads = rel_path.endswith("/Threads.md")
+        # Open topics stay, so the file can be oversized at every start: skip the compaction (it also redraws
+        # all project maps) when nothing in it is closed.
+        if not is_threads or has_closed_topic(note["body"]):
             companion_compact(
                 vault_root,
                 max_chars=_AUTO_COMPACT_MAX_CHARS,
                 keep_sections=2,
                 targets=[(rel_path, archive_stem)],
             )
+            note = _read_public_note(vault_root, rel_path)
+        if is_threads and note and len(note["body"]) > _AUTO_COMPACT_MAX_CHARS:
+            count, stale = open_topic_counts(note["body"], datetime.fromtimestamp(note["mtime_ns"] / 1e9).date())
+            if count:
+                return f"`{rel_path}` içinde {count} açık konu var, {stale} tanesi {STALE_TOPIC_DAYS} gündür güncellenmedi"
     except Exception:
         pass
+    return None
 
 
 def _build_section(title: str, content: str, cap: int, note_ref: tuple[str, str] | None = None) -> tuple[str, tuple[str, str] | None] | None:
@@ -1119,6 +1134,8 @@ def _build_session_start_response(
         except Exception:
             pass
 
+    threads_warning_at = len(candidates)
+
     # 1b. B3: essence of the matching standard (Kontrol Listesi + Kaçınılacaklar), up to
     # SESSION_STANDARD_CHARS, ahead of Core so a full vault cannot crowd it out. Unused room rolls over.
     std_proj = _safe_project_name(project)
@@ -1236,27 +1253,33 @@ def _build_session_start_response(
             candidates.append((sec[0], {}))
 
     # 6. Per-project Threads.md (when project resolved) + global Companion/Threads.md
+    threads_warnings: list[str | None] = []
     if companion_proj:
-        _auto_compact_if_oversized(vault_root, proj_threads_rel, proj_threads_stem)
+        threads_warnings.append(_auto_compact_if_oversized(vault_root, proj_threads_rel, proj_threads_stem))
         proj_threads = _read_public_note(vault_root, proj_threads_rel)
         if proj_threads and _has_real_markdown_content(proj_threads["body"]):
             sec = _build_tail_section(f"Açık Konular ({companion_proj})", proj_threads["body"], 900)
             if sec:
                 candidates.append((sec[0], {proj_threads["rel_path"]: proj_threads["sha256"]}))
 
-        _auto_compact_if_oversized(vault_root, "Companion/Threads.md", "Threads")
+        threads_warnings.append(_auto_compact_if_oversized(vault_root, "Companion/Threads.md", "Threads"))
         global_threads = _read_public_note(vault_root, "Companion/Threads.md")
         if global_threads and _has_real_markdown_content(global_threads["body"]):
             sec = _build_tail_section("Genel Açık Konular (Threads)", global_threads["body"], 600)
             if sec:
                 candidates.append((sec[0], {global_threads["rel_path"]: global_threads["sha256"]}))
     else:
-        _auto_compact_if_oversized(vault_root, "Companion/Threads.md", "Threads")
+        threads_warnings.append(_auto_compact_if_oversized(vault_root, "Companion/Threads.md", "Threads"))
         threads = _read_public_note(vault_root, "Companion/Threads.md")
         if threads and _has_real_markdown_content(threads["body"]):
             sec = _build_tail_section("Açık Konular (Threads)", threads["body"], 1200)
             if sec:
                 candidates.append((sec[0], {threads["rel_path"]: threads["sha256"]}))
+
+    warning = " · ".join(w for w in threads_warnings if w)
+    if warning:
+        # Near the top, so a full vault cannot cut it off.
+        candidates.insert(threads_warning_at, (f"Açık konular sınırı aşıyor: {warning}. Bitenlerin durumunu kapandı yap.", {}))
 
     # 7. Project main note
     proj_note = _find_project_main_note(vault_root, clean_proj)
@@ -1342,11 +1365,12 @@ def prompt_gate_terms(prompt: str) -> list[str]:
 
 
 def prompt_gate_groups(prompt: str) -> list[list[str]]:
-    """The whole prompt's counted words, then each sentence's own, so small talk around a question does not hide it."""
+    """The whole prompt's counted words, then each sentence's and clause's own, so small talk around a question does not hide it."""
     whole = prompt_gate_terms(prompt)
-    sentences = [prompt_gate_terms(part) for part in _GATE_SENTENCE.split(prompt.strip())]
+    sentences = _GATE_SENTENCE.split(prompt.strip())
+    parts = [prompt_gate_terms(p) for s in sentences for p in dict.fromkeys([s, *_GATE_CLAUSE.split(s)])]
     # One shared word is no evidence when the message says more than that.
-    return [whole, *(terms for terms in sentences if len(terms) >= HOOK_MIN_MATCHED and terms != whole)]
+    return [whole, *(terms for terms in parts if len(terms) >= HOOK_MIN_MATCHED and terms != whole)]
 
 
 def has_clear_lead(hits: list[dict[str, Any]]) -> bool:

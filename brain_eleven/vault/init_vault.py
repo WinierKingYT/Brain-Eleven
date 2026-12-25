@@ -43,7 +43,7 @@ STARTER_NOTES: dict[str, str] = {
         "visibility: public\n"
         "---\n\n"
         "# Açık Konular\n\n"
-        "<!-- Aktif takipler ve açık işler. Kapananlar silinir veya Arşiv/'e taşınır. -->\n"
+        "<!-- Aktif takipler ve açık işler. Kapanan konuya **Durum:** kapandı yaz; Arşiv/'e kendiliğinden taşınır. -->\n"
     ),
     "Bilgi/index.md": (
         "---\n"
