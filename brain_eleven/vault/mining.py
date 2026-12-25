@@ -194,7 +194,12 @@ def _quick_count_user_turns(transcript_path: Path, *, max_bytes: int = 2_000_000
             msg = obj.get("message")
             role = str(obj.get("role") or (msg.get("role") if isinstance(msg, dict) else "") or "").strip().lower()
             if typ == "user" or role == "user":
-                count += 1
+                blocks = msg.get("content") if isinstance(msg, dict) else None
+                # A tool's result comes back as a "user" line, but nobody typed it.
+                if not blocks or not isinstance(blocks, list) or any(
+                    not isinstance(b, dict) or b.get("type") != "tool_result" for b in blocks
+                ):
+                    count += 1
             elif typ == "event_msg":
                 # B28: Codex rollout prompt line.
                 payload = obj.get("payload")
@@ -635,6 +640,11 @@ def parse_transcript_jsonl(
             continue
         turn_block = "\n".join(parts)
         tok = est.estimate(turn_block).count + 2
+        if used_tokens + tok > token_cap and tok > token_cap // 4:
+            # One pasted log must not hide the rest of the session: keep its start.
+            room = len(turn_block) * (token_cap // 4) // tok // len(parts)
+            turn_block = "\n".join(p[:room].rstrip() for p in parts)
+            tok = est.estimate(turn_block).count + 2
         if used_tokens + tok > token_cap:
             break
         blocks.append(turn_block)

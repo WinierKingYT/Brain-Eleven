@@ -177,3 +177,17 @@ def test_reminder_survives_a_date_it_cannot_read(tmp_path):
     _decision(vault, "Projeler/demo/Elle.md", "Elle", "Elle yazılan tarih.", "01.11.2026")
     _decision(vault, "Projeler/demo/Eski.md", "Eski", "Eski karar.", "2026-10-01T09:00:00")
     assert session_start_dream_reminder(vault, project="demo", now=NOW)
+
+
+def test_notes_that_retire_each_other_are_refused(tmp_path):
+    vault = _vault_with_conflict(tmp_path)
+    old, new = "Projeler/demo/Kuyruk-Eski.md", "Projeler/demo/Kuyruk-Yeni.md"
+    items = [
+        {"action": "eskit", "target": old, "new": new, "reason": "yeni", "quote": "Kuyruk boyutu 8 olacak."},
+        {"action": "birlestir", "target": new, "new": old, "reason": "aynı", "quote": "Kuyruk boyutu 12 olacak."},
+    ]
+    plan = tmp_path / "plan.json"
+    plan.write_text(json.dumps({"project": "demo", "items": items}), encoding="utf-8")
+    with pytest.raises(ValueError, match="birbirini eskitiyor"):
+        dream_apply(vault, plan, now=NOW)
+    assert all(note_read(vault, rel)["frontmatter"].get("validity") != "rejected" for rel in (old, new))
