@@ -17,6 +17,24 @@ Paket kayıtlarına (PyPI vb.) yayın yapılmaz.
 
 ## [Yayınlanmadı]
 
+## [2.12.10] - 2026-12-25
+
+Bozulan arama dizini kendini onarır; kurulum ve proje hataları düzeldi.
+
+### Düzeltildi
+- Arama dizini bozulursa ilk kullanımda kendini yeniden kurar. Eskiden notlar sessizce gelmez olurdu, `doctor` çalıştırmak gerekirdi. Notlara dokunulmaz.
+- `doctor`, hook'un gösterdiği Python ya da dosya yoksa "hazır" demez.
+- Kurma ve kaldırma yalnız bu kasanın hook'larına dokunur, başka aracınkine değil; eski v1.5 biçimleri de tanınır.
+- Aynı adlı başka klasör, kayıtlı projenin yerine geçmez. Taşınan proje, worktree ve aynı adresli ikinci kopya eskisi gibi tanınır.
+- `receipt`, kayıtlı olmayan bir deponun alt klasöründe de depo adını kullanır.
+- Yalnız gizli notu olan projenin haritası oluşmaz.
+- Toparlama, birbirini geçersiz sayan iki maddeyi reddeder. Çok uzun tek mesaj maden özetini taşırmaz.
+- "Sürüm 3.1" ile "Sürüm 1.3" sorusu artık aynı sayılmaz.
+
+### Bilinen sınırlar
+- 3.000 notluk kasada bozuk dizin hook'larla yaklaşık 20 seferde tamamlanır; `sync` tek seferde kurar.
+- https ve ssh adresli iki kopya ayrı proje sayılır.
+
 ## [2.12.9] - 2026-12-25
 
 Uzun notta doğru bölüm gelir.

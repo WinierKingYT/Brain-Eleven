@@ -255,3 +255,20 @@ def test_g22_retrieval_gate_matches_baseline(
     report = run_retrieval_eval(vault=fixture_vault, case_set="fixture")
     failures = check_retrieval_gate(report)
     assert failures == [], f"Retrieval gate failed: {failures}"
+
+
+def test_an_arrow_in_the_question_does_not_answer_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    vault = _setup_vault(tmp_path, monkeypatch)
+    for text in ("Menü Giriş → Kayıt mı olsun?", "Dosya a.png -> b.png mi taşınsın?"):
+        assert ask_question(vault, text, project="Kafe")["status"] == "ASKED"
+    items = list_questions(vault, project="Kafe", status="open")["items"]
+    assert [i["question"] for i in items] == ["Menü Giriş ⇒ Kayıt mı olsun?", "Dosya a.png ⇒ b.png mi taşınsın?"]
+
+
+def test_questions_that_differ_in_a_number_are_both_kept(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    vault = _setup_vault(tmp_path, monkeypatch)
+    assert ask_question(vault, "Sürüm 3.1 yayınlansın mı?")["status"] == "ASKED"
+    assert ask_question(vault, "Sürüm 3.2 yayınlansın mı?")["status"] == "ASKED"
+    assert ask_question(vault, "Sürüm 3.1 yayınlansın mı")["status"] == "DUPLICATE_OPEN"
+    assert ask_question(vault, "Sürüm 1.12 ile 3 birleşsin mi?")["status"] == "ASKED"
+    assert ask_question(vault, "Sürüm 1.3 ile 12 birleşsin mi?")["status"] == "ASKED"

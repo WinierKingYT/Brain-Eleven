@@ -793,9 +793,16 @@ def main(argv: list[str] | None = None) -> int:
                 )
             elif args.command == "receipt":
                 from .vault import resolve_project_label, write_receipt
+                from .vault.hooks import _repo_name_hint
 
                 cwd_target = args.project_root or os.getcwd()
-                proj_name = args.project or resolve_project_label(vault, cwd_target) or Path(cwd_target).resolve().name
+                target_dir = Path(cwd_target).resolve()
+                proj_name = (
+                    args.project
+                    or resolve_project_label(vault, cwd_target)
+                    or _repo_name_hint(Path(vault), str(target_dir))  # one name for a repo's subfolders and worktrees
+                    or target_dir.name
+                )
                 result = write_receipt(
                     vault,
                     args.summary,

@@ -121,3 +121,20 @@ def test_mcp_brain_receipt_client(vault):
         if proc.poll() is None:
             proc.kill()
             proc.wait(timeout=5)
+
+
+def test_receipt_in_an_unknown_repo_uses_the_repo_name(vault, tmp_path, capsys, monkeypatch):
+    repo = tmp_path / "kod" / "Balık Oyunu"
+    main_git = repo / ".git" / "worktrees" / "cesur"
+    main_git.mkdir(parents=True)
+    (main_git / "commondir").write_text("../..", encoding="utf-8")
+    tree = repo / ".claude" / "worktrees" / "cesur"
+    (repo / "src" / "ui").mkdir(parents=True)
+    tree.mkdir(parents=True)
+    (tree / ".git").write_text(f"gitdir: {main_git}", encoding="utf-8")
+    plain = tmp_path / "kod" / "notlarim"  # not a repository: the folder name, as before
+    plain.mkdir()
+    for where, name in ((repo, "Balık Oyunu"), (repo / "src" / "ui", "Balık Oyunu"), (tree, "Balık Oyunu"), (plain, "notlarim")):
+        monkeypatch.chdir(where)
+        res = _receipt(vault, capsys, f"is {where.name}")
+        assert note_read(vault, res["path"])["frontmatter"]["project"] == name

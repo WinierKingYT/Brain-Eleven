@@ -505,3 +505,20 @@ def test_g24_retrieval_gate_after_mining_notes_added(
     report = run_retrieval_eval(vault=copy_vault, case_set="fixture")
     failures = check_retrieval_gate(report)
     assert failures == [], f"Retrieval gate failed after mining: {failures}"
+
+
+def test_a_long_first_message_does_not_hide_the_session(tmp_path: Path) -> None:
+    def line(role: str, text: str) -> str:
+        return json.dumps({"type": role, "message": {"role": role, "content": text}}, ensure_ascii=False)
+
+    log = "günlük satırı 42 " * 3000
+    lines = [line("user", log), line("assistant", "Baktım")]
+    for i in range(8):
+        lines += [line("user", f"Karar {i}: menü mavi kalsın"), line("assistant", "tamam")]
+    path = tmp_path / "t.jsonl"
+    path.write_text("\n".join(lines), encoding="utf-8")
+    out = parse_transcript_jsonl(path)
+    assert "[Kullanıcı 1] günlük satırı" in out["extract_text"]
+    assert "[Asistan 1] Baktım" in out["extract_text"]
+    assert "Karar 7: menü mavi kalsın" in out["extract_text"]
+    assert out["used_tokens"] <= out["token_cap"]
