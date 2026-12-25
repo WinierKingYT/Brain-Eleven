@@ -1515,6 +1515,8 @@ def prompt_candidates(
 _NOT_TYPED = (
     "<task-notification>",
     "another claude session sent a message:",
+    "<agent-message from=",  # the same message as the hook gets it: the line above is added afterwards
+    "<cross-session-message from=",
     "[system notification - not user input]",
     "stop hook feedback:",
     "this session is being continued from a previous conversation",

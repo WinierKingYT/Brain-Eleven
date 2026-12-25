@@ -309,6 +309,8 @@ def test_words_gathered_from_separate_sections_are_no_evidence(tmp_path):
         ("\nAnother Claude session sent a message:\n", False),
         ("[SYSTEM NOTIFICATION - NOT USER INPUT]\n", False),
         ("Stop hook feedback:\n", False),
+        ("<agent-message from=\"a1\">\n[Subagent hand-back] ", False),
+        ("<cross-session-message from=\"x\">\n", False),
         ("This session is being continued from a previous conversation.\n", False),
     ],
 )
