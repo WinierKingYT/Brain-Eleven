@@ -389,7 +389,7 @@ def doctor(
                 pass
     if oversized_companion:
         advice.append(
-            f"Oversized companion file(s) ({', '.join(oversized_companion)}); run `python -m brain_eleven --vault \"{vault_root}\" companion-compact`."
+            f"Oversized companion file(s) ({', '.join(oversized_companion)}); run `python -m brain_eleven --vault \"{vault_root}\" companion-compact`. Open topics stay in Threads.md; mark finished ones `**Durum:** kapandı` first."
         )
 
     root_cards: list[dict[str, str]] = []
