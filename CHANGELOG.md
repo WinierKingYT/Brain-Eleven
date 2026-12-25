@@ -17,6 +17,17 @@ Paket kayıtlarına (PyPI vb.) yayın yapılmaz.
 
 ## [Yayınlanmadı]
 
+## [2.14.0] - 2026-12-25
+
+Örnekten öğrenilen teknik ve denemede bulunan fark sonraki işe ulaşır. 2.13.0 numarası anlamca aramaya ayrılı.
+
+### Eklendi
+- Standart özü artık tekniklerin ilk cümlesini ve son 5 öğrenilen farkı da taşır (en yeni önce). Önceden ikisi de kartta kalıyor, ajana hiç gitmiyordu. Özün karakter sınırı aynı; uzun kartta Kaçınılacaklar önce kısalır.
+- Oturum başında ve mesajda verilen özün altında, bitince sonucu örnekle karşılaştırıp farkı kaydetmeyi isteyen hazır `standard-record` komutu durur. Alt ajanlara verilmez.
+
+### Değişti
+- Yeni kart şablonu ve `beyin` becerisi teknikleri örnekten ölçülen sayı ve oranla, en önemlisi ilk cümlede olacak biçimde ister.
+
 ## [2.12.11] - 2026-12-25
 
 Not yazarken metin kaybolmaz; şifre süzgeci ve gizlilik sıkılaştı.

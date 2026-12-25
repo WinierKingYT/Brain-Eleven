@@ -173,7 +173,7 @@ def _antigravity_health(vault_root: Path, home: str | Path | None) -> dict[str, 
 
 
 def _long_standard_essences(vault_root: Path) -> list[dict[str, Any]]:
-    """B3: standard cards whose essence (Kontrol Listesi + Kaçınılacaklar) exceeds the hook budget (fail-open)."""
+    """B3: standard cards whose essence exceeds the hook budget (fail-open)."""
     try:
         from .standards import DEFAULT_ESSENCE_CHARS, essence_from_body, standard_list
         from .frontmatter import parse_note
@@ -536,7 +536,7 @@ def doctor(
     long_essences = _long_standard_essences(vault_root)
     for item in long_essences:
         advice.append(
-            f"Kart özü uzun, kısalt: {item['card_path']} (Kontrol Listesi + Kaçınılacaklar {item['chars']} karakter, "
+            f"Kart özü uzun, kısalt: {item['card_path']} ({item['chars']} karakter, "
             f"sınır {item['limit']})."
         )
 

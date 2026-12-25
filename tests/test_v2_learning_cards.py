@@ -9,7 +9,7 @@ import re
 import pytest
 
 from brain_eleven.__main__ import main
-from brain_eleven.vault import enqueue_mining_job, init_vault, mine_apply, mine_prepare, note_read
+from brain_eleven.vault import dispatch_hook, enqueue_mining_job, init_vault, mine_apply, mine_prepare, note_edit, note_read
 from brain_eleven.vault.standards import (
     standard_essence,
     standard_init,
@@ -113,6 +113,31 @@ def test_essence_adds_verification_and_clips_avoid_list_first(tmp_path):
     assert small["chars"] <= 400
     assert "Render al" in small["text"] and "Kontrol bir" in small["text"]
     assert small["truncated"]
+
+
+def test_technique_and_recorded_difference_reach_the_next_job(tmp_path):
+    """The loop: a technique taken from the example and a difference recorded after a trial are given to the next agent."""
+    vault = _vault(tmp_path)
+    slug = standard_init(vault, "Karakter Model", domain="karakter", tags=["npc", "model"])["slug"]
+    rel = f"Bilgi/Standartlar/{slug}/Kart.md"
+    note = note_read(vault, rel)
+    head, tail = note["body"].split("## Kaçınılacaklar", 1)
+    body = head.split("## Teknikler")[0] + (
+        "## Teknikler\n\n- **Baş büyük.** Baş boyun 1.5 katı geniş. Neden: uzaktan okunur.\n  Ek satır.\n\n## Kaçınılacaklar"
+    ) + tail
+    note_edit(vault, rel, expected_hash=note["sha256"], body=body)
+    for i in range(7):
+        standard_record(vault, slug, outcome="ok", diff_note=f"Fark no {i}", source="deneme")
+
+    text = standard_essence(vault, slug, max_chars=2000)["text"]
+    assert "- **Baş büyük.** Baş boyun 1.5 katı geniş.\n" in text and "Neden:" not in text
+    assert text.index("- Fark no 6") < text.index("- Fark no 2")  # newest first, without date and source
+    assert "Fark no 1" not in text and "deneme" not in text
+
+    out = dispatch_hook(vault, "claude", "UserPromptSubmit", {"session_id": "s1", "prompt": "yeni bir npc karakter yap"})
+    ctx = out["hookSpecificOutput"]["additionalContext"]
+    assert "Baş boyun 1.5 katı geniş." in ctx and "Fark no 6" in ctx
+    assert f"`standard-record {slug} --outcome" in ctx
 
 
 def test_supersedes_moves_item_to_trials_without_deleting(tmp_path):

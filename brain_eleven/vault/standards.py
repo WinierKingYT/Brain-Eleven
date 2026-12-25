@@ -111,8 +111,8 @@ def standard_init(
         "## Referans\n\n"
         + "\n".join(ref_lines)
         + "\n\n## Teknikler\n\n"
-        "- (İçerikten ayrılmış temel yapı ve stil teknikleri.)\n"
-        "- (Örnek: Teknik. Neden: kısa gerekçe. Ne zaman uygulanmaz: istisna.)\n\n"
+        "- (Örnekten ölçülen, yeni tasarımda da geçerli ilişki: oran, sayı, sıra. Örneğin kendi içeriği değil.)\n"
+        "- (İlk cümle kuralı ve sayıyı taşır; ajana yalnız o gider. Neden: gerekçe. Ne zaman uygulanmaz: istisna.)\n\n"
         "## Kaçınılacaklar\n\n"
         "- (Kaçınılacak hata ve anti-pattern'ler.)\n\n"
         "## Kontrol Listesi\n\n"
@@ -602,11 +602,15 @@ def standard_record(
 
 
 # ---------------------------------------------------------------------------
-# B3: card essence (Kontrol Listesi + Kaçınılacaklar) and project matching
+# B3: card essence and project matching
 # ---------------------------------------------------------------------------
 
-# B10: Doğrulama joins the essence; Kaçınılacaklar comes last, so it is the first to be clipped.
-ESSENCE_SECTIONS: tuple[str, ...] = ("Kontrol Listesi", "Doğrulama", "Kaçınılacaklar")
+# Kaçınılacaklar comes last, so it is the first to be clipped. Learned differences and techniques are in the
+# essence because the next job gets only the essence: a lesson that stays in the card changes nothing.
+ESSENCE_SECTIONS: tuple[str, ...] = ("Kontrol Listesi", LEARNED_SECTION, "Doğrulama", "Teknikler", "Kaçınılacaklar")
+ESSENCE_LEARNED_MAX = 5
+_LEARNED_PREFIX_RE = re.compile(r"^([-*]\s+)\d{4}-\d{2}-\d{2} · [^·]* · ")
+_SENTENCE_END_RE = re.compile(r"(?<=[.!?])\s+(?=[A-ZÇĞİÖŞÜ])")
 DEFAULT_ESSENCE_CHARS = 2000
 _PLACEHOLDER_RE = re.compile(r"^\s*(?:[-*]\s*(?:\[[ xX]\]\s*)?)?\([^()]*\)\s*$")
 
@@ -656,16 +660,26 @@ def _section_items(lines: list[str]) -> list[str]:
     return out
 
 
-def essence_from_body(body: str, slug: str, *, max_chars: int = DEFAULT_ESSENCE_CHARS, header: str | None = None) -> str:
-    """Return the card essence text: Kontrol Listesi then Kaçınılacaklar, clipped at item boundaries.
+def _essence_items(name: str, lines: list[str]) -> list[str]:
+    """Items as the essence shows them: newest learned differences first, only the first sentence of a technique."""
+    items = _section_items(lines)
+    if name == LEARNED_SECTION:
+        return [_LEARNED_PREFIX_RE.sub(r"\1", item) for item in reversed(items)][:ESSENCE_LEARNED_MAX]
+    if name == "Teknikler":
+        return [_SENTENCE_END_RE.split(" ".join(item.split()), maxsplit=1)[0] for item in items]
+    return items
 
-    The last line is always ``Tam kart: Bilgi/Standartlar/<slug>/Kart.md``. Returns "" when both sections are empty.
+
+def essence_from_body(body: str, slug: str, *, max_chars: int = DEFAULT_ESSENCE_CHARS, header: str | None = None) -> str:
+    """Return the card essence text: ``ESSENCE_SECTIONS`` in order, clipped at item boundaries.
+
+    The last line is always ``Tam kart: Bilgi/Standartlar/<slug>/Kart.md``. Returns "" when all sections are empty.
     """
     sections = _split_card_sections(body)
     footer = f"Tam kart: {_card_rel(slug)}"
     parts: list[tuple[str, list[str]]] = []
     for name in ESSENCE_SECTIONS:
-        items = _section_items(sections.get(normalize_turkish(name), []))
+        items = _essence_items(name, sections.get(normalize_turkish(name), []))
         if items:
             parts.append((name, items))
     if not parts:

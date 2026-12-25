@@ -832,8 +832,9 @@ def test_b3_standard_essence_sections_order_clip_secret_and_placeholder(tmp_path
     res = standard_essence(vault, "react-kart", max_chars=2000)
     text = res["text"]
     assert text.index("### Kontrol Listesi") < text.index("### Kaçınılacaklar")
-    for banned in ("REFERANS-METNI", "TEKNIK-METNI", "FARK-METNI", "sk-ant-api03"):
+    for banned in ("REFERANS-METNI", "sk-ant-api03"):
         assert banned not in text
+    assert text.index("FARK-METNI") < text.index("TEKNIK-METNI") < text.index("### Kaçınılacaklar")
     assert text.endswith("Tam kart: Bilgi/Standartlar/react-kart/Kart.md")
     small = standard_essence(vault, "react-kart", max_chars=400)
     assert len(small["text"]) <= 400 and small["truncated"] is True

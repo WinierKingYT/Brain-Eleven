@@ -17,6 +17,7 @@ geçemez (`tests/test_v2_status_file.py`): biten işin ayrıntısı PR'da ve
 
 ## Şu an (2026-12-25)
 
+- **Sürüm 2.14.0:** standart kartındaki teknikler ve öğrenilen farklar artık sonraki işe ulaşır (öğrenme döngüsü). Kör NPC denemesi PR'da; tek deneme, kanıt değil.
 - **Sürüm 2.12.11:** not yazarken elle yazılan satır kaybolmaz; gizlilik ve şifre süzgeci sıkılaştı (hata avı 2).
 - **Sürüm 2.12.10:** bozulan dizin kendini onarır; kurulum ve proje tanıma hataları düzeldi (hata avı 1).
 - **Sürüm 2.12.9:** uzun notta soruya uyan bölüm gelir (gelişim paketi 4); alt ajan raporlarına not eklenmez.
