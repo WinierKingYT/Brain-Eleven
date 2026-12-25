@@ -434,7 +434,7 @@ def _threads_archives(vault_root: Path) -> list[tuple[str, str | None, bool, lis
             continue
         note = note_read(vault_root, f"Arşiv/{path.name}")
         fm = note["frontmatter"]
-        if str(fm.get("validity") or "").strip().lower() == "rejected":
+        if str(fm.get("validity") or "").strip().lower() == "rejected" or is_untrusted(note["path"], fm):
             continue
         out.append((note["path"], _archive_target(vault_root, path.stem, str(fm.get("source") or "")), _is_private(fm), _units(note["body"])))
     return out

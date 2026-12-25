@@ -284,3 +284,26 @@ def test_vector_mark_stays_out_of_context_and_cli(tmp_path, capsys):
     assert main(["--vault", str(vault), "search", RELEVANT]) == 0
     hits = json.loads(capsys.readouterr().out)["hits"]
     assert hits and all("vector_hit" not in h for h in hits)
+
+
+@pytest.mark.parametrize(
+    "lead, given",
+    [
+        ("", True),
+        ("[Scheduled task] ", True),  # the user's own words, sent later
+        ("<system-reminder>\nnot\n</system-reminder>\n", True),
+        ("Şunu gördüm: <task-notification> ", True),
+        ("<task-notification>\n<summary>", False),
+        ("\nAnother Claude session sent a message:\n", False),
+        ("[SYSTEM NOTIFICATION - NOT USER INPUT]\n", False),
+        ("Stop hook feedback:\n", False),
+        ("This session is being continued from a previous conversation.\n", False),
+    ],
+)
+def test_messages_nobody_typed_get_no_notes(tmp_path, monkeypatch, lead, given):
+    monkeypatch.setenv("BRAIN_ELEVEN_STATE_DIR", str(tmp_path / "state"))
+    vault = tmp_path / "vault"
+    init_vault(vault)
+    note_create(vault, "Bilgi/Kavramlar/Zurafa.md", "# Zürafa bakım takvimi\n\nZürafa barınağı bakım takvimi salı günü.\n")
+    out = hooks.handle_user_prompt(vault, {"prompt": lead + "zürafa bakım takvimi ne zaman", "session_id": "s", "cwd": str(tmp_path)})
+    assert bool(out) is given
