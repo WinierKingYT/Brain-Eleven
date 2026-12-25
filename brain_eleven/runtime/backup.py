@@ -74,7 +74,7 @@ _PATH_REST = r"/[a-z0-9_./@-]{0,200}(?:[\\\"'`\s]|$)"
 _NOT_A_VALUE = r"(?!" + _POINTER + r"|(?:~|\.{1,2})?" + _PATH_REST + r")"  # only /x, ./x, ../x and ~/x: a base64 key holds slashes too
 _NOT_AN_ENV_VALUE = r"(?!" + _POINTER + r"|(?:[~.]{0,2}|[a-z0-9_.@-]{1,200})" + _PATH_REST + r")"
 _MIXED_VALUE = r"""(?=[^\s"'`]{0,200}\d)(?=[^\s"'`]{0,200}[^\W\d_])[^\s"'`]{8,}"""
-_PASSWORD_LABEL = r"password|passwd|passphrase|(?:[şs]|\\u015f)ifre|parola"
+_PASSWORD_LABEL = r"password|passwd|passphrase|(?:[şs\ufffd]|Å[Ÿž]|\\u015f)ifre|parola"
 _SECRET_LABEL = r"api[_ -]?key|access[_ -]?key|private[_ -]?key|token|secret|credentials?|authorization|" + _PASSWORD_LABEL
 _JSON_LABEL = r"""\\?["'][^"'\\\n]{0,60}?(?:%s)\\?["']\s{0,20}:\s{0,20}"""
 _JSON_PATTERNS = (

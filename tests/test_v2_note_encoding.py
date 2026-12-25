@@ -112,3 +112,20 @@ def test_secret_in_a_file_that_mixes_utf8_and_ansi_is_found(tmp_path):
         with pytest.raises(ValueError):
             vault_yakala(vault, "ekle", str(tmp_path / "ek.txt"))
     assert not backup._has_secret(ansi + "ğüş düz satır\n".encode(), {"n.txt"})
+
+
+@pytest.mark.parametrize("label", ["şifre", "Şifre", "ŞİFRE", "şifremiz", "| şifre |", "parolası", "parolanız"])
+@pytest.mark.parametrize("ansi_first", [True, False])
+def test_a_mixed_note_cannot_hide_a_password_by_an_edit(tmp_path, label, ansi_first):
+    from brain_eleven.runtime import backup
+
+    vault = _vault(tmp_path)
+    path = vault / "Bilgi" / "Karisik.md"
+    secret = f"{label}{'' if '|' in label else ':'} " + "kedi" + "4829xyz\n"
+    many = "ğüşıöç düz satır\n" * 6
+    data = many.encode("cp1254") + secret.encode() if ansi_first else many.encode() + secret.encode("cp1254")
+    path.write_bytes(data)
+    assert backup._has_secret(data, {"n.md"})
+    with pytest.raises(ValueError):
+        note_edit(vault, "Bilgi/Karisik.md", expected_hash=note_read(vault, "Bilgi/Karisik.md")["sha256"], append="ek")
+    assert path.read_bytes() == data
