@@ -284,3 +284,14 @@ def test_vector_mark_stays_out_of_context_and_cli(tmp_path, capsys):
     assert main(["--vault", str(vault), "search", RELEVANT]) == 0
     hits = json.loads(capsys.readouterr().out)["hits"]
     assert hits and all("vector_hit" not in h for h in hits)
+
+
+def test_words_gathered_from_separate_sections_are_no_evidence(tmp_path):
+    vault = _vault(tmp_path)
+    filler = " ".join(f"Sıradan cümle {i} burada durur." for i in range(40))
+    for name, first, second in (("Dagilmis", "Zencefil rafta.", "Tarçın kavanozda."), ("Bir-Arada", "Zencefil ile tarçın rafta.", "Kapı kapalı.")):
+        (vault / "Bilgi" / "Kavramlar" / f"{name}.md").write_text(
+            f"# Kiler\n\n## Üst\n\n{first} {filler}\n\n## Orta\n\n{filler}\n\n## Alt\n\n{second} {filler}\n", encoding="utf-8")
+    sync_vault(vault)
+    out = _ask(vault, "zencefil tarçın", "parts")
+    assert "Bir-Arada" in out and "Dagilmis" not in out

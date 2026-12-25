@@ -45,12 +45,48 @@ def test_oversized_pieces_are_cut_and_short_notes_are_unchanged():
 
 
 def test_a_cut_block_or_inline_fence_does_not_open_a_new_block():
-    for start in ("```\n" + "satir\n" * 100 + "```", "```a``` b"):
+    cut = "```\n" + "satir\n" * 100 + "```"
+    for start, limit, before in ((cut, 27, "…"), ("```a``` b", 32, "```a``` b")):
         body = f"# Not\n\n{start}\n\nZıpkın burada.\n\n```\nson\n```\n\n{_pad(5)}"
-        assert build_match_excerpt(body, ["zipkin"], max_chars=32) == "# Not\n…\nZıpkın burada.\n…"
+        assert build_match_excerpt(body, ["zipkin"], max_chars=limit) == f"# Not\n{before}\nZıpkın burada.\n…"
 
 
 def test_heading_and_same_stem_point_to_the_answer():
     body = f"# Not\n\n{_pad(8)}\n\n## Zıpkın bakımı\n\nHer ay yağ sürülür.\n\n## Son\n\nÖlçerken cetvel şart.\n\n{_pad(8)}"
     assert "Her ay yağ sürülür." in build_match_excerpt(body, ["zipkin", "kayit"], max_chars=120)
     assert "Ölçerken cetvel şart." in build_match_excerpt(body, ["olcerin"], max_chars=120)
+
+
+def test_free_room_goes_to_the_rest_of_the_section_in_order():
+    steps = " ".join(f"Adım {i} uygulanır." for i in range(1, 9))
+    body = f"# Not\n\n{_pad(12)}\n\n## Bakım\n\nZıpkın sökülür. {steps}\n\n## Son\n\n{_pad(2)}"
+    out = build_match_excerpt(body, ["zipkin"], max_chars=400)
+    assert f"## Bakım\nZıpkın sökülür. {steps}" in out
+    assert FILLER not in out  # other sections stay out
+    assert "Adım 1 uygulanır. Adım 2 uygulanır.\n…" in build_match_excerpt(body, ["zipkin"], max_chars=70)
+
+
+def test_hand_wrapped_sentence_is_one_piece():
+    wrapped = "Zıpkının ucu her denemeden sonra tatlı suyla\nyıkanır, kurutulur ve yağlı beze sarılıp\nkutuya konur."
+    for start in ("", "- "):
+        out = build_match_excerpt(f"# Not\n\n{_pad(8)}\n\n{start}{wrapped}\n\n{_pad(8)}", ["zipkinin"], max_chars=130)
+        assert wrapped.replace("\n", " ") in out
+
+
+def test_a_long_piece_is_cut_around_the_match():
+    text = "dolgu " * 500 + "zıpkın burada " + "dolgu " * 500
+    out = build_match_excerpt(f"# Not\n\n{text}", ["zipkin"], max_chars=200)
+    assert "zıpkın burada" in out and len(out) <= 200
+    assert out.startswith("…") and out.endswith("…")
+
+
+def test_a_shorter_match_is_used_after_one_that_does_not_fit():
+    long_match = "Zıpkın olta " + "uzun " * 40 + "biter."
+    body = f"# Not\n\n{_pad(4)}\n\n## A\n\nZıpkın olta kova.\n\n## B\n\n{long_match}\n\n## C\n\nOlta rafta.\n\n{_pad(4)}"
+    assert "Olta rafta." in build_match_excerpt(body, ["zipkin", "olta", "kova"], max_chars=100)
+
+
+def test_address_and_company_abbreviations_do_not_end_a_sentence():
+    sentence = "Zıpkın Lale Mah. Gül Cad. Ada Apt. Deniz Ltd. Şti. Gen. Kaya ve Alb. Er adına kayıtlı."
+    out = build_match_excerpt(f"# Not\n\n{_pad(6)} {sentence} {_pad(6)}", ["zipkin"], max_chars=len(sentence) + 15)
+    assert sentence in out
