@@ -8,6 +8,7 @@ PreCompact reminder + fallback backup card, and one-time Stop receipt nudge.
 from __future__ import annotations
 
 from contextlib import closing
+from functools import lru_cache
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -29,7 +30,7 @@ from brain_eleven.runtime.path_safety import replace_with_retry
 
 from .compact import _split_sections, companion_compact
 from .frontmatter import decode_note_bytes, parse_note, read_note_text, soz_suffix
-from .index import HOOK_SYNC_INTERVAL_S, build_match_excerpt, index_db_path, search_notes, sync_vault, sync_vault_if_needed
+from .index import HOOK_SYNC_INTERVAL_S, build_match_excerpt, index_db_path, search_notes, sync_vault, sync_vault_if_needed, term_spread
 from .paths import is_safe_vault_file, is_v2_vault, state_dir_for_vault, validate_vault_root
 from .search_text import meaningful_tokens, normalize_turkish, token_matches, tokenize
 from .temporal import TemporalSpan, note_date, parse_temporal, strip_temporal_tokens
@@ -46,6 +47,12 @@ HOOK_MIN_SCORE = 1.2
 HOOK_MIN_GATE_SCORE = 0.78
 HOOK_TITLE_WEIGHT = 0.5
 HOOK_MIN_MATCHED = 2
+# In a message of several sentences each one is also judged alone, and its words beyond this many stop counting against a note.
+HOOK_GATE_LENGTH_CAP = 6
+# A word found in more than this share of all notes is proportionally weaker evidence (a share does not drift with vault size).
+HOOK_COMMON_SHARE = 0.10
+# In a small vault a few notes on one subject already pass that share, so a common word also needs this many notes.
+HOOK_COMMON_MIN_NOTES = 10
 # A top hit far ahead of the runner-up needs less coverage: a ratio within one search barely moves with vault size.
 HOOK_LEAD_RATIO = 2.0
 HOOK_LEAD_MIN_GATE_SCORE = 0.60
@@ -61,6 +68,10 @@ _NOT_PAST_WE = frozenset(
 )
 # Work-report words ("what was done", "summarise") that also ask for past work; a closed list, not any past verb.
 _WORK_REPORT_WORD = re.compile(r"(?:yaptim|yaptiklar\w*|yapildi|yapilan(?:lar\w*)?|bitti|bitirdim|ozet(?:i|ini|le|ler|leyin)?)$")
+# Typed questions often lack the "?": a capital letter after a lower-case word also starts a sentence.
+_GATE_SENTENCE = re.compile(r"(?<=[.!?…;])\s+|\n+|(?<=[a-zçğıöşü])\s+(?=[A-ZÇĞİÖŞÜ][a-zçğıöşü])")
+# People also string their thoughts together with commas; each part is judged like a sentence.
+_GATE_CLAUSE = re.compile(r",\s+|\s+(?:ama|fakat|bu arada|neyse|yani)\s+")
 _GATE_SUFFIX = re.compile(r"(?<=\w)['’]\w+")
 _GATE_QUESTION_WORDS = frozenset(
     "kac kaci kacinci kacta kaca neydi nedir neler neyi nerde nereden nasildi hangisi kimin kimdi misin misiniz "
@@ -69,6 +80,25 @@ _GATE_QUESTION_WORDS = frozenset(
 )
 # Narrative past/future verbs ("konusmustuk", "yapacaktim") describe the question, not the note.
 _GATE_NARRATIVE = re.compile(r"(m[iu]st[iu]|[ae]cakt[iu]|[ae]cekt[iu])(m|k|n|niz|nuz|ler|lar)?$")
+# Words that say how many, when, which or that something is done, in any note on any subject: sharing them proves nothing.
+_GATE_GENERIC = frozenset(
+    "yeni yenisi eski eskisi ayni ayri baska baskasi diger digeri farkli ilk son sonuncu sonraki onceki once simdiki ileri geri geriye "
+    "buyuk kucuk iyi kotu uzun kisa yuksek dusuk hizli yavas kolay zor onemli gerekli gereken gerekenler zorunlu uygun mumkun ozel genel "
+    "normal tam tamamen yarim bos dolu acik kapali dogru yanlis guzel cogu bircok hepsini herkes herkese kimse birlikte beraber "
+    "iki uc dort yedi sekiz dokuz bin tek cift kere defa an anda ara arada suredir "
+    "gun gunu gunde gunluk hafta haftada haftalik ay ayda aylik yil yilda yillik yilki saat saatlerde bugun dun yarin "
+    "gecen gelecek sey seyi seyler seyleri kisim kismi taraf tarafi yer yeri yerde yerine durum durumu sekil sekilde konu konusu "
+    "sebep yuzunden sayesinde dolayi ragmen ayrica sadece yalniz yalnizca bile zaten hala henuz hemen sonunda "
+    "calistir calistirip soyle anlat acikla acikliyor incele arastir baksana bitir baslat baslayalim yukle dene "
+    "please check fix run new old same first last next".split()
+)
+# Everyday verbs in finite or participle form ("veriliyor", "yaptigimiz", "olacak"); nouns that look alike stay counted.
+_GATE_LIGHT_VERB = re.compile(
+    r"(?!alti$|altini?$|alinti|ciktil|cikti(?:yi|nin|si)|cikarim|gitar|(?:alarm|alan|alici|veri(?!yor)|kalip|gider|gelir|yapilandir|yapilan)(?:l[ae]r|[iu]n?|[ae]|lma|t)?\w{0,3}$)"
+    r"(?:yap|yapil|et|ed|edil|ol|olun|ver|veril|al|alin|iste|isten|gel|git|gid|cik|cikar|kal|basla|bit|gerek)"
+    r"(?:[iu]yor|[iu]yord|[ae]c[ae][kg]|d[iu]|t[iu]|m[iu]s|d[iu][kg]|t[iu][kg]|[iu]r|[ae]r|m[ae]z|m[ae]l[iu])"
+    r"(?:[iu]?[mnkz]|[iu]?m[iu]z\w*|l[ae]r\w*|[iu]n?|d[iu]\w*)?$"
+)
 # B15: SessionStart/SubagentStart find model cards through the index instead of reading every note.
 MODEL_CARDS_FROM_INDEX = True
 MAX_SUBAGENT_CHARS = 2500
@@ -1306,7 +1336,19 @@ PROMPT_EDGE_CHARS = 2000
 def prompt_gate_terms(prompt: str) -> list[str]:
     """Prompt words the relevance gate counts: no apostrophe suffixes, no question/narration words."""
     words = meaningful_tokens(_GATE_SUFFIX.sub("", prompt))
-    return [w for w in dict.fromkeys(words) if w not in _GATE_QUESTION_WORDS and not _GATE_NARRATIVE.search(w)]
+    skipped = _GATE_QUESTION_WORDS | _GATE_GENERIC
+    return [
+        w for w in dict.fromkeys(words) if w not in skipped and not _GATE_NARRATIVE.search(w) and not _GATE_LIGHT_VERB.match(w)
+    ]
+
+
+def prompt_gate_groups(prompt: str) -> list[list[str]]:
+    """The whole prompt's counted words, then each sentence's and clause's own, so small talk around a question does not hide it."""
+    whole = prompt_gate_terms(prompt)
+    sentences = _GATE_SENTENCE.split(prompt.strip())
+    parts = [prompt_gate_terms(p) for s in sentences for p in dict.fromkeys([s, *_GATE_CLAUSE.split(s)])]
+    # One shared word is no evidence when the message says more than that.
+    return [whole, *(terms for terms in parts if len(terms) >= HOOK_MIN_MATCHED and terms != whole)]
 
 
 def has_clear_lead(hits: list[dict[str, Any]]) -> bool:
@@ -1332,20 +1374,26 @@ def is_dated_evidence(hit: dict[str, Any], span: TemporalSpan | None) -> bool:
     return span.kind == "last_session" or span.contains(note_date(hit["rel_path"], None))
 
 
+@lru_cache(maxsize=32)
+def _gate_index(text: str) -> tuple[set[str], dict[str, list[str]]]:
+    # Every partial token_matches needs the same first 3 letters, so bucket by them.
+    words = set(tokenize(text))
+    stems: dict[str, list[str]] = {}
+    for word in words:
+        stems.setdefault(word[:3], []).append(word)
+    return words, stems
+
+
 def passes_prompt_gate(
-    variants: list[list[str]], title: str, body: str, rel_path: str = "", *, clear_lead: bool = False
+    variants: list[list[str]], title: str, body: str, rel_path: str = "", *, clear_lead: bool = False, sentence: bool = False,
+    weights: dict[str, float] | None = None,
 ) -> bool:
-    """True when the note covers enough of the prompt; *variants* holds each counted word with its synonyms."""
+    """True when the note covers enough of the prompt (or of one *sentence*).
+
+    *variants* holds each counted word with its synonyms; *weights* lowers words that many notes share.
+    """
     if not variants:
         return False
-
-    def _index(text: str) -> tuple[set[str], dict[str, list[str]]]:
-        # Every partial token_matches needs the same first 3 letters, so bucket by them.
-        words = set(tokenize(text))
-        stems: dict[str, list[str]] = {}
-        for word in words:
-            stems.setdefault(word[:3], []).append(word)
-        return words, stems
 
     def _best(group: list[str], index: tuple[set[str], dict[str, list[str]]]) -> float:
         words, stems = index
@@ -1354,12 +1402,16 @@ def passes_prompt_gate(
         return max((token_matches(q, w) for q in group for w in stems.get(q[:3], ())), default=0.0)
 
     path_words = rel_path.replace("/", " ").replace("-", " ")
-    title_index, note_index = _index(f"{title}\n{path_words}"), _index(f"{title}\n{body}\n{path_words}")
+    title_index, note_index = _gate_index(f"{title}\n{path_words}"), _gate_index(f"{title}\n{body}\n{path_words}")
     found = [_best(group, note_index) for group in variants]
     if len(variants) == 1:
-        return found[0] == 1.0
-    total = sum(g**3 for g in found) + HOOK_TITLE_WEIGHT * sum(_best(group, title_index) ** 3 for group in variants)
-    score = total / len(variants) ** 0.5
+        return found[0] == 1.0 and (weights or {}).get(variants[0][0], 1.0) >= HOOK_MIN_GATE_SCORE
+    total = sum(
+        (weights or {}).get(group[0], 1.0) * (g**3 + HOOK_TITLE_WEIGHT * _best(group, title_index) ** 3)
+        for group, g in zip(variants, found)
+    )
+    size = sum((weights or {}).get(group[0], 1.0) for group in variants)  # a word every note holds counts neither for nor against
+    score = total / max(1.0, min(size, HOOK_GATE_LENGTH_CAP) if sentence else size) ** 0.5
     if clear_lead and score >= HOOK_LEAD_MIN_GATE_SCORE:
         return True
     return sum(g > 0 for g in found) >= HOOK_MIN_MATCHED and score >= HOOK_MIN_GATE_SCORE
@@ -1452,11 +1504,18 @@ def handle_user_prompt(
     weighted_m, _ = expand_query_tokens(m_tokens, vault=vault_root)
     excerpt_tokens = [tok for tok, _, _ in weighted_m] if weighted_m else m_tokens
     span = parse_temporal(prompt)
-    gate_terms = strip_temporal_tokens(prompt_gate_terms(prompt), span)
-    asked_span = past_work_span(prompt, span)
+    gate_groups = [strip_temporal_tokens(terms, span) for terms in prompt_gate_groups(prompt)]
+    # "Bugün yoğunum. Geçen hafta ne yaptık?": the sentence that asks carries the date, not the first one named.
+    asked_spans = (past_work_span(part, parse_temporal(part)) for part in _GATE_SENTENCE.split(prompt))
+    asked_span = next((s for s in asked_spans if s), None) or past_work_span(prompt, span)
     lead_path = hits[0]["rel_path"] if has_clear_lead(hits) else None
-    _, synonyms_of = expand_query_tokens(gate_terms, vault=vault_root)
-    gate_variants = [[term, *synonyms_of.get(term, [])] for term in gate_terms]
+    _, synonyms_of = expand_query_tokens(gate_groups[0], vault=vault_root)
+    gate_variants = [[[term, *synonyms_of.get(term, [])] for term in terms] for terms in gate_groups]
+    try:
+        spread = term_spread(vault_root, gate_groups[0])
+    except sqlite3.Error:
+        spread = {}
+    weights = {t: HOOK_COMMON_SHARE / share for t, (count, share) in spread.items() if count >= HOOK_COMMON_MIN_NOTES and share > HOOK_COMMON_SHARE}
     for hit in hits:
         if len(blocks) >= 3:
             break
@@ -1464,15 +1523,22 @@ def handle_user_prompt(
         sha = hit["sha256"]
         if injected.get(rel_path) == sha:
             continue
+        excerpt = build_match_excerpt(hit["body"], excerpt_tokens, max_chars=700)
+        if not excerpt:
+            continue
         # A hit above the vector similarity floor stands on that evidence, with or without shared words.
+        # The gate reads the excerpt, not the whole note: a long session card holds a word of almost any prompt somewhere.
         if not (
             hit.get("vector_hit")
             or is_dated_evidence(hit, asked_span)
-            or passes_prompt_gate(gate_variants, hit["title"], hit["body"], rel_path, clear_lead=rel_path == lead_path)
+            or any(
+                passes_prompt_gate(
+                    variants, hit["title"], excerpt, rel_path,
+                    clear_lead=rel_path == lead_path, sentence=n > 0, weights=weights,
+                )
+                for n, variants in enumerate(gate_variants)
+            )
         ):
-            continue
-        excerpt = build_match_excerpt(hit["body"], excerpt_tokens, max_chars=700)
-        if not excerpt:
             continue
         link_target = re.sub(r"\.md$", "", rel_path, flags=re.IGNORECASE)
         if _is_secret_line(link_target):

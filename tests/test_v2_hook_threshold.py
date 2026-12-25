@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from brain_eleven.runtime.retrieval_eval import DEFAULT_FIXTURE_VAULT, DEFAULT_NO_ANSWER_CASES, evaluate_no_answer_cases, run_retrieval_eval
+from brain_eleven.runtime.retrieval_eval import DEFAULT_FIXTURE_VAULT, DEFAULT_NO_ANSWER_CASES, evaluate_long_cases, evaluate_no_answer_cases, run_retrieval_eval
 from brain_eleven.__main__ import main
 from brain_eleven.vault import (
     build_query_context,
@@ -79,6 +79,57 @@ def test_gate_boundaries():
     assert not keep(_v("elmalar"), "", body)  # a single term must match fully
     assert not keep([], "elma", body)
     assert keep([["apple", "elma"], ["armut"]], "", body)  # synonym variant counts for its term
+
+
+def test_one_sentence_of_a_long_message_is_judged_alone(tmp_path):
+    keep = hooks.passes_prompt_gate
+    seven = _v("elma", "armut", *[f"q{i}q" for i in range(5)])
+    assert not keep(seven, "", "elma armut")
+    assert keep(seven, "", "elma armut", sentence=True)  # 2/sqrt(6)
+    question = "zürafa barınağında yalak ne zaman yıkanır"
+    padded = f"Selam, toplantıdan sonra telefonla konuştuk, kargo gecikmiş. {question} Fatura kısmını muhasebeye ileteceğim."
+    assert hooks.prompt_gate_terms(question) in hooks.prompt_gate_groups(padded)
+    vault = _vault(tmp_path)
+    assert NOTE[:-3] in _ask(vault, question, "short")
+    assert NOTE[:-3] in _ask(vault, padded, "long")
+    commas = f"selam bugün toplantıdan geç çıktım, {question}, bu arada fatura kısmını muhasebeye ileteceğim"
+    assert NOTE[:-3] in _ask(vault, commas, "commas")
+
+
+def test_words_every_note_shares_or_any_message_holds_are_no_evidence(tmp_path):
+    keep = hooks.passes_prompt_gate
+    assert keep(_v("elma", "armut"), "", "elma armut")
+    assert not keep(_v("elma", "armut"), "", "elma armut", weights={"elma": 0.2, "armut": 0.3})
+    assert hooks.prompt_gate_terms("yeni testleri çalıştırıp sonucu veriyor musun, zürafa bakımı aynı kaldı") == ["testleri", "sonucu", "zurafa", "bakimi"]
+    nouns = ["alarm", "alanlar", "veriler", "kalip", "giderler", "gelir", "yapilandirma"]
+    assert hooks.prompt_gate_terms(" ".join(nouns)) == nouns  # they only look like verb forms
+    nouns = ["altin", "ciktilar", "gitar", "alintilar", "hata", "mesaji", "test", "suresi", "kontrol"]
+    assert hooks.prompt_gate_terms(" ".join(nouns)) == nouns  # subjects people keep notes about
+
+    vault = _vault(tmp_path)
+    folder = vault / "Bilgi" / "Kavramlar"
+    for i in range(20):
+        (folder / f"Not-{i:02d}.md").write_text(f"# Konu {i}\n\nproje ajan {['metin', 'zencefil'][i == 7]} paragraf{i}\n", encoding="utf-8")
+    sync_vault(vault)
+    assert _ask(vault, "proje ajan zencefil", "rare") != ""
+    assert _ask(vault, "proje ajan", "common") == ""
+
+
+def test_the_asking_sentence_carries_the_date(tmp_path):
+    vault = _vault(tmp_path)
+    receipt = "Sonuçlar/2026-12-17-kilit.md"
+    note_create(vault, receipt, "# Kilit\n\nDosya kilidi onarıldı.\n", frontmatter={"type": "receipt"}, allow_similar=True)
+    with fixed_today("2026-12-24"):
+        assert receipt[:-3] in _ask(vault, "Bugün dışarı çıkacağım, akşam dönerim. Geçen hafta kilitte ne yaptık?", "d")
+
+
+def test_long_messages_keep_their_note_and_stay_as_quiet():
+    rows = evaluate_long_cases(DEFAULT_FIXTURE_VAULT, splits=("holdout",))["by_split"]["holdout"]
+    short = rows.pop("short")
+    assert len(rows) == 4  # the last one holds commas only
+    for row in rows.values():
+        assert row["hit_at_3"] >= short["hit_at_3"] - 0.03
+        assert row["noise_rate"] <= short["noise_rate"]
 
 
 def test_clear_lead_rule():

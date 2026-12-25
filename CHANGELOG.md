@@ -17,6 +17,23 @@ Paket kayıtlarına (PyPI vb.) yayın yapılmaz.
 
 ## [Yayınlanmadı]
 
+## [2.12.2] - 2026-12-25
+
+Gereksiz not azaldı, uzun mesaj notunu kaybetmiyor.
+
+### Değişti
+- Mesaj notu daha az boş yere gelir: başkasının yazdığı 63 alakasız mesajın 23'ü yerine 12'sinde not çıkar. Her konuda geçen sözcükler ("yeni", "veriliyor", "gerekli") ve kasadaki notların onda birinden çoğunda bulunan sözcükler artık zayıf kanıttır. Eşik notun tamamına değil, ajana gösterilecek parçaya bakar.
+
+### Düzeltildi
+- Uzun, konuşur gibi yazılmış mesajda doğru not gelmiyordu: her cümle ve virgülle ayrılan her parça ayrıca tek başına değerlendirilir. Aynı sorular sohbet cümleleriyle sarılınca doğru not oranı kısa hâlinden en çok 2 puan düşük (önce 17-19 puan).
+- "Bugün yoğunum. Geçen hafta ... ne yaptık?" gibi mesajda tarih, soruyu soran cümleden okunur.
+
+### Eklendi
+- `eval-retrieval --set long`: sınav sorularını sohbet cümleleriyle sarar; testlerde geçme koşuludur.
+
+### Bilinen sınırlar
+- Doğru not kısa sorularda biraz azaldı (300 soruda 145'ten 140'a). Kasanın konusuna yakın ama cevabı olmayan sorular ("Kuzey Tekstil'in vergi numarası") hâlâ not getirir.
+
 ### Güvenlik
 - Günlük yedek, içindekiler listesinde görünmeyen dosya taşıyan zip'te ve bz2/LZMA ile sıkıştırılmış zip'te durur, dosyanın adını yazar. Önceden ilki taranmadan geçebiliyor, ikincisi belleği doldurabiliyordu.
 
