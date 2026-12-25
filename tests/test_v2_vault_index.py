@@ -549,6 +549,44 @@ def test_doctor_repairs_index_pages_that_sync_does_not_read(tmp_path):
         assert conn.execute("PRAGMA quick_check(1)").fetchone()[0] == "ok"
 
 
+def test_a_query_that_meets_a_damaged_page_repairs_the_index(tmp_path):
+    from brain_eleven.vault.index import term_spread
+
+    vault = tmp_path / "vault"
+    init_vault(vault)
+    note_create(vault, "Bilgi/Kavramlar/Turşu.md", "# Turşu\n\npancar tarifi\n")
+    _damage(vault, "idx_note_terms_term")
+    assert [h["rel_path"] for h in search_notes(vault, "pancar tarifi", auto_sync=False)] == ["Bilgi/Kavramlar/Turşu.md"]
+    _damage(vault, "idx_note_terms_term")
+    assert term_spread(vault, ["pancar"])["pancar"][0] == 1
+
+
+def test_a_rebuild_cut_short_goes_on_where_it_stopped(tmp_path, monkeypatch):
+    vault = tmp_path / "vault"
+    init_vault(vault)
+    for i in range(12):
+        (vault / "Bilgi" / "Kavramlar" / f"not-{i}.md").write_text(f"# Not {i}\n\npancar [[not-{(i + 1) % 12}]]\n", encoding="utf-8")
+    index_db_path(vault).unlink()
+    monkeypatch.setattr(index_module, "_SYNC_BATCH", 5)
+    real, calls = index_module._build_note_record, []
+
+    def cut(*args):
+        calls.append(args[0])
+        if len(calls) == 13:
+            raise KeyboardInterrupt
+        return real(*args)
+
+    monkeypatch.setattr(index_module, "_build_note_record", cut)
+    with pytest.raises(KeyboardInterrupt):
+        sync_vault(vault)
+    assert index_module.should_run_hook_sync(vault) == (True, "stale_marker")
+    done = index_module.sync_vault_if_needed(vault)
+    assert done["unchanged"] == 10 and done["added"] == done["total"] - 10
+    with closing(sqlite3.connect(index_db_path(vault))) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM links WHERE src_rel LIKE '%not-%' AND status = 'resolved'").fetchone()[0] == 12
+    assert index_module.should_run_hook_sync(vault)[0] is False
+
+
 def test_a_locked_or_healthy_index_is_never_dropped(tmp_path, monkeypatch):
     vault = tmp_path / "vault"
     init_vault(vault)

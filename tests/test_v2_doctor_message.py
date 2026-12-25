@@ -8,6 +8,7 @@ from pathlib import Path
 import random
 import re
 import shutil
+import sqlite3
 import tempfile
 
 import pytest
@@ -159,18 +160,28 @@ def test_no_room_no_words_one_shared_word_and_pending_write(tmp_path, capsys):
     shutil.rmtree(intents)
 
 
-def test_broken_index_gives_a_clear_message_and_leaves_no_copy(tmp_path, capsys, monkeypatch):
+@pytest.mark.parametrize("repairable", [True, False])
+def test_broken_index_gives_a_clear_message_and_leaves_no_copy(tmp_path, capsys, monkeypatch, repairable):
     vault = tmp_path / "kasa"
     init_vault(vault)
     _write(vault, "Bilgi/Kavramlar/a.md", "# A\n\nzürafa akasya")
     sync_vault(vault)
-    (state_dir_for_vault(vault) / "index.sqlite").write_bytes(b"bozuk dizin " * 500)
+    live = state_dir_for_vault(vault) / "index.sqlite"
+    live.write_bytes(b"bozuk dizin " * 500)
     temp = tmp_path / "gecici"
     temp.mkdir()
     monkeypatch.setattr(tempfile, "tempdir", str(temp))
     capsys.readouterr()
-    assert main(["--vault", str(vault), "doctor", "--mesaj", "zürafa akasya"]) == 2
-    assert "Dizin okunamadı" in capsys.readouterr().out
+    if repairable:  # the hook rebuilds a damaged index and answers; here only the copy is rebuilt
+        assert len(_given(_ask(capsys, vault, "zürafa akasya"))) == 1
+    else:
+        def fail(_path):
+            raise sqlite3.OperationalError("disk I/O error")
+
+        monkeypatch.setattr("brain_eleven.vault.index.drop_corrupt_index", fail)
+        assert main(["--vault", str(vault), "doctor", "--mesaj", "zürafa akasya"]) == 2
+        assert "Dizin okunamadı" in capsys.readouterr().out
+    assert live.read_bytes() == b"bozuk dizin " * 500
     assert list(temp.iterdir()) == []
 
 

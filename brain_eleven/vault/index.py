@@ -589,15 +589,36 @@ def _iter_vault_markdown(vault_root: Path) -> list[tuple[str, Path, os.stat_resu
     return found
 
 
+_SYNC_TRIES = 5
+_REPAIR_WAIT_S = 3.0
+_REPAIR_CODES = (sqlite3.SQLITE_CANTOPEN, sqlite3.SQLITE_READONLY, sqlite3.SQLITE_BUSY)
+# A hook has 3 s, so a big rebuild is committed in parts and the next hook goes on from there.
+_SYNC_BATCH = 100
+
+
 def sync_vault(vault: str | Path, *, force: bool = False) -> dict[str, Any]:
     """Incrementally synchronize all Markdown notes in *vault* into index.sqlite; a damaged index is rebuilt once."""
-    try:
-        return _sync_vault(vault, force=force)
-    except sqlite3.DatabaseError as exc:
-        if not _is_corrupt_error(exc):
-            raise
-    drop_corrupt_index(index_db_path(vault))
-    return _sync_vault(vault, force=force)
+    started = time.monotonic()
+    dropped = False
+    for left in range(_SYNC_TRIES - 1, -1, -1):
+        try:
+            return _sync_vault(vault, force=force)
+        except sqlite3.DatabaseError as exc:
+            damaged = _is_corrupt_error(exc) and not dropped
+            # A process that is replacing a damaged file makes the others fail at once. An ordinary lock has
+            # already waited out busy_timeout by now and is raised as before.
+            passing = (getattr(exc, "sqlite_errorcode", None) or 0) & 0xFF in _REPAIR_CODES
+            if not left or not (damaged or (passing and time.monotonic() - started < _REPAIR_WAIT_S)):
+                raise
+        if damaged:
+            try:
+                drop_corrupt_index(index_db_path(vault))
+                dropped = True
+                continue
+            except sqlite3.OperationalError:
+                pass  # another process is at it; look again
+        time.sleep(0.1)
+    raise AssertionError("unreachable")
 
 
 def _sync_vault(vault: str | Path, *, force: bool = False) -> dict[str, Any]:
@@ -610,6 +631,8 @@ def _sync_vault(vault: str | Path, *, force: bool = False) -> dict[str, Any]:
     db_path = index_db_path(vault_root)
     disk_files = _iter_vault_markdown(vault_root)
 
+    stale_marker = state_dir_for_vault(vault_root) / "index-stale.marker"
+    unfinished = stale_marker.is_file()  # an earlier run stopped before it built the links
     added = updated = removed = unchanged = 0
     with closing(_connect(db_path)) as conn:
         _ensure_schema(conn, vault_root)
@@ -636,6 +659,10 @@ def _sync_vault(vault: str | Path, *, force: bool = False) -> dict[str, Any]:
                     added += 1
                 else:
                     updated += 1
+                if (added + updated) % _SYNC_BATCH == 0:
+                    stale_marker.write_text("unfinished", encoding="utf-8")
+                    conn.execute("COMMIT")
+                    conn.execute("BEGIN IMMEDIATE")
 
             stale = [path for path in existing if path not in seen_paths]
             if stale:
@@ -647,21 +674,23 @@ def _sync_vault(vault: str | Path, *, force: bool = False) -> dict[str, Any]:
                 removed = len(stale)
 
             has_links = conn.execute("SELECT 1 FROM links LIMIT 1").fetchone() is not None
-            if added or updated or removed or force or not has_links:
+            changed = added or updated or removed or force or unfinished
+            if changed or not has_links:
                 _rebuild_links_table(conn, vault_root)
             cache_missing = (
                 conn.execute("SELECT 1 FROM meta WHERE key = ?", (_IMPLICIT_CACHE_KEY,)).fetchone() is None
             )
-            if added or updated or removed or force or cache_missing:
+            if changed or cache_missing:
                 _store_implicit_replace_edges(conn)
 
             conn.execute("COMMIT")
         except Exception:
-            conn.execute("ROLLBACK")
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
             raise
         total = conn.execute("SELECT COUNT(*) FROM notes").fetchone()[0]
 
-    (state_dir_for_vault(vault_root) / "index-stale.marker").unlink(missing_ok=True)
+    stale_marker.unlink(missing_ok=True)
 
     summary = {
         "status": "SYNCED",
@@ -955,6 +984,24 @@ def _score_candidates_from_terms(
     return summary
 
 
+def _repairs_index(func):
+    """Sync does not read every page; when a query meets the damaged one, rebuild the index and ask once more."""
+
+    @functools.wraps(func)
+    def run(vault, *args, **kwargs):
+        try:
+            return func(vault, *args, **kwargs)
+        except sqlite3.DatabaseError as exc:
+            if not _is_corrupt_error(exc):
+                raise
+        drop_corrupt_index(index_db_path(vault))
+        sync_vault(vault)
+        return func(vault, *args, **kwargs)
+
+    return run
+
+
+@_repairs_index
 def term_spread(vault: str | Path, terms: list[str]) -> dict[str, tuple[int, float]]:
     """For each term: how many notes outside the inbox hold a word the search would match, and which share of them that is."""
     db_path = index_db_path(validate_vault_root(vault))
@@ -1507,6 +1554,7 @@ def _apply_temporal_span(
     return out
 
 
+@_repairs_index
 def search_notes(
     vault: str | Path,
     query: str,
