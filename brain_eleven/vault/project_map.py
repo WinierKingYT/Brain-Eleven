@@ -279,7 +279,11 @@ def _discover_projects(vault_root: Path) -> list[str]:
     db_path = index_db_path(vault_root)
     if db_path.is_file():
         with closing(_connect(db_path)) as conn:
-            for row in conn.execute("SELECT rel_path, project, frontmatter_json FROM notes WHERE project != ''"):
+            for row in conn.execute(
+                "SELECT rel_path, project, frontmatter_json FROM notes WHERE project != ''"
+                " AND COALESCE(LOWER(visibility), 'public') != 'private'"
+                " AND COALESCE(LOWER(validity), 'valid') != 'rejected'"
+            ):
                 pname = str(row["project"] or "").strip()
                 if pname and not row_is_untrusted(row):
                     by_fold.setdefault(normalize_turkish(pname), pname)

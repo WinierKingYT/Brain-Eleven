@@ -21,7 +21,7 @@ from brain_eleven.vault import (
     task_create,
     write_learning,
 )
-from brain_eleven.vault.project_map import MAP_END, MAP_START
+from brain_eleven.vault.project_map import MAP_END, MAP_START, generate_all_project_maps
 
 
 @pytest.fixture(autouse=True)
@@ -239,3 +239,16 @@ def test_receipts_section_and_decision_learning_first(tmp_path):
     assert "Karar X" in body[linked_at:receipts_at]
 
     assert generate_project_map(vault, "Alpha")["status"] == "UNCHANGED"
+
+
+def test_a_project_named_only_in_a_private_note_gets_no_map(tmp_path):
+    vault = tmp_path / "kasa"
+    init_vault(vault)
+    for project, fm in (("Gizli Şirket", {"visibility": "private"}), ("Bitti", {"validity": "rejected"}), ("Açık", {})):
+        note_create(
+            vault, f"Bilgi/Kavramlar/{project}.md", f"# {project}\n\nnot\n",
+            frontmatter={"type": "learning", "project": project, **fm}, allow_similar=True, log_daily=False,
+        )
+    made = {p["project"] for p in generate_all_project_maps(vault)["projects"]}
+    assert "Açık" in made and not made & {"Gizli Şirket", "Bitti"}
+    assert not (vault / "Projeler" / "Gizli Şirket").exists()

@@ -24,7 +24,7 @@ from brain_eleven.projects.registry import ProjectRegistry
 
 from .embeddings import AUTO_PROBE_FILENAME, EMBED_CONFIG_FILENAME
 from .frontmatter import SOZ_LABELS, note_soz, parse_note, read_note_text
-from .index import LAST_FULL_SYNC_FILENAME, index_db_path, sync_vault
+from .index import LAST_FULL_SYNC_FILENAME, _replaced_paths, drop_corrupt_index, index_db_path, sync_vault
 from .paths import VAULT_DIRS, is_v2_vault, state_dir_for_vault, validate_vault_root
 from .search_text import normalize_turkish
 from .writer import recover_intents
@@ -83,6 +83,7 @@ def _scan_note_quality(vault_root: Path, db_path: Path) -> dict[str, Any]:
             ORDER BY l.src_rel, l.target_raw, l.kind
             """
         ).fetchall()
+        replaced = _replaced_paths(conn)  # search already hides these, so they are not a second active note
 
     for lrow in link_rows:
         src_rel = lrow["src_rel"]
@@ -112,7 +113,7 @@ def _scan_note_quality(vault_root: Path, db_path: Path) -> dict[str, Any]:
                 stale_drafts.append(rel)
 
         topic = str(row["topic"] or "").strip()
-        if topic and not normalize_turkish(topic).startswith(("model karnesi", "skill - ")):
+        if topic and rel not in replaced and not normalize_turkish(topic).startswith(("model karnesi", "skill - ")):
             key = (normalize_turkish(str(row["project"] or "")), normalize_turkish(topic))
             topic_groups.setdefault(key, []).append(rel)
 
@@ -129,10 +130,12 @@ def _scan_note_quality(vault_root: Path, db_path: Path) -> dict[str, Any]:
     }
 
 
-def _codex_health(state_dir: Path, manifest: dict[str, Any], home: str | Path | None) -> dict[str, Any] | None:
+def _codex_health(
+    vault_root: Path, state_dir: Path, manifest: dict[str, Any], home: str | Path | None
+) -> dict[str, Any] | None:
     """B12: Codex hook state. Codex keeps hook trust itself (not readable here), so the signal for a
     granted `/hooks` trust is a recorded Codex hook run."""
-    from brain_eleven.runtime.install import client_file_state, client_paths
+    from brain_eleven.runtime.install import client_file_state, client_paths, hook_can_run
 
     entry = (manifest.get("clients") or {}).get("codex")
     if not isinstance(entry, dict) or not isinstance(entry.get("entries"), dict) or not entry["entries"]:
@@ -143,9 +146,7 @@ def _codex_health(state_dir: Path, manifest: dict[str, Any], home: str | Path | 
     if file_state == "OK":
         doc = _read_json_safe(path, {})
         hooks_map = doc.get("hooks") if isinstance(doc, dict) and isinstance(doc.get("hooks"), dict) else {}
-        configured = all(
-            isinstance(hooks_map.get(ev), list) and item in hooks_map[ev] for ev, item in entry["entries"].items()
-        )
+        configured = all(hook_can_run(hooks_map.get(ev), vault_root, "codex") for ev in entry["entries"])
     by_client = _read_json_safe(state_dir / "last-hook-by-client.json", {})
     last = by_client.get("codex") if isinstance(by_client, dict) else None
     return {
@@ -295,7 +296,7 @@ def doctor(
     fix_tags: bool = False,
 ) -> dict[str, Any]:
     """Run full v2 health check over vault layout, SQLite index, quality, and Claude hooks/skills."""
-    from brain_eleven.runtime.install import SKILLS, client_file_state, client_paths
+    from brain_eleven.runtime.install import SKILLS, client_file_state, client_paths, hook_can_run
 
     vault_root = validate_vault_root(vault)
     state_dir = state_dir_for_vault(vault_root)
@@ -324,6 +325,7 @@ def doctor(
     if vault_exists:
         try:
             recovered = recover_intents(vault_root)
+            drop_corrupt_index(db_path)  # also finds damage in pages an incremental sync does not read
             sync_res = sync_vault(vault_root)
             index_ok = True
             index_total = int(sync_res["total"])
@@ -440,20 +442,17 @@ def doctor(
     configured = False
     if isinstance(entry, dict) and isinstance(entry.get("entries"), dict) and entry["entries"] and file_state == "OK":
         hooks_map = doc.get("hooks") if isinstance(doc.get("hooks"), dict) else {}
-        configured = all(
-            isinstance(hooks_map.get(ev), list) and item in hooks_map[ev]
-            for ev, item in entry["entries"].items()
-        )
+        configured = all(hook_can_run(hooks_map.get(ev), vault_root, "claude") for ev in entry["entries"])
     clients_health["claude"] = {"configured": configured, "file": file_state, "path": str(claude_path)}
     if not configured:
         advice.append(f'Claude hooks are not configured; run `python -m brain_eleven --vault "{vault_root}" install`.')
 
-    codex_health = _codex_health(state_dir, manifest, home)
+    codex_health = _codex_health(vault_root, state_dir, manifest, home)
     if codex_health is not None:
         clients_health["codex"] = codex_health
         if not codex_health["configured"]:
             advice.append(
-                f'Codex hooks are recorded but missing from {codex_health["path"]}; run `python -m brain_eleven --vault "{vault_root}" install --client codex`.'
+                f'Codex hooks are recorded but missing or unable to run in {codex_health["path"]}; run `python -m brain_eleven --vault "{vault_root}" install --client codex`.'
             )
         elif not codex_health["last_seen"]:
             advice.append(
@@ -792,7 +791,7 @@ def format_doctor_summary(result: dict[str, Any]) -> str:
     lines.append("Claude hook'ları: " + ("kurulu" if claude.get("configured") else "kurulu değil"))
     if codex is not None:
         if not codex.get("configured"):
-            codex_state = "kayıtlı ama dosyada yok"
+            codex_state = "kayıtlı ama dosyada yok ya da çalışamaz"
         elif not codex.get("last_seen"):
             codex_state = "kurulu, hiç çalışmadı"
         else:

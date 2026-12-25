@@ -594,6 +594,8 @@ def standard_record(
     }
     if superseded:
         out["superseded"] = superseded
+    if replaced:
+        out["warning"] = f"Bu fark kartta zaten var ve bir maddenin yerine geçmiş; {supersedes}. maddeye dokunulmadı."
     if daily_status == "skipped":
         out["daily_note"] = "skipped"
     return out

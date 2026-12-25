@@ -465,7 +465,7 @@ def compile_apply(
     existing_tags = fm_in.get("tags") if isinstance(fm_in.get("tags"), list) else []
     merged_tags = canonicalize_tags(vault_root, [canon_tag, *existing_tags], dict_data=tag_dict)
     source_wikilinks = [
-        f"[[{re.sub(r'\.md$', '', s_rel, flags=re.IGNORECASE)}]]"
+        "[[" + re.sub(r"\.md$", "", s_rel, flags=re.IGNORECASE) + "]]"  # no backslash in an f-string: Python 3.11
         for s_rel in resolved_sources
     ]
 

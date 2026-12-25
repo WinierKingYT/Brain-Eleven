@@ -27,6 +27,7 @@ from .index import (
     _ensure_schema,
     _is_similarity_eligible,
     _norm_rel_fold,
+    _replace_cycles,
     _resolve_link,
     _row_in_scope,
     find_similar_notes,
@@ -439,6 +440,9 @@ def _validate_items(
                 if item["new"] == item["target"]:
                     raise ValueError(f"Madde {idx}: `new` ile `target` aynı not olamaz")
         out.append(item)
+    cycles = _replace_cycles([(i["new"], i["target"]) for i in out if i["action"] in ("eskit", "birlestir")])
+    if cycles:
+        raise ValueError(f"Notlar birbirini eskitiyor, hiçbiri kalmazdı: {' ↔ '.join(cycles[0])}")
     return out
 
 

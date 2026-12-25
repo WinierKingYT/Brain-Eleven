@@ -299,6 +299,6 @@ def test_supersede_that_dies_keeps_the_old_item_and_a_retry_retires_no_other(tmp
             standard_record(vault, "sis-karti", outcome="ok", diff_note="Yeni", supersedes=1)
         assert len(items(trials, "Eskiyen Farklar")) == 1 and "Birinci" in items(trials, "Eskiyen Farklar")[0]
     monkeypatch.setattr(standards, "note_edit", real)
-    standard_record(vault, "sis-karti", outcome="ok", diff_note="Yeni", supersedes=1)
+    assert "1. maddeye dokunulmadı" in standard_record(vault, "sis-karti", outcome="ok", diff_note="Yeni", supersedes=1)["warning"]
     assert [ln.split(" · ")[2] for ln in items(card, "Öğrenilen Farklar")] == ["İkinci", "Yeni"]
     assert len(items(trials, "Eskiyen Farklar")) == 1

@@ -635,6 +635,11 @@ def parse_transcript_jsonl(
             continue
         turn_block = "\n".join(parts)
         tok = est.estimate(turn_block).count + 2
+        if used_tokens + tok > token_cap and tok > token_cap // 4:
+            # One pasted log must not hide the rest of the session: keep its start.
+            room = len(turn_block) * (token_cap // 4) // tok // len(parts)
+            turn_block = "\n".join(p[:room].rstrip() for p in parts)
+            tok = est.estimate(turn_block).count + 2
         if used_tokens + tok > token_cap:
             break
         blocks.append(turn_block)

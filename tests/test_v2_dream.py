@@ -194,3 +194,17 @@ def test_a_note_whose_field_cannot_be_edited_is_skipped_and_the_rest_goes_on(tmp
     res = dream_apply(vault, _write_plan(tmp_path, items), now=NOW)
     assert [x["path"] for x in res["applied"]] == ["Projeler/demo/Eski-1.md"]
     assert "'validity' was not changed" in res["skipped"][0]["reason"]
+
+
+def test_notes_that_retire_each_other_are_refused(tmp_path):
+    vault = _vault_with_conflict(tmp_path)
+    old, new = "Projeler/demo/Kuyruk-Eski.md", "Projeler/demo/Kuyruk-Yeni.md"
+    items = [
+        {"action": "eskit", "target": old, "new": new, "reason": "yeni", "quote": "Kuyruk boyutu 8 olacak."},
+        {"action": "birlestir", "target": new, "new": old, "reason": "aynı", "quote": "Kuyruk boyutu 12 olacak."},
+    ]
+    plan = tmp_path / "plan.json"
+    plan.write_text(json.dumps({"project": "demo", "items": items}), encoding="utf-8")
+    with pytest.raises(ValueError, match="birbirini eskitiyor"):
+        dream_apply(vault, plan, now=NOW)
+    assert all(note_read(vault, rel)["frontmatter"].get("validity") != "rejected" for rel in (old, new))
