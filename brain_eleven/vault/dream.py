@@ -31,6 +31,7 @@ from .index import (
     _row_in_scope,
     find_similar_notes,
     index_db_path,
+    row_is_untrusted,
     sync_vault,
 )
 from .paths import resolve_vault_note, state_dir_for_vault, validate_vault_root
@@ -168,7 +169,9 @@ def dream_prepare(
         ).fetchall()
         link_rows = conn.execute("SELECT src_rel, target_raw, target_rel, status FROM links").fetchall()
 
-    scoped = [r for r in rows if _row_in_scope(r, project_norm=project_norm, all_projects=not proj)]
+    scoped = [
+        r for r in rows if _row_in_scope(r, project_norm=project_norm, all_projects=not proj) and not row_is_untrusted(r)
+    ]
     session_rel = f"Projeler/{proj}/Last-Session.md" if proj else "Companion/Last-Session.md"
     questions_rel = questions_rel_path(proj)
 

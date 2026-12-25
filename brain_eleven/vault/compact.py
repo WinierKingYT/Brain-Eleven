@@ -14,7 +14,7 @@ from pathlib import Path
 import re
 from typing import Any, Callable
 
-from .frontmatter import SOZ_LABELS, note_soz, soz_section_line
+from .frontmatter import SOZ_LABELS, is_untrusted, note_soz, soz_section_line
 from .paths import is_safe_vault_file, validate_vault_root
 from .search_text import normalize_turkish
 from .writer import (
@@ -434,7 +434,7 @@ def _threads_archives(vault_root: Path) -> list[tuple[str, str | None, bool, lis
             continue
         note = note_read(vault_root, f"Arşiv/{path.name}")
         fm = note["frontmatter"]
-        if str(fm.get("validity") or "").strip().lower() == "rejected":
+        if str(fm.get("validity") or "").strip().lower() == "rejected" or is_untrusted(note["path"], fm):
             continue
         out.append((note["path"], _archive_target(vault_root, path.stem, str(fm.get("source") or "")), _is_private(fm), _units(note["body"])))
     return out
@@ -543,7 +543,8 @@ def companion_compact(
                 break
 
             body = current["body"]
-            if len(body) <= max_chars:
+            # Outside text stays where it is: an archive or Kararlar.md would drop its label.
+            if len(body) <= max_chars or is_untrusted(rel_path, current["frontmatter"]):
                 completed = True
                 break
 

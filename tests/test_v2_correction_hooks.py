@@ -311,3 +311,78 @@ def test_devam_eden_oturum_kendi_kaydini_kapatmaz(env):
         correction_log.record(vault, session_id=sid, project="A", kind="yeni", rule_hash=None, now=now)
     assert _count(_ss(tmp, "s2")) == 1  # s2 resumed: shows s1's record, keeps its own
     assert [_count(_ss(tmp, sid)) for sid in ("s3", "s4")] == [1, 0]
+
+
+def _stop(vault, tmp, sid, event="Stop"):
+    from brain_eleven.vault.hooks import handle_stop_or_end
+
+    return handle_stop_or_end(vault, event, {"session_id": sid, "cwd": str(tmp / "A")})
+
+
+def _rule(vault):
+    with (vault / "Companion" / "Kurallar.md").open("a", encoding="utf-8") as f:
+        f.write("\n- **kural:** Raporlar Türkçe.\n")
+
+
+def test_oturum_bitmeden_bir_kez_hatirlatir(env):
+    vault, tmp = env
+    assert _stop(vault, tmp, "s0") == {}
+    handle_user_prompt(vault, _payload(tmp, MSG, session_id="s1"))
+    first = _stop(vault, tmp, "s1")
+    assert first["decision"] == "block" and "kural yazılmadı" in first["reason"] and "`receipt` de yaz" in first["reason"]
+    assert _stop(vault, tmp, "s1") == {} and _stop(vault, tmp, "s1", "SessionEnd") == {}
+    assert _stop(vault, tmp, "s2") == {}  # another session's correction
+
+
+def test_kural_ya_da_eleven_karari_yazildiysa_susar(env):
+    from brain_eleven.vault import write_learning
+
+    vault, tmp = env
+    handle_user_prompt(vault, _payload(tmp, MSG, session_id="s1"))
+    _rule(vault)
+    assert _stop(vault, tmp, "s1") == {}
+    handle_user_prompt(vault, _payload(tmp, MSG, session_id="s2"))
+    write_learning(vault, "Rapor dili", "Raporlar her zaman Türkçe yazılır.", soz="eleven-karar")
+    assert _stop(vault, tmp, "s2") == {}
+
+
+def test_okunamayan_kural_dosyasi_yanlis_uyarmaz(env, monkeypatch):
+    vault, tmp = env
+    handle_user_prompt(vault, _payload(tmp, MSG, session_id="s1"))
+    monkeypatch.setattr(correction_log, "rules_print", lambda *a: None)
+    assert _stop(vault, tmp, "s1") == {}
+
+
+def test_eski_surumun_parmak_izi_kural_yazildi_sayilmaz(env):
+    import hashlib
+    import json
+
+    vault, tmp = env
+    handle_user_prompt(vault, _payload(tmp, MSG, session_id="s1"))
+    old = {hashlib.sha256(b"A").hexdigest()[:12]: "0" * 16}
+    correction_log._path(vault).with_name(correction_log.PRINT_NAME).write_text(json.dumps(old))
+    handle_user_prompt(vault, _payload(tmp, MSG, session_id="s2"))
+    assert correction_log.sessions_last_7_days(vault) == (2, 0)
+
+
+def test_kurala_donusen_oturum_sayilir(env):
+    vault, tmp = env
+    handle_user_prompt(vault, _payload(tmp, MSG, session_id="s1"))
+    assert correction_log.sessions_last_7_days(vault) == (1, 0)
+    _rule(vault)
+    assert correction_log.sessions_last_7_days(vault) == (1, 1)
+    handle_user_prompt(vault, _payload(tmp, "hayır öyle değil, grafikleri bundan sonra mavi çiz", session_id="s2"))
+    assert correction_log.sessions_last_7_days(vault) == (2, 1)
+    assert MSG[:14].encode() not in correction_log._path(vault).read_bytes()
+
+
+def test_otomatik_sikistirma_duzeltmeyi_kapatmaz(env):
+    from brain_eleven.vault.compact import companion_compact
+
+    vault, tmp = env
+    handle_user_prompt(vault, _payload(tmp, MSG, session_id="s1"))
+    cards = "".join(f"## 2026-01-0{n}\n- **Karar:** başka iş {n}\n{'x ' * 600}\n\n" for n in range(1, 8))
+    (vault / "Companion/Last-Session.md").write_text(f"---\ntype: handoff\n---\n# Son\n\n{cards}", encoding="utf-8")
+    companion_compact(vault)
+    assert (vault / "Companion/Kararlar.md").exists()
+    assert "kural yazılmadı" in _stop(vault, tmp, "s1")["reason"]
