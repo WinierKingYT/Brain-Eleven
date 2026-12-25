@@ -17,6 +17,19 @@ Paket kayıtlarına (PyPI vb.) yayın yapılmaz.
 
 ## [Yayınlanmadı]
 
+## [2.12.1] - 2026-12-25
+
+İş kaydındaki kalıcı bilgi daha sık fark edilir.
+
+### Değişti
+- `receipt` ipucu sözcük listesi yerine cümlenin nasıl bittiğine bakar ("kesiyor", "gerekiyor", "kullanılır"). Başkasının yazdığı görülmemiş 100 örnekte yakalama 5/40'tan 31/40'a çıktı, yanlış alarm 7/60'tan 2/60'a indi.
+
+### Düzeltildi
+- Kasa varsayılan değilse hazır `learn` komutu o kasayı (`--vault`) da içerir; önceden ders yanlış kasaya gidebilirdi.
+
+### Bilinen sınırlar
+- Fiilsiz yazılan kurallar ve listede olmayan zarar fiilleri ("uyduruyor", "unutuyor") kaçabilir. İngilizce kayıtlarda yalnız birkaç sabit söz tanınır.
+
 ## [2.12.0] - 2026-12-25
 
 İş kaydından kalıcı bilgiye.
