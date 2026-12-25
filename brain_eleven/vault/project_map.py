@@ -281,7 +281,7 @@ def _discover_projects(vault_root: Path) -> list[str]:
         with closing(_connect(db_path)) as conn:
             for row in conn.execute(
                 "SELECT rel_path, project, frontmatter_json FROM notes WHERE project != ''"
-                " AND COALESCE(LOWER(visibility), 'public') != 'private'"
+                f" AND {public_sql()}"
                 " AND COALESCE(LOWER(validity), 'valid') != 'rejected'"
             ):
                 pname = str(row["project"] or "").strip()

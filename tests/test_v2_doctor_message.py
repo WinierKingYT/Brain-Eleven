@@ -102,7 +102,7 @@ def test_each_outcome_is_named_and_a_private_note_stays_hidden(tmp_path, capsys,
     body = "zürafa barınağında akasya yaprağı verilir"
     _write(vault, "Bilgi/Kavramlar/verilen.md", f"# Zürafa Bakımı\n\n{body}")
     _write(vault, "Bilgi/Kavramlar/zayif.md", "# Akasya\n\nbudama")
-    _write(vault, "Bilgi/Kavramlar/saklanan.md", f"# Sırdaş\n\n{body}", visibility="private")
+    _write(vault, "Bilgi/Kavramlar/saklanan.md", f"# Sırdaş\n\n{body}", visibility=["private"])
     _write(vault, "Bilgi/Kavramlar/eski.md", f"# Eski\n\n{body}", validity="rejected")
     _write(vault, "Projeler/Baska/onlarin.md", f"# Onların\n\n{body}")
     _write(vault, "Gelen/web.md", f"# Web\n\n{body}")

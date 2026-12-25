@@ -1478,7 +1478,7 @@ def _filter_row_eligible(
 
 def _drop_reason(row: sqlite3.Row, replaced: set[str]) -> str:
     """Why :func:`_filter_row_eligible` left the note out of a plain prompt search, checked in its order."""
-    if row["visibility"] == "private":
+    if is_private(row["visibility"]):
         return "private"
     if row["validity"] == "rejected":
         return "rejected"
