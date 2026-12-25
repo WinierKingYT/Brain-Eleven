@@ -90,6 +90,7 @@ _WORK_REPORT_WORD = re.compile(r"(?:yaptim|yaptiklar\w*|yapildi|yapilan(?:lar\w*
 _GATE_SENTENCE = re.compile(r"(?<=[.!?…;])\s+|\n+|(?<=[a-zçğıöşü])\s+(?=[A-ZÇĞİÖŞÜ][a-zçğıöşü])")
 # People also string their thoughts together with commas; each part is judged like a sentence.
 _GATE_CLAUSE = re.compile(r",\s+|\s+(?:ama|fakat|bu arada|neyse|yani)\s+")
+_EXCERPT_PART = re.compile(r"\n…\n|\n(?=#{1,6}\s)")
 _GATE_SUFFIX = re.compile(r"(?<=\w)['’]\w+")
 _GATE_QUESTION_WORDS = frozenset(
     "kac kaci kacinci kacta kaca neydi nedir neler neyi nerde nereden nasildi hangisi kimin kimdi misin misiniz "
@@ -1330,6 +1331,11 @@ def _gate_index(text: str) -> tuple[set[str], dict[str, list[str]]]:
     return words, stems
 
 
+def excerpt_parts(excerpt: str) -> list[str]:
+    """The parts of an excerpt between headings and skipped text (a line holding only ``…``)."""
+    return _EXCERPT_PART.split(excerpt)
+
+
 def passes_prompt_gate(
     variants: list[list[str]], title: str, body: str, rel_path: str = "", *, clear_lead: bool = False, sentence: bool = False,
     weights: dict[str, float] | None = None, score_out: list[tuple[float, float]] | None = None,
@@ -1465,16 +1471,18 @@ def prompt_candidates(
             continue
         # A hit above the vector similarity floor stands on that evidence, with or without shared words.
         # The gate reads the excerpt, not the whole note: a long session card holds a word of almost any prompt somewhere.
+        # Each part counts alone: words gathered from separate sections are no evidence.
         gates: list[tuple[float, float]] = []
         if not (
             hit.get("vector_hit")
             or is_dated_evidence(hit, asked_span)
             or any(
                 passes_prompt_gate(
-                    variants, hit["title"], excerpt, rel_path,
+                    variants, hit["title"], part, rel_path,
                     clear_lead=rel_path == lead_path, sentence=n > 0, weights=weights, score_out=gates,
                 )
                 for n, variants in enumerate(gate_variants)
+                for part in excerpt_parts(excerpt)
             )
         ):
             yield {**found, "outcome": "gate", "gate": max(gates, default=None)}
@@ -1507,6 +1515,8 @@ def prompt_candidates(
 _NOT_TYPED = (
     "<task-notification>",
     "another claude session sent a message:",
+    "<agent-message from=",  # the same message as the hook gets it: the line above is added afterwards
+    "<cross-session-message from=",
     "[system notification - not user input]",
     "stop hook feedback:",
     "this session is being continued from a previous conversation",

@@ -184,8 +184,8 @@ def _infer_project(rel_path: str, frontmatter: dict[str, Any]) -> str:
     return ""
 
 
-def _scrub_secret_lines(text: str) -> list[str]:
-    """Return safe non-empty lines, stripping PEM private-key blocks and secret lines."""
+def _scrub_secret_lines(text: str, *, mark_gaps: bool = False) -> list[str]:
+    """Return safe non-empty lines, stripping PEM private-key blocks and secret lines. *mark_gaps* leaves ``""`` for a dropped line."""
     safe_lines: list[str] = []
     in_pem = False
     for raw in (text or "").splitlines():
@@ -198,6 +198,8 @@ def _scrub_secret_lines(text: str) -> list[str]:
             continue
         stripped = raw.strip()
         if not stripped or contains_secret(stripped):
+            if mark_gaps:
+                safe_lines.append("")
             continue
         safe_lines.append(stripped)
     return safe_lines
@@ -1788,85 +1790,131 @@ def search_notes(
     return results
 
 
-def build_match_excerpt(
-    body: str,
-    query_tokens: list[str],
-    *,
-    max_chars: int = 700,
-    window: int = 3,
-    max_windows: int = 2,
-) -> str:
-    """Return secret-scrubbed excerpt centered around the best query-matching lines."""
-    lines = _scrub_secret_lines(body)
+# A space after . ! ? … that starts a new sentence: not after an initial, an ordinal ("3. Kat") or an abbreviation,
+# and not before a lower-case word ("vb. süsler").
+_SENTENCE_BREAK = re.compile(
+    r"""(?:(?<=[.!?…])|(?<=[.!?…]["”'’)*_`]))(?<!\b\w\.)(?<!\b\d\d\.)"""
+    r"(?<!\b(?i:vb|vs|vd|dr|dk|no|sn|md|sf|av)\.)(?<!\b(?i:örn|bkz|doç|yrd|etc|mah|cad|apt|gen|alb|ltd|şti)\.)(?<!\b(?i:prof)\.)"
+    r"\s+(?![a-zçğıöşü])"
+)
+_FENCE_OPEN = re.compile(r"(`{3,}|~{3,})[^`]*$")
+_WHOLE_LINE = re.compile(r"[#|>]|[-*+]\s|\d+[.)]\s")
+_UNFINISHED = re.compile(r"^.{39,}[^.!?…:]$")
+_GOES_ON = re.compile(r"(?!\d+[.)]\s)[\w\"“'(]")
+
+
+def _excerpt_pieces(lines: list[str], max_chars: int) -> list[tuple[int, str]]:
+    """Note lines as ``(line number, text)`` sentences; a heading, list item, table row or code block is one piece.
+
+    An empty line is a gap; without one, a long unfinished line goes on in the next (hand-wrapped text).
+    """
+    pieces: list[tuple[int, str]] = []
+    idx = 0
+    while idx < len(lines):
+        start, line = idx, lines[idx]
+        idx += 1
+        if fence := _FENCE_OPEN.match(line):
+            end = next((n for n in range(idx, len(lines)) if lines[n].startswith(fence[1])), start)
+            block = [(n, lines[n]) for n in range(start, end + 1) if lines[n]]
+            text = "\n".join(part for _, part in block)
+            pieces.extend([(start, text)] if len(text) <= max_chars else block)  # a longer block could only be cut
+            idx = end + 1
+            continue
+        last = line
+        while line[:1] not in ("#", "|") and _UNFINISHED.search(last) and idx < len(lines) and _GOES_ON.match(lines[idx]):
+            last = lines[idx]
+            line += " " + last
+            idx += 1
+        parts = [line] if _WHOLE_LINE.match(line) else _SENTENCE_BREAK.split(line)
+        if idx - start > 1 and max(map(len, parts)) > max_chars:  # a log, not a sentence: one record per line
+            pieces.extend((n, lines[n]) for n in range(start, idx))
+        elif line:
+            pieces.extend((start, part) for part in parts)
+    return pieces
+
+
+def _excerpt_match(query_tok: str, doc_tok: str) -> float:
+    """``token_matches``, plus a weak match for the same 5-letter stem (``olcerin`` / ``olcerken``)."""
+    return token_matches(query_tok, doc_tok) or (0.4 if len(query_tok) >= 5 and query_tok[:5] == doc_tok[:5] else 0.0)
+
+
+def build_match_excerpt(body: str, query_tokens: list[str], *, max_chars: int = 700) -> str:
+    """Return a secret-scrubbed excerpt: sentences with the note's rarest query words, their neighbours and headings."""
+    marked = _scrub_secret_lines(body, mark_gaps=True)
+    lines = [line for line in marked if line]
     if not lines or max_chars <= 0:
         return ""
     full = "\n".join(lines)
     if len(full) <= max_chars:
         return full
 
-    has_heading = lines[0].startswith("# ")
-    start_idx = 1 if has_heading else 0
-    scored: list[tuple[float, int]] = []
-    if query_tokens:
-        for idx in range(start_idx, len(lines)):
-            ln_tokens = tokenize(lines[idx])
-            if not ln_tokens:
-                continue
-            line_score = sum(max((token_matches(qt, dt) for dt in ln_tokens), default=0.0) for qt in query_tokens)
-            if line_score > 0:
-                scored.append((line_score, idx))
+    pieces = _excerpt_pieces(marked, max_chars)
+    headings: list[int | None] = []
+    for idx, (_, text) in enumerate(pieces):
+        headings.append(idx if re.match(r"#{1,6}\s", text) else headings[-1] if headings else None)
 
-    if not scored:
+    words = [set(tokenize(text)) for _, text in pieces]
+    scores = [0.0] * len(pieces)
+    rarities: dict[str, float] = {}
+    for qt in dict.fromkeys(query_tokens):
+        found = [max((_excerpt_match(qt, w) for w in ws), default=0.0) for ws in words]
+        rarities[qt] = math.log(1 + len(pieces) / (1 + sum(f > 0 for f in found)))
+        scores = [score + f * rarities[qt] for score, f in zip(scores, found)]
+    # A sentence under a heading that names the subject seldom repeats it.
+    scores = [score + (0.5 * scores[h] if h is not None else 0.0) for score, h in zip(scores, headings)]
+    ranked = sorted((i for i, score in enumerate(scores) if score > 0 and headings[i] != i), key=lambda i: (-scores[i], i))
+
+    if not ranked:
         excerpt = "\n".join(lines[:8])
         if len(excerpt) <= max_chars:
             return excerpt
         cut = excerpt[: max_chars - 2].rsplit("\n", 1)[0].rstrip()
         return (cut + "\n…") if len(cut) >= 80 else (excerpt[: max_chars - 1].rstrip() + "…")
 
-    scored.sort(key=lambda pair: (-pair[0], pair[1]))
-    chosen_anchors: list[int] = []
-    for _, idx in scored:
-        if any(abs(idx - anchor) <= window * 2 for anchor in chosen_anchors):
+    def _render(chosen: set[int]) -> str:
+        out, prev = "", None
+        for i in sorted(chosen):
+            if prev is not None:
+                out += "\n…\n" if i > prev + 1 else " " if pieces[i][0] == pieces[prev][0] else "\n"
+            out += pieces[i][1]
+            prev = i
+        return out if prev == len(pieces) - 1 else out + "\n…"
+
+    top = ranked[0]
+    if len(_render({top})) > max_chars:
+        # Too long on its own: cut around its best word.
+        text = pieces[top][1]
+        at = max(
+            re.finditer(r"\S+", text),
+            key=lambda m: max((_excerpt_match(qt, w) * r for qt, r in rarities.items() for w in tokenize(m[0])), default=0.0),
+        ).start()
+        room = max_chars - 2
+        start = max(0, min(at - room // 2, len(text) - room))
+        return ("…" if start else "") + text[start : start + room].strip() + ("…" if start + room < len(text) else "")
+
+    chosen: set[int] = set()
+
+    def _add(extra: set[int]) -> bool:
+        wanted = chosen | extra
+        if sum(len(pieces[i][1]) for i in wanted) > max_chars or len(_render(wanted)) > max_chars:
+            return False
+        chosen.update(extra)
+        return True
+
+    for best in ranked:
+        if best in chosen:
             continue
-        chosen_anchors.append(idx)
-        if len(chosen_anchors) >= max_windows:
-            break
+        heading = {headings[best]} - {None}
+        near = {i for i in (best - 1, best, best + 1) if 0 <= i < len(pieces) and headings[i] == headings[best]}
+        _add(heading | near) or _add(heading | {best}) or _add({best})
 
-    def _render_ranges(sel_ranges: list[tuple[int, int]]) -> str:
-        out: list[str] = [lines[0]] if has_heading else []
-        cursor = start_idx
-        for r_start, r_end in sel_ranges:
-            if r_start > cursor:
-                out.append("…")
-            out.extend(lines[r_start:r_end])
-            cursor = r_end
-        if cursor < len(lines):
-            out.append("…")
-        return "\n".join(out)
-
-    best_anchor = chosen_anchors[0]
-    ranges: list[tuple[int, int]] = []
-    for anchor in sorted(chosen_anchors):
-        r_start = max(start_idx, anchor - window)
-        r_end = min(len(lines), anchor + window + 1)
-        if ranges and r_start <= ranges[-1][1] + 1:
-            ranges[-1] = (ranges[-1][0], max(ranges[-1][1], r_end))
-        else:
-            ranges.append((r_start, r_end))
-
-    excerpt = _render_ranges(ranges)
-    if len(excerpt) <= max_chars:
-        return excerpt
-
-    # Keep highest-scoring anchor first by shrinking down to single best window if needed.
-    for w in range(window, -1, -1):
-        single = _render_ranges([(max(start_idx, best_anchor - w), min(len(lines), best_anchor + w + 1))])
-        if len(single) <= max_chars:
-            return single
-    single = _render_ranges([(best_anchor, best_anchor + 1)])
-    if len(single) <= max_chars:
-        return single
-    return lines[best_anchor][: max(0, max_chars - 1)].rstrip() + "…"
+    # Free room goes to the rest of the best sentence's section, nearest first.
+    section = [i for i in range(len(pieces)) if headings[i] == headings[top]]
+    for side in (range(top + 1, section[-1] + 1), range(top - 1, section[0] - 1, -1)):
+        for i in side:
+            if i not in chosen and not _add({i}):
+                break
+    return _render(chosen)
 
 
 def _row_in_scope(

@@ -1,5 +1,5 @@
 """Brain-Eleven v2: stdlib-only local Markdown second-brain vault & hook runtime."""
 
-__version__ = "2.12.8"
+__version__ = "2.12.9"
 
 __all__ = ["__version__", "projects", "vault"]
