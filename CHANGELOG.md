@@ -17,6 +17,55 @@ Paket kayıtlarına (PyPI vb.) yayın yapılmaz.
 
 ## [Yayınlanmadı]
 
+## [2.12.3] - 2026-12-25
+
+Açık konular ve karttaki kararlar arşivde kaybolmaz.
+
+### Düzeltildi
+- `Threads.md` dolunca eski ama hâlâ açık konular arşive gidiyordu; aktarımdan sonra ajan onları görmüyordu. Artık yalnız kapandığı açıkça yazılan konu taşınır (`**Durum:** kapandı`, `## Kapananlar` altı ya da listede `- [x]`), şüphede konu kalır. 30 açık konuluk kasada önce 20, şimdi 30 konu kalıyor.
+- Eski devir kartı arşive giderken içindeki `**Karar:**` satırları projenin `Kararlar.md` notuna, `**Açık:**` satırları `Threads.md`'ye taşınır; ikisi de aramada bulunur.
+
+### Eklendi
+- `companion-compact --kurtar`: eski sürümlerin arşive attığı açık konuları listeler; `--uygula` ile geri koyar.
+- Açık konular dosya sınırını aşınca oturum başında tek satır uyarı çıkar.
+
+### Bilinen sınırlar
+- Geri konan konunun metni sonradan değiştirilirse `--kurtar` eski hâlini yeniden listeler.
+- Arşivde `## Kapananlar` altına düşmüş eski bir açık konu listeye çıkmaz.
+
+## [2.12.2] - 2026-12-25
+
+Gereksiz not azaldı, uzun mesaj notunu kaybetmiyor.
+
+### Değişti
+- Mesaj notu daha az boş yere gelir: başkasının yazdığı 63 alakasız mesajın 23'ü yerine 12'sinde not çıkar. Her konuda geçen sözcükler ("yeni", "veriliyor", "gerekli") ve kasadaki notların onda birinden çoğunda bulunan sözcükler artık zayıf kanıttır. Eşik notun tamamına değil, ajana gösterilecek parçaya bakar.
+
+### Düzeltildi
+- Uzun, konuşur gibi yazılmış mesajda doğru not gelmiyordu: her cümle ve virgülle ayrılan her parça ayrıca tek başına değerlendirilir. Aynı sorular sohbet cümleleriyle sarılınca doğru not oranı kısa hâlinden en çok 2 puan düşük (önce 17-19 puan).
+- "Bugün yoğunum. Geçen hafta ... ne yaptık?" gibi mesajda tarih, soruyu soran cümleden okunur.
+
+### Eklendi
+- `eval-retrieval --set long`: sınav sorularını sohbet cümleleriyle sarar; testlerde geçme koşuludur.
+
+### Bilinen sınırlar
+- Doğru not kısa sorularda biraz azaldı (300 soruda 145'ten 140'a). Kasanın konusuna yakın ama cevabı olmayan sorular ("Kuzey Tekstil'in vergi numarası") hâlâ not getirir.
+
+### Güvenlik
+- Günlük yedek, içindekiler listesinde görünmeyen dosya taşıyan zip'te ve bz2/LZMA ile sıkıştırılmış zip'te durur, dosyanın adını yazar. Önceden ilki taranmadan geçebiliyor, ikincisi belleği doldurabiliyordu.
+
+## [2.12.1] - 2026-12-25
+
+İş kaydındaki kalıcı bilgi daha sık fark edilir.
+
+### Değişti
+- `receipt` ipucu sözcük listesi yerine cümlenin nasıl bittiğine bakar ("kesiyor", "gerekiyor", "kullanılır"). Başkasının yazdığı görülmemiş 100 örnekte yakalama 5/40'tan 31/40'a çıktı, yanlış alarm 7/60'tan 2/60'a indi.
+
+### Düzeltildi
+- Kasa varsayılan değilse hazır `learn` komutu o kasayı (`--vault`) da içerir; önceden ders yanlış kasaya gidebilirdi.
+
+### Bilinen sınırlar
+- Fiilsiz yazılan kurallar ve listede olmayan zarar fiilleri ("uyduruyor", "unutuyor") kaçabilir. İngilizce kayıtlarda yalnız birkaç sabit söz tanınır.
+
 ## [2.12.0] - 2026-12-25
 
 İş kaydından kalıcı bilgiye.

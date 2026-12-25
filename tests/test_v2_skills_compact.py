@@ -206,10 +206,10 @@ def test_stage5_compact_counterexample_fixes(tmp_path):
     ]
     note_edit(vault, "Companion/Last-Session.md", expected_hash=ls["sha256"], append="\n\n".join(cards))
 
-    # CE-07: No ## heading + 3 ### cards in Threads.md splits on ###
+    # CE-07: Single ## umbrella + 3 ### cards in Threads.md splits on ###
     th = note_read(vault, "Companion/Threads.md")
     threads = (
-        "# Aktif İşler\n\n"
+        "## Aktif İşler\n\n"
         "### 2026-11-01 · Konu1\n**Durum:** bitti\n```inline```\n" + ("uzun " * 600) + "\n\n"
         "### 2026-12-01 · Konu2\nOrta.\n\n"
         "### 2026-12-02 · Konu3\nYeni.\n"

@@ -45,8 +45,10 @@ her zaman aşağıdaki kilitli ve hash kontrollü CLI komutlarını kullan:
    Proje özelindeki takipleri `Projeler/<proje>/Threads.md`, projeler arası
    konuları `Companion/Threads.md` sonuna ekle; kapanan konunun durumunu
    kapandı yap (başlığın altına tek başına `**Durum:** kapandı`; başlıksız listede `- [x]`). Dosya 3.000 karakteri aşınca `SessionStart` ya da
-   `companion-compact` yalnız kapananları arşivler. Eskiden arşive giden açık konular:
-   `companion-compact --kurtar` listeler, `--uygula` ekle, geri koyar.
+   `companion-compact` yalnız kapananları arşivler. Yeni açık işi
+   `## Kapananlar` altına ekleme. Eskiden arşive giden açık konular:
+   `companion-compact --kurtar` listeler, `--uygula` ekle, geri koyar. Önce listeyi oku: sonradan
+   düzenlenmiş konu yeniden görünebilir.
 3. **Seni tanıma ve kurallar (`Companion/Core.md`, `Companion/Kurallar.md`, `Projeler/<proje>/Kurallar.md`):**
    - Sahip seni düzelttiğinde (`"böyle değil, şöyle yap"`) ilgili `Kurallar.md`
      dosyasına `- **kural:** … **neden:** …` satırını `note-read` + `note-edit`

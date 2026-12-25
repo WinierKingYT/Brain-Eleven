@@ -90,6 +90,8 @@ CLOSED = [
     "## T\n**Durum:** İptal 2026-12-01.",
     "## Kapananlar\n\n### T\nbitti",
     "## Kapananlar\n- iş AA\n\nserbest BB",
+    "  ## T\n**Durum:** kapandı",
+    "   ## Kapananlar\n- iş",
     "## T\n**Durum:** kapandı\n\n### Alt\nmetin",
 ]
 OPEN = [
@@ -103,7 +105,6 @@ OPEN = [
     "## T\n**Durum:** kapandı\n- [ ] ama bu kaldı",
     "## T\n**Durum:** kapandı\n> - [ ] alıntıda kalan",
     "## T\n**Durum:** kapandı\n\n### Alt\n**Durum:** açık",
-    "## T\n### Alt\n**Durum:** kapandı",
     "## T\n#### Alt\n**Durum:** kapandı",
     "## T\n- adım\n  - **Durum:** kapandı",
     "## T\n- adım\n  - alt\n**Durum:** kapandı",
@@ -117,7 +118,7 @@ OPEN = [
     "## T\n**Durum:** kapandı\n```\nkapanmamış\n\n## T2\nsürüyor",
     "## Açık işler\n- [x] bitti\n- [ ] sürüyor",
     "## Açık işler\n- [x] araştırıldı",
-    "## Aktif\n### T\n**Durum:** kapandı",
+    "## Aktif\n**Durum:** açık\n### T\n**Durum:** kapandı",
     "## Kapananlar\n\n### T\n- [ ] kaldı",
     "## Kapananlar\n\n### T\n**Durum:** açık",
     "## Kapananlar neden taşınıyor T",
@@ -132,13 +133,13 @@ OPEN = [
 def test_what_counts_as_closed(vault, topic, closed):
     # The big open topic comes first: an unclosed fence must not hide it.
     _append(vault, THREADS, topic + "\n\n" if topic[0] in "-`" else "")
-    _append(vault, THREADS, "## Uzun açık konu\n" + "bekliyor " * 400 + "\n\n" + (topic if topic[0] == "#" else ""))
+    _append(vault, THREADS, "## Uzun açık konu\n" + "bekliyor " * 400 + "\n\n" + ("" if topic[0] in "-`" else topic))
     before = _body(vault, THREADS)
     res = companion_compact(vault)
     if not closed:
         assert (res["status"], _body(vault, THREADS)) == ("UNCHANGED", before)
         return
-    assert topic not in _body(vault, THREADS) and _body(vault, res["archived_files"][0]).endswith(topic + "\n")
+    assert topic not in _body(vault, THREADS) and _body(vault, res["archived_files"][0]).endswith(topic.lstrip() + "\n")
     after = _all(vault)
     assert main(["--vault", str(vault), "companion-compact", "--kurtar", "--uygula"]) == 0
     assert _all(vault) == after
@@ -397,10 +398,39 @@ def test_a_finished_point_with_an_open_step_is_kept(vault):
     assert "  - [ ] kalan adım" in _body(vault, THREADS)
 
 
-def test_a_point_closed_before_is_not_reopened(vault):
-    _old_archive(vault, "Arşiv/Threads-2026-10.md", "# T\n\n## Kapananlar\n\n- [x] Disk alınacak", THREADS)
-    _append(vault, THREADS, "- [x] Fiyat sorulacak")
-    _append(vault, CARDS, _cards(f"## {OLD}\n**Açık:** Disk alınacak\n**Açık:** Fiyat sorulacak\n\n" + "dolgu " * 200))
-    before = _body(vault, THREADS)
+def test_recurring_work_opens_again_but_a_copied_line_does_not(vault):
+    link = f"({OLD}, [[Arşiv/Last-Session-2026-10|arşiv]])"
+    _old_archive(vault, "Arşiv/Threads-2026-09.md", f"# T\n\n## Kapananlar\n\n- [x] Sürüm notları\n- [x] Disk alınacak {link}", THREADS)
+    _append(vault, THREADS, f"- [x] Yedek kontrolü\n- [x] Fiyat sorulacak {link}\n\n## İşler\n- [ ] başka\n- [x] Kasa taraması")
+    points = ["Sürüm notları", "Yedek kontrolü", "Kasa taraması", "Disk alınacak", "Fiyat sorulacak"]
+    _append(vault, CARDS, _cards(f"## {OLD}\n" + "\n".join(f"**Açık:** {p}" for p in points) + "\n\n" + "dolgu " * 200))
     companion_compact(vault)
-    assert _body(vault, THREADS) == before
+    body = _body(vault, THREADS)
+    assert [f"- [ ] {p} {link}" in body for p in points] == [True, True, True, False, False]
+
+
+def test_topics_under_an_umbrella_close_and_count_one_by_one(vault):
+    kids = [f"### Konu {n}\n" + ("**Durum:** kapandı\n" if n < 5 else "") + "bekliyor " * 130 for n in range(8)]
+    _append(vault, THREADS, "## Aktif\n\n" + "\n\n".join(kids))
+    res = companion_compact(vault)
+    body, arch = _body(vault, THREADS), _body(vault, res["archived_files"][0])
+    assert "## Aktif\n" in body and res["moved_sections"] == 5 and res["open_topics"][0]["open"] == 3
+    for n, kid in enumerate(kids):
+        assert (kid.strip() in arch, kid.strip() in body) == (n < 5, n >= 5)
+
+
+def test_own_text_of_an_umbrella_stays_and_counts():
+    body = "## Ödeme\nBanka bekleniyor\n\n### Alt\n**Durum:** bitti\n"
+    units = compact_mod._units(body)
+    assert [(u.text, u.closed) for u in units] == [("## Ödeme\nBanka bekleniyor", False), ("### Alt\n**Durum:** bitti", True)]
+
+
+def test_an_indented_heading_starts_its_own_topic():
+    units = compact_mod._units("## T\n**Durum:** kapandı\n\n  ## T2\nsürüyor\n")
+    assert [u.closed for u in units] == [True, False]
+
+
+def test_closed_topics_archived_under_each_other_are_not_restored(vault):
+    _append(vault, THREADS, f"## 2026-10-01 · XX\n**Durum:** kapandı\n{'dolgu ' * 600}\n\n## Aktif\n### 2026-10-02 · AA\n**Durum:** kapandı\n\n### BB\nsürüyor")
+    assert companion_compact(vault)["moved_sections"] == 2
+    assert compact_mod.recover_threads(vault)["found"] == 0

@@ -36,6 +36,7 @@ DEFAULT_FIXTURE_VAULT = REPO_ROOT / "evals" / "retrieval" / "fixture_vault"
 DEFAULT_FIXTURE_CASES = REPO_ROOT / "evals" / "retrieval" / "fixture_cases.json"
 DEFAULT_HARD_CASES = REPO_ROOT / "evals" / "retrieval" / "fixture_hard_cases.json"
 DEFAULT_NO_ANSWER_CASES = REPO_ROOT / "evals" / "retrieval" / "fixture_no_answer_cases.json"
+DEFAULT_LONG_FRAMES = REPO_ROOT / "evals" / "retrieval" / "fixture_long_frames.json"
 DEFAULT_BASELINE_PATH = REPO_ROOT / "evals" / "retrieval" / "baseline.json"
 OWNER_EXAM_REL_PATH = "Bilgi/Sınav/Hafıza-Sınavı.md"
 
@@ -584,6 +585,33 @@ def _compute_deltas(cur: dict[str, Any], prev: dict[str, Any]) -> dict[str, Any]
             deltas[door] = d_map
     return deltas
 
+def evaluate_long_cases(vault: str | Path, *, splits: tuple[str, ...] = ("dev", "holdout")) -> dict[str, Any]:
+    """Hook results for the exam questions as they are and wrapped in small talk (B: long messages must not lose their note)."""
+
+    def _load(path: Path, key: str) -> list[dict[str, Any]]:
+        return json.loads(path.read_text(encoding="utf-8-sig"))[key]
+
+    vault_root = validate_vault_root(vault)
+    sync_vault(vault_root)
+    scope_map = _load_note_scope_map(vault_root)
+    # The fixture set has no split of its own: even rows count as dev, odd rows as holdout.
+    fixture = [dict(c, split=("dev", "holdout")[i % 2]) for i, c in enumerate(_load(DEFAULT_FIXTURE_CASES, "cases"))]
+    cases = [*_load(DEFAULT_HARD_CASES, "cases"), *fixture, *_load(DEFAULT_NO_ANSWER_CASES, "cases")]
+    frames = _load(DEFAULT_LONG_FRAMES, "frames")
+    out: dict[str, Any] = {"vault": str(vault_root), "by_split": {}}
+    for split in splits:
+        part = [c for c in cases if c.get("split") == split]
+        rows: dict[str, Any] = {}
+        for frame in [{"id": "short", "head": "", "tail": ""}, *(f for f in frames if f["split"] == split)]:
+            wrapped = [dict(c, question=f"{frame['head']} {c['question']} {frame['tail']}".strip()) for c in part]
+            res = _evaluate_door(vault_root, wrapped, door="hook", scope_map=scope_map, stale_count=0)
+            rows[frame["id"]] = {
+                "hit_at_3": res["hit_at_3"],
+                "noise_rate": _noise_stats([c for c in res["cases"] if c.get("clean_silent") is not None])["noise_rate"],
+            }
+        out["by_split"][split] = rows
+    return out
+
 
 def check_retrieval_gate(
     eval_result: dict[str, Any],
@@ -630,9 +658,9 @@ def run_retrieval_eval(
     embed_config: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Run G18 retrieval exam on ``fixture``, ``hard``, ``vault``, or ``both`` sets."""
-    if case_set not in {"fixture", "hard", "vault", "both", "standard", "no_answer"}:
+    if case_set not in {"fixture", "hard", "vault", "both", "standard", "no_answer", "long"}:
         raise ValueError(
-            "eval-retrieval --set must be 'fixture', 'hard', 'vault', 'both', 'standard', or 'no_answer'"
+            "eval-retrieval --set must be 'fixture', 'hard', 'vault', 'both', 'standard', 'no_answer', or 'long'"
         )
     if compare is not None and compare != "last":
         raise ValueError("eval-retrieval --compare currently supports only 'last'")
@@ -692,6 +720,10 @@ def run_retrieval_eval(
         raw_na = json.loads(na_path.read_text(encoding="utf-8-sig"))
         na_cases = raw_na["cases"] if isinstance(raw_na, dict) else raw_na
         sets_out["no_answer"] = evaluate_no_answer_cases(f_vault, na_cases)
+        state_target = f_vault
+
+    if case_set == "long":
+        sets_out["long"] = evaluate_long_cases(f_vault)
         state_target = f_vault
 
     if case_set == "standard":
@@ -806,6 +838,11 @@ def format_retrieval_eval_text(result: dict[str, Any]) -> str:
                 lines.append(f"  {door:7s}: noise={m.get('noise_rate')} ({m.get('noisy')}/{m.get('cases_total')})")
                 for sp, s in (m.get("by_split") or {}).items():
                     lines.append(f"    [{sp}] noise={s.get('noise_rate')} ({s.get('noisy')}/{s.get('cases_total')})")
+            continue
+        if sname == "long":
+            lines.append(f"\n[long] {sdata.get('vault')}")
+            for sp, rows in sdata["by_split"].items():
+                lines.extend(f"  [{sp}] {fid:5s}: hook hit@3={r['hit_at_3']} noise={r['noise_rate']}" for fid, r in rows.items())
             continue
         tag = " (not gated)" if sname == "hard" else ""
         lines.append(f"\n[{sname}]{tag} {sdata.get('vault')}")

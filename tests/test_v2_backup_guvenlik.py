@@ -960,6 +960,25 @@ def test_acilamayan_sikistirilmis_dosya_durdurur(env, monkeypatch):
     assert backup.simdi(vault, NOW)["status"] == "okunamadi"
 
 
+def test_zip_listesinde_olmayan_uye_durdurur():
+    listed, hidden = _zip(belge=b"duz yazi\n" * 50), _zip(gizli=f"api_key = {SECRET}".encode())
+    member = hidden[:hidden.index(b"PK\x01\x02")]  # packed, with no entry in the index
+    index = listed.index(b"PK\x01\x02")
+    for data in (member + listed, listed[:index] + member + listed[index:], listed + member):
+        with pytest.raises(ValueError):
+            list(backup._unpacked(data))
+    assert [name for name, _ in backup._unpacked(b"\n" + _zip(a=b"1", b=listed))] == ["a", "b", "belge"]
+
+
+@pytest.mark.parametrize("method", [zipfile.ZIP_BZIP2, zipfile.ZIP_LZMA])
+def test_bir_kerede_acilan_sikistirma_acilmadan_durdurur(method):
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", method) as archive:
+        archive.writestr("belge", b"a" * 1000)
+    with pytest.raises(ValueError):
+        list(backup._unpacked(buffer.getvalue()))
+
+
 def test_yalniz_harften_sifre_satiri():
     word = "kediler" + "uyuyor"
     for line in (f"DB_PASSWORD={word}", f"export DB_PASSWORD='{word}'", f"db_password={word}\r\n", f"# not\nSMTP_PWD={word}", f"PGPASSWORD={word}", "DB_PASSWORD=degistir" + word):
