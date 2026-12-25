@@ -29,7 +29,7 @@ from brain_eleven.runtime.secret_check import contains_secret
 from brain_eleven.runtime.path_safety import replace_with_retry
 
 from .compact import STALE_TOPIC_DAYS, _split_sections, has_closed_topic, companion_compact, open_topic_counts
-from .frontmatter import decode_note_bytes, is_untrusted, parse_note, read_note_text, soz_suffix
+from .frontmatter import decode_note_bytes, is_private, is_untrusted, parse_note, read_note_text, soz_suffix
 from .index import HOOK_SYNC_INTERVAL_S, build_match_excerpt, index_db_path, search_notes, sync_vault, sync_vault_if_needed, term_spread
 from .paths import is_safe_vault_file, is_v2_vault, state_dir_for_vault, validate_vault_root
 from .session_fit import (
@@ -476,7 +476,7 @@ def _read_public_note(vault_root: Path, rel_path: str) -> dict[str, Any] | None:
     sha = hashlib.sha256(raw_bytes).hexdigest()
     text = decode_note_bytes(raw_bytes)
     fm, body = parse_note(text)
-    if str(fm.get("visibility") or "public").strip().lower() == "private":
+    if is_private(fm.get("visibility")):
         return None
     if str(fm.get("validity") or "valid").strip().lower() == "rejected" or is_untrusted(rel_path, fm):
         return None
@@ -655,7 +655,7 @@ def _recent_receipts_block(vault_root: Path, project: str | None, *, limit: int 
             fm, body = parse_note(read_note_text(path))
         except OSError:
             continue
-        if str(fm.get("visibility") or "public").lower() == "private" or str(fm.get("validity") or "valid").lower() == "rejected" or is_untrusted(f"Sonuçlar/{path.name}", fm):
+        if is_private(fm.get("visibility")) or str(fm.get("validity") or "valid").lower() == "rejected" or is_untrusted(f"Sonuçlar/{path.name}", fm):
             continue
         r_proj = str(fm.get("project") or "").strip()
         if proj_fold:

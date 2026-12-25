@@ -14,7 +14,7 @@ from pathlib import Path
 import re
 from typing import Any, Callable
 
-from .frontmatter import SOZ_LABELS, is_untrusted, note_soz, soz_section_line
+from .frontmatter import SOZ_LABELS, is_private, is_untrusted, note_soz, soz_section_line
 from .paths import is_safe_vault_file, validate_vault_root
 from .search_text import normalize_turkish
 from .writer import (
@@ -333,7 +333,7 @@ def _norm_section(chunk: str) -> str:
 
 
 def _is_private(frontmatter: dict[str, Any]) -> bool:
-    return str(frontmatter.get("visibility") or "").strip().lower() == "private"
+    return is_private(frontmatter.get("visibility"))
 
 
 def _append_note(

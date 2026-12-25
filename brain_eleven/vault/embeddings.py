@@ -22,7 +22,7 @@ from brain_eleven.runtime.capture_safety import contains_any_secret
 from brain_eleven.runtime.secret_check import contains_secret
 from brain_eleven.runtime.path_safety import replace_with_retry
 
-from .frontmatter import extract_title, parse_note
+from .frontmatter import extract_title, is_private, parse_note
 from .paths import state_dir_for_vault, validate_vault_root
 
 DEFAULT_EMBED_URL = "http://127.0.0.1:11434"
@@ -388,7 +388,7 @@ def pack_vector(vec: list[float]) -> tuple[bytes, float, int]:
 
 def is_note_embeddable(rel_path: str, note_type: str, visibility: str, validity: str) -> bool:
     """Return True when a note participates in semantic embedding storage and search."""
-    if str(visibility or "").strip().lower() == "private":
+    if is_private(visibility):
         return False
     if str(validity or "").strip().lower() == "rejected":
         return False

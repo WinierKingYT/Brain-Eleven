@@ -31,7 +31,9 @@ from .frontmatter import (
     extract_links,
     extract_title,
     first_meaningful_sentence,
+    is_private,
     is_untrusted,
+    public_sql,
     note_description,
     note_soz,
     parse_note,
@@ -1093,7 +1095,7 @@ def _compute_implicit_replace_edges(conn: sqlite3.Connection) -> list[tuple[str,
     """The B14 rule itself, independent of the flag; ``None`` when the index can't be read."""
     placeholders = ",".join("?" for _ in _IMPLICIT_REPLACE_TYPES)
     live = (
-        "COALESCE(LOWER(validity), 'valid') != 'rejected' AND COALESCE(LOWER(visibility), 'public') != 'private'"
+        "COALESCE(LOWER(validity), 'valid') != 'rejected' AND " + public_sql()
     )
     try:
         rows = conn.execute(
@@ -1198,9 +1200,9 @@ def replaced_notes_of(
 
 def _replaces_edges(conn: sqlite3.Connection, *, live_only: bool) -> list[tuple[str, str]]:
     live = (
-        """
+        f"""
               AND COALESCE(LOWER(n.validity), 'valid') != 'rejected'
-              AND COALESCE(LOWER(n.visibility), 'public') != 'private'
+              AND {public_sql('n.')}
         """
         if live_only
         else ""
@@ -1326,7 +1328,7 @@ def _filter_row_eligible(
     replaced: frozenset[str] | set[str] = frozenset(),
     trusted_only: bool = False,
 ) -> tuple[bool, str]:
-    if row["visibility"] == "private" or row["validity"] == "rejected":
+    if is_private(row["visibility"]) or row["validity"] == "rejected":
         return False, ""
     if trusted_only and row_is_untrusted(row):
         return False, ""
@@ -1849,7 +1851,7 @@ def _row_in_scope(
     include_daily: bool = False,
     include_rejected: bool = False,
 ) -> bool:
-    if row["visibility"] == "private" or (row["validity"] == "rejected" and not include_rejected):
+    if is_private(row["visibility"]) or (row["validity"] == "rejected" and not include_rejected):
         return False
     rel_folded = _norm_rel_fold(row["rel_path"])
     if not include_archive and rel_folded.startswith("arşiv/"):
@@ -1994,11 +1996,11 @@ def build_query_context(
             map_fold = _norm_rel_fold(f"Projeler/{project.strip()}/Harita.md")
             with closing(_connect(db_path)) as conn:
                 for mrow in conn.execute(
-                    """
+                    f"""
                     SELECT rel_path, sha256, title, note_type, project, topic, trace_id, updated_at, frontmatter_json, body
                     FROM notes
                     WHERE note_type = 'project_map'
-                      AND COALESCE(LOWER(visibility), 'public') != 'private'
+                      AND {public_sql()}
                       AND COALESCE(LOWER(validity), 'valid') != 'rejected'
                     """
                 ).fetchall():

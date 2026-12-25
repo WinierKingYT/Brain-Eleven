@@ -7,6 +7,9 @@ replacement could set `project: <other>` and hand the note to another project's 
 
 from __future__ import annotations
 
+import io
+import json
+
 import pytest
 
 from brain_eleven.runtime.mcp_server import BrainMcpServer
@@ -92,3 +95,31 @@ def test_global_server_cannot_read_or_edit_project_notes(vault):
         server._call_tool("brain_note_read", {"path": "Projeler/Alpha/Not.md"})
     with pytest.raises(PermissionError):
         _edit(server, vault, "Bilgi/Kavramlar/Genel.md", frontmatter={"project": "Alpha"})
+
+
+def test_standard_list_leaves_private_cards_out(vault):
+    for slug, extra in (("acik", ""), ("ozel", "visibility: private\n")):
+        path = vault / "Bilgi" / "Standartlar" / slug / "Kart.md"
+        path.parent.mkdir(parents=True)
+        path.write_text(f"---\ntitle: Kart {slug}\n{extra}---\n\n## Kontrol Listesi\n\n- x\n", encoding="utf-8")
+    res = BrainMcpServer(vault, project="Alpha")._call_tool("brain_standard_list", {})
+    assert [s["slug"] for s in res["standards"]] == ["acik"] and res["count"] == 1
+
+
+def test_half_an_emoji_does_not_stop_the_server(vault):
+    call = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "brain_context", "arguments": {"query": "oyun \ud83d"}}}
+    out = io.BytesIO()
+    requests = json.dumps(call) + "\n" + json.dumps({"jsonrpc": "2.0", "id": 2, "method": "ping"}) + "\n"
+    BrainMcpServer(vault, project="Alpha").serve_stdio(io.BytesIO(requests.encode()), out)
+    assert [json.loads(line)["id"] for line in out.getvalue().splitlines()] == [1, 2]
+
+
+def test_create_with_description_keeps_the_given_frontmatter(vault):
+    content = "---\ntitle: Kişiler\nsurum: 2.10\nkisiler:\n  - ad: Ali\n    tel: 0532\n---\n\ngövde\n"
+    server = BrainMcpServer(vault, project="Alpha")
+    server._call_tool("brain_note_create", {"path": "Bilgi/Kisiler.md", "content": content, "description": "liste"})
+    text = (vault / "Bilgi/Kisiler.md").read_text(encoding="utf-8")
+    assert text == content.replace("0532\n", "0532\ndescription: liste\n")
+    with pytest.raises(PermissionError):
+        args = {"path": "Bilgi/B.md", "content": "---\nproject: Beta\n---\nx", "description": "d"}
+        server._call_tool("brain_note_create", args)

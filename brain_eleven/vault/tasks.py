@@ -13,7 +13,7 @@ from typing import Any
 import unicodedata
 import uuid
 
-from .frontmatter import is_untrusted, parse_note, read_note_text
+from .frontmatter import is_private, is_untrusted, parse_note, read_note_text
 from .paths import is_safe_vault_file, resolve_vault_note, validate_vault_root
 from .search_text import normalize_turkish
 from .writer import NoteConflictError, note_create, note_edit, note_read, validate_note_content_safe
@@ -250,7 +250,7 @@ def list_tasks(
             continue
         if str(fm.get("type") or "").lower() != "task":
             continue
-        if str(fm.get("visibility") or "public").strip().lower() == "private":
+        if is_private(fm.get("visibility")):
             continue
         if str(fm.get("validity") or "valid").strip().lower() == "rejected" or is_untrusted(f"Görevler/{path.name}", fm):
             continue

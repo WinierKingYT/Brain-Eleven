@@ -27,7 +27,7 @@ from brain_eleven.vault import (
 )
 from brain_eleven.vault import hooks
 from brain_eleven.vault.compilations import compile_candidates
-from brain_eleven.vault.frontmatter import is_untrusted
+from brain_eleven.vault.frontmatter import is_private, is_untrusted
 from brain_eleven.vault.index import term_spread
 
 LABEL = "(dış kaynak, doğrulanmadı)"
@@ -270,3 +270,18 @@ def test_recover_leaves_an_archive_of_outside_text_alone(vault):
         _write(vault, "Arşiv/Threads-2026-10.md", f"---\ntype: archive\nsource: Companion/Threads.md\ntrust: {trust}\n---\n{topic}")
         sync_vault(vault)
         assert recover_threads(vault)["found"] == found
+
+
+@pytest.mark.parametrize("value", ["\n  - private", " [private]", " Private"])
+def test_every_spelling_of_private_stays_hidden(vault, value):
+    _write(vault, NOTE, f"---\ntitle: Zürafa Bakımı\ntype: learning\nvisibility:{value}\n---\n\n{BODY}")
+    sync_vault(vault)
+    assert search_notes(vault, PROMPT) == []
+    assert "akasya" not in build_context_pack(vault, PROMPT)["markdown"]
+    assert "akasya" not in json.dumps(hooks.handle_user_prompt(vault, {"session_id": "s", "cwd": str(vault), "prompt": PROMPT}), ensure_ascii=False)
+    with pytest.raises(PermissionError):
+        BrainMcpServer(vault)._call_tool("brain_note_read", {"path": NOTE})
+
+
+def test_odd_visibility_values_stay_open():
+    assert not any(map(is_private, [None, "", "public", "özel", "gizli", ["public"], [], "privateer", 1]))
