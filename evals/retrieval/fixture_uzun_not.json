@@ -1,0 +1,472 @@
+{
+ "version": 1,
+ "rule": "Ayar yalnızca dev bölümünde yapılır; holdout bölümü ayar bittikten sonra bir kez çalıştırılır ve sonucuna bakılarak yeniden ayar yapılmaz.",
+ "notes": [
+  {
+   "path": "Bilgi/Kavramlar/ada-oyunu-kayit-sistemi.md",
+   "title": "Ada oyunu kayıt sistemi kararları",
+   "split": "dev",
+   "body": "# Ada oyunu kayıt sistemi kararları\n\nAda oyununun kayıt sistemi üç kez baştan yazıldı; bu not son hâlini ve gerekçelerini tutuyor. Kayıt sistemi oyuncunun envanterini, adanın durumunu ve görev ilerlemesini saklıyor. İlk sürümde her şey tek bir `kayit.json` dosyasına yazılıyordu ve kayıt dosyası 40 MB'ı bulunca oyun kaydederken takılıyordu. Şimdi kayıt, bölge başına ayrı dosyalara bölünüyor.\n\n## Kayıt dosyasının yapısı\n\nKayıt klasöründe bir ana dosya ve her bölge için ayrı bir kayıt dosyası var. Ana dosya oyuncunun adını, oyun süresini ve kayıt sürümünü tutuyor. Bölge dosyaları yalnızca o bölge değiştiğinde yeniden yazılıyor, böylece kayıt süresi 1.8 saniyeden 0.2 saniyeye indi. Sıkıştırma için gzip denendi; kayıt dosyası küçüldü ama düşük donanımda açılış uzadı, o yüzden vazgeçildi.\n\n```json\n{\n  \"surum\": \"2.4.1\",\n  \"bolgeler\": [\"liman\", \"orman\", \"maden\"],\n  \"oynama_suresi\": 18420\n}\n```\n\n## Otomatik kayıt\n\nOtomatik kayıt oyuncu bölge değiştirdiğinde ve uyuduğunda çalışıyor. Kayıt sırasında ekranın köşesinde küçük bir çapa simgesi dönüyor. İlk denemede otomatik kayıt her iki dakikada bir tetikleniyordu, oyuncular savaşın ortasındaki kayıttan geri dönünce hemen ölüyordu. Düşman 15 metreden yakındaysa yazma işlemi erteleniyor ve tehlike geçince kendiliğinden yapılıyor. Otomatik kayıt elle yapılan kaydın üstüne asla yazmıyor; ikisi ayrı yuvalarda duruyor. Oyuncu ayarlardan otomatik kaydı kapatabiliyor ama varsayılan açık.\n\n## Bozulan kayıtlar\n\nElektrik kesintisi veya çökme sırasında yarım kalan kayıt dosyası en çok şikâyet aldığımız konuydu. Kayıt artık önce `.tmp` uzantılı geçici dosyaya yazılıyor, sonra adı değiştiriliyor. Yine de eski sürümden kalan bozuk kayıt dosyaları geliyor. Oyun açılırken özet değeri tutmayan dosyayı görürse son üç yedekten en yenisini sessizce yükleyip oyuncuya kaç dakika kaybettiğini söylüyor. Kayıt klasörünü elle silen oyuncular için yapabileceğimiz bir şey yok. Destek yazışmalarında kayıt klasörünün tamamını istemek yerine yalnızca ana dosyayı istemek yeterli oluyor.\n\n## Deneme ve ölçüm\n\nKayıt sistemini her sürümde aynı üç adayla deniyorum: boş ada, orta ada ve 90 saat oynanmış dev ada. Dev adanın kayıt klasörü 64 MB ve içinde 212 bölge dosyası var. Kayıt süresini, yükleme süresini ve bellek kullanımını `olcum.csv` dosyasına yazıyorum. Yükleme süresi dev adada 4.6 saniye, orta adada 1.1 saniye çıkıyor. Kayıt sırasında kare hızı 50'nin altına inerse sürüm çıkmıyor.\n\nKayıt denemelerini elle yapmak bir akşam sürüyordu, şimdi küçük bir betik oyunu açıp kaydediyor, kapatıyor ve kaydı yeniden yüklüyor. Betik yüklenen envanteri ilk envanterle karşılaştırıyor ve fark varsa kayıt dosyalarını ayrı bir klasöre kopyalıyor. Bu betik ilk haftasında iki hata yakaladı: sandık içindeki eşyaların sırası karışıyordu ve gece kaydedilen oyun sabah açılıyordu. Kayıt sürümünü yükselten her değişiklikte eski sürümden kalma beş örnek kayıt da deneniyor. Örnek kayıtlar depoda, `ornek-kayitlar` klasöründe duruyor ve toplam boyutu 11 MB'ı geçmiyor.\n\n## Açık konular\n\n- Bulut kaydı: iki cihazdaki kayıt çakışırsa hangisinin kazanacağı belli değil.\n- Kayıt ekranına küçük resim eklemek istiyorum, vb. süsler sonraya kaldı.\n- Eski kayıt sürümlerini dönüştüren kod en az bir yıl kalacak.\n"
+  },
+  {
+   "path": "Bilgi/Kavramlar/video-kurgu-ve-disa-aktarma.md",
+   "title": "Video kurgu ve dışa aktarma akışı",
+   "split": "dev",
+   "body": "# Video kurgu ve dışa aktarma akışı\n\nKanal için haftada bir video çıkarıyorum ve kurgu akışını her seferinde yeniden düşünmemek için buraya yazıyorum. Akış ham görüntüyü kopyalama, kaba kurgu, ince kurgu, ses, renk ve dışa aktarma adımlarından oluşuyor. On dakikalık bir video toplamda yaklaşık altı saat sürüyor. En çok zamanı kaba kurgu alıyor.\n\n## Proje klasörü\n\nHer videonun kendi klasörü var ve adı tarih ile başlıyor. Ham görüntüler `01-ham`, sesler `02-ses`, grafikler `03-grafik` klasörüne gidiyor. Video projesi klasörün kökünde duruyor. Eskiden bütün videolar tek klasördeydi ve video projesini başka diske taşıyınca bağlantılar kopuyordu.\n\n## Kurgu\n\nKaba kurguda yalnızca sessizlikleri ve tekrarları atıyorum, geçişlere dokunmuyorum. 4K görüntüde zaman çizelgesi takılıyorsa vekil dosya üretmek şart; 1280x720 vekil dosyalarla kurgu akıcı oluyor. İnce kurguda ilk 30 saniyeyi en az üç kez izliyorum, çünkü izleyicinin çoğu orada gidiyor. Kurgu bitince videoyu bir gün bekletip tekrar bakmak hataları gösteriyor. Müzik seviyesini konuşmanın altında tutmak gerekiyor; konuşma sırasında arka plan parçasını -24 dB civarına çekiyorum, boşluklarda -14 dB'ye kadar çıkabiliyor. Efekt sesleri için ayrı bir kanal açıyorum.\n\n## Dışa aktarma\n\nDışa aktarma ayarlarını hazır ayar olarak kaydettim. Video dosyasının boyutu 10 dakika için 3.5 GB civarında çıkıyor. Dışa aktarma sırasında başka ağır program açık olunca süre iki katına çıkıyor. Dışa aktarılan videoyu yüklemeden önce baştan sona 1.5 hızda izliyorum.\n\n| Hedef | Çözünürlük | Bit hızı | Biçim |\n|---|---|---|---|\n| Ana kanal | 3840x2160 | 45 Mbps | H.265 |\n| Yedek arşiv | 3840x2160 | 90 Mbps | ProRes |\n| Dikey kısa video | 1080x1920 | 12 Mbps | H.264 |\n| Önizleme | 1280x720 | 4 Mbps | H.264 |\n\n## Yayın sonrası\n\nVideo yayınlandıktan sonra ham görüntüleri 60 gün tutuyorum, sonra siliyorum. Kapak görselinin iki sürümünü hazırlayıp ilk 48 saatin sonunda tıklama oranı düşük olanı değiştiriyorum. Açıklama metnine bölüm zamanlarını eklemeyi unutmamak lazım.\n"
+  },
+  {
+   "path": "Bilgi/Kavramlar/kombi-ve-isitma-notlari.md",
+   "title": "Kombi ve ısıtma notları",
+   "split": "dev",
+   "body": "# Kombi ve ısıtma notları\n\nEvdeki kombi 24 kW, yoğuşmalı ve sekiz yaşında. Kombi salondaki oda termostatına bağlı. Bu not hem yıllık kombi bakımını hem de kış ayarlarını bir arada tutuyor, çünkü her kasımda aynı şeyleri yeniden araştırıyorum.\n\n## Kış ayarları\n\nKombi petek suyu sıcaklığını 50 derecede tutunca yoğuşma verimli çalışıyor. Hava eksiye düşünce kombi suyunu 58 dereceye çıkarmak gerekiyor. Oda termostatını gündüz 21, gece 18.5 derecede bırakıyorum; kombiyi tamamen kapatıp sabah yeniden ısıtmak daha çok gaz yaktı. Yatak odasının peteğini yarı açık tutuyorum. Geçen ocakta fatura bir önceki yıla göre %12 düştü.\n\n## Kombi basıncı\n\nKombi basıncı soğukken 1.5 bar civarında olmalı. Basınç 1 barın altına düşünce kombi E10 hatası verip duruyor. Kombinin altındaki mavi vana çeyrek tur açılınca basınç yükseliyor, sonra vanayı kapatmayı unutmamak gerekiyor. Kombi basıncı ayda birden sık düşüyorsa bir yerde kaçak var demektir. İki yıl önce böyle olmuştu ve suyu kaçıran yer banyodaki havlupanın alt rakoruydu, conta değişince düzeldi. Usta kombinin genleşme tankına da baktı, sorun çıkmadı.\n\n## Petek havası\n\nPeteklerin üstü soğuk, altı sıcaksa içinde hava kalmıştır. Hava almaya en alt kattaki petekten başlıyorum ve kombi kapalıyken yapıyorum. Havayı aldıktan sonra kombi basıncını yeniden kontrol etmek lazım. Petek anahtarı mutfaktaki ikinci çekmecede duruyor.\n\n## Yıllık bakım\n\nKombi bakımını ekim başında yaptırmak en rahatı, kasımda servis en erken iki hafta sonraya gün veriyor. Bakımda kombinin brülörü, filtresi ve baca bağlantısı temizleniyor. Bakım fişini saklamak garanti için önemli.\n\n- Kombi filtresi: her yıl temizlenecek.\n- Baca gazı ölçümü: her yıl, sonuç fişe yazılacak.\n- Magnezyum anot: üç yılda bir, sıradaki değişim 2028 sonbaharında.\n- Karbonmonoksit alarmı: pili her ekim değişiyor, cihazın ömrü 7 yıl.\n"
+  },
+  {
+   "path": "Bilgi/Kavramlar/sqlite-kilitlenme-dersleri.md",
+   "title": "SQLite kilitlenme dersleri",
+   "split": "dev",
+   "body": "# SQLite kilitlenme dersleri\n\nKüçük araçlarda veritabanı olarak SQLite kullanıyorum ve \"database is locked\" hatası üç ayrı projede karşıma çıktı. Bu not kilit hatasının sebeplerini ve işe yarayan çözümleri topluyor. SQLite aynı anda çok okuyucuya izin veriyor ama tek yazıcıya izin veriyor. Kilit hatası neredeyse her zaman uzun açık kalan bir yazma işleminden geliyor.\n\n## Kilit neden oluşuyor\n\nPython'un sqlite3 modülü işlemi gizlice açıyor ve commit çağrılana kadar veritabanı kilidi duruyor. Bir işlev yazma yaptıktan sonra ağ isteği bekliyorsa kilit o süre boyunca tutuluyor. Not aracında kilit hatası tam olarak bundan çıkmıştı. Kilit sorununu ararken önce açık bağlantıları saymak, sonra işlemlerin süresini ölçmek gerekiyor. Kilit bekleme süresini uzatmak belirtileri gizliyor ama sebebi çözmüyor.\n\n## WAL kipi\n\nWAL kipi açılınca okuyucular yazıcıyı beklemiyor ve kilit hatası belirgin biçimde azalıyor. Kipi bir kez ayarlamak yetiyor, veritabanı dosyasında kalıcı oluyor. WAL kipinde veritabanının yanında `-wal` ve `-shm` dosyaları oluşuyor; yedek alırken bunları unutmak veri kaybettirir. Ayrıca bu kip ağ paylaşımındaki klasörlerde güvenilir değil, NAS üstündeki dosyayı DELETE günlük kipinde bıraktım. Yerel diskte ise hiçbir sorun görmedim.\n\n```python\ndb = sqlite3.connect(\"veri.sqlite\", isolation_level=None)\ndb.execute(\"PRAGMA journal_mode=WAL\")\ndb.execute(\"PRAGMA busy_timeout=4000\")\ndb.execute(\"PRAGMA foreign_keys=ON\")\n```\n\n## Windows'a özgü durum\n\nWindows'ta kapatılmayan veritabanı bağlantısı dosyanın silinmesini engelliyor. `with sqlite3.connect(...)` bağlantıyı kapatmıyor, yalnızca işlemi bitiriyor; bu yüzden `contextlib.closing` şart. Testlerde geçici klasör silinemiyorsa ilk bakılacak yer burası. Virüs tarayıcısı da veritabanı dosyasını birkaç yüz ms tutabiliyor.\n\n## Kontrol listesi\n\n- Yazma işlemi kısa mı, içinde ağ veya disk beklemesi var mı?\n- Bağlantı her yolda kapanıyor mu?\n- Aynı veritabanına yazan ikinci bir süreç var mı?\n- Yedek, `backup` API'si ile mi alınıyor?\n"
+  },
+  {
+   "path": "Bilgi/Kavramlar/bel-agrisi-ve-masa-duzeni.md",
+   "title": "Bel ağrısı ve masa düzeni",
+   "split": "dev",
+   "body": "# Bel ağrısı ve masa düzeni\n\nGeçen kış bel ağrısı üç hafta sürdü ve çalışma düzenimi değiştirmek zorunda kaldım. Fizyoterapist ağrının kas kaynaklı olduğunu, uzun oturmanın bel ağrısını beslediğini söyledi. Bu not işe yarayan egzersizleri, masa ayarlarını ve ağrı geri gelince ne yapacağımı tutuyor. Tıbbi tavsiye değil, kendi kaydım.\n\n## Ağrının seyri\n\nBel ağrısı en çok sabahları ve uzun araba yolculuklarından sonra oluyordu. İlk hafta bel ağrısı 10 üzerinden 7 idi, üçüncü haftada 3'e indi. Ağrı bacağa yayılmadı, uyuşma da olmadı. Ağrı kesiciyi dört gün kullandım, sonra bıraktım. Yatakta uzun yatmak bel ağrısını azaltmadı, aksine sabah tutukluğunu artırdı.\n\n## Egzersizler\n\nEgzersizleri sabah kahvaltıdan önce yapıyorum ve toplam 12 dakika sürüyor. Bel egzersizleri içinde en çok kedi-deve hareketi rahatlatıyor. Köprü egzersizini haftada bir iki tekrar artırmak yeterli. Plank süresini 20 saniyeden 60 saniyeye altı haftada çıkardım. Ağrılı günde egzersizi tamamen bırakmak yerine yarıya indiriyorum. Mekik ve öne eğilerek ayak ucuna dokunma bana yasak, ikisinden sonra da iki gün boyunca doğrulamadım. Yürüyüş en kolay egzersiz; günde 7.000 adım hedefi tutuyor.\n\n## Masa ve sandalye\n\nMasa yüksekliği oturunca 72 cm, ayakta 108 cm. Ekranın üst kenarı göz hizasında, uzaklığı bir kol boyu. Sandalyenin bel desteği kemer hizasında olmalı; çok aşağıda kalınca beli desteklemiyor. Masa başında 40 dakikada bir kalkmak için telefonda sayaç kurulu. Ayakta çalışırken sert zemin topukları ağrıttı, masanın önüne 2 cm kalınlığında köpük paspas koydum.\n\n## Ağrı geri gelirse\n\nBel ağrısı geri gelirse ilk iki gün kısa yürüyüş, sıcak su torbası ve hafif egzersiz yapıyorum. Bel ağrısı bir haftadan uzun sürerse fizyoterapistten randevu alacağım. Geceleri yan yatıp dizlerin arasına ince bir yastık koymak sabah tutukluğunu neredeyse bitiriyor. Ağır kaldırmam gerekiyorsa yükü gövdeye yakın tutuyorum ve dizlerden kalkıyorum. Uyuşma, güç kaybı vb. bir belirti olursa beklemeden doktora gitmek gerekiyor.\n"
+  },
+  {
+   "path": "Bilgi/Kavramlar/kapadokya-gezi-notlari.md",
+   "title": "Kapadokya gezi notları",
+   "split": "dev",
+   "body": "# Kapadokya gezi notları\n\nKapadokya gezisini nisan sonunda dört gün, üç gece yaptık. Kapadokya'ya yeniden gidersek diye rotayı, konaklamayı ve masrafları yazıyorum. Gezinin en güzel kısmı vadilerde yürümek oldu, balon ikinci sırada kaldı.\n\n## Ulaşım\n\nKapadokya'ya iki havalimanından gidiliyor; Nevşehir daha yakın, Kayseri'de uçuş daha çok. Kayseri'den Göreme'ye servis 1 saat 15 dakika sürdü. Kapadokya içinde araba kiralamak gezi süresini çok rahatlatıyor, çünkü vadiler arasında otobüs seyrek. Kiralık arabanın deposu 45 litreydi ve dört günde bir depo yetti.\n\n## Konaklama\n\nKapadokya'da mağara otelde kaldık. Mağara odalar serin, nisanda gece ısıtıcı şart. Otelin terası balonları izlemek için yeterliydi. Göreme merkez gece gürültülü olabiliyor. Bir dahaki sefere Uçhisar'da kalmak daha mantıklı, hem sessiz hem de otopark derdi yok. Kahvaltı otel fiyatına dahildi. Oda seçerken penceresi olmasına dikkat etmek lazım, bazı mağara odalarda hiç pencere yok.\n\n## Balon turu\n\nBalon turu rüzgâr yüzünden ilk gün iptal oldu, ikinci gün uçtuk. Balon turunu gezinin ilk sabahına ayırtmak doğru karar, iptal olursa yedek gün kalıyor. Balon şirketi sabah 04.45'te otelden aldı. Balon sepeti 20 kişilikti ve uçuş 60 dakika sürdü. Balon turu parası iptalde kart hesabına beş iş gününde döndü. Yukarısı sanıldığı kadar soğuk değil; asıl üşüten, kalkıştan önce tarlada geçen kırk dakikalık bekleyiş. Fotoğraf için geniş açı yeterli.\n\n## Vadiler ve yürüyüş\n\n- Güvercinlik Vadisi: 4 km, kolay, Uçhisar'dan Göreme'ye iniyor.\n- Kızılçukur: gün batımı için en iyi yer, bir saat önce gitmek lazım.\n- Ihlara: 14 km'nin yalnızca 3.5 km'sini yürüdük, basamak çok.\n- Yeraltı şehri: dar geçitler var, kapalı alan korkusu olan girmesin.\n\n## Masraflar\n\nİki kişi için gezi masrafının yarısı balon turuna gitti. Müze kart alınca üç yerin giriş ücreti çıkıyor. Yemekte testi kebabı bir kez denenir, ikinci akşam esnaf lokantası hem ucuz hem daha iyiydi.\n"
+  },
+  {
+   "path": "Bilgi/Kavramlar/aylik-butce-duzeni.md",
+   "title": "Aylık bütçe düzeni",
+   "split": "dev",
+   "body": "# Aylık bütçe düzeni\n\nBütçe tutmayı üç kez bırakıp üç kez başladım; bu not sonunda oturan aylık bütçe düzenini anlatıyor. Bütçe üç hesaptan oluşuyor: gider hesabı, birikim hesabı ve yıllık masraf hesabı. Bütçenin amacı her kuruşu izlemek değil, ay sonunda sürpriz yaşamamak. Bütçe toplantısı her ayın ilk pazarı, en fazla yarım saat.\n\n## Bütçe dağılımı\n\nAylık bütçe gelir hesaba geçtiği gün dağıtılıyor. Bütçenin %55'i sabit giderlere, %25'i serbest harcamaya, %20'si birikime gidiyor. Bütçe aşılırsa eksik, birikimden değil bir sonraki ayın serbest bütçesinden düşülüyor. Serbest bütçe artarsa bir sonraki aya devretmiyor, birikime ekleniyor. İlk aylarda bütçe kalemlerini yirmi başlığa bölmüştüm, takip etmesi bir işkenceydi; şimdi altı başlık var.\n\n## Yıllık masraflar\n\nYıllık masraflar bütçeyi en çok bozan kalemdi, çünkü hepsi aynı aylara denk geliyordu. Araç vergisi, konut sigortası, alan adları vb. yıllık masrafların toplamını on ikiye bölüp her ay ayrı hesaba atıyorum. Yıllık masraf hesabına başka amaçla dokunmak yok.\n\n| Yıllık masraf | Ay | Tutar (TL) |\n|---|---|---|\n| Araç vergisi 1. taksit | Ocak | 4.200 |\n| Konut sigortası | Mart | 3.850 |\n| Alan adı ve barındırma | Haziran | 2.640 |\n| Kombi bakımı | Ekim | 1.900 |\n\n## Abonelikler\n\nAbonelikleri üç ayda bir gözden geçiriyorum. Bütçede abonelik için aylık üst sınır 900 TL. Yeni bir abonelik açılacaksa eskilerden biri kapanıyor. Deneme sürümü başlatınca bitişten iki gün öncesine takvim kaydı koymak, unutulan ödemeleri bitirdi. Geçen bütçe gözden geçirmesinde dört aboneliğin ikisi kapatıldı.\n\n## Acil durum parası\n\nAcil durum parası bütçeden ayrı bir hesapta ve hedef altı aylık sabit gider. Hedefin şu an %70'i dolu. Bu para yatırım için kullanılmıyor, getirisi düşük olsa da kolay çekilebilir yerde duruyor. Oradan ancak iş kaybı, sağlık sorunu ya da evde yaşamayı engelleyen bir arıza için çekim yapılabilir. Telefon yenilemek veya tatil bu kapsama girmiyor. Çekilen tutar bütçeye bir kalem olarak yazılıyor ve üç ay içinde yerine konuyor.\n"
+  },
+  {
+   "path": "Bilgi/Kavramlar/minecraft-sunucu-isletme.md",
+   "title": "Minecraft sunucu işletme notları",
+   "split": "dev",
+   "body": "# Minecraft sunucu işletme notları\n\nArkadaş grubu için kurduğum Minecraft sunucusu iki yıldır açık. Sunucu Paper üstünde çalışıyor ve aynı anda en fazla 25 oyuncu görüyor. Bu not sunucu ayarlarını, eklenti kararlarını ve sunucu çöktüğünde izlenen adımları tutuyor. Sunucu sürümünü büyük güncellemeden en az altı hafta sonra yükseltiyorum.\n\n## Sunucu donanımı\n\nSunucu 4 çekirdekli, 16 GB bellekli kiralık bir makinede duruyor. Minecraft tek çekirdeğe yüklendiği için çekirdek sayısı değil çekirdek hızı önemli. Sunucuya 10 GB'tan fazla bellek vermek çöp toplama duraklamalarını uzattı, 8 GB en dengelisi. Sunucu diski NVMe olunca bölge yükleme takılması bitti.\n\n```bash\n#!/bin/bash\ncd sunucu\njava -Xms8G -Xmx8G -XX:+UseG1GC -jar paper.jar --nogui\necho \"Sunucu kapandı, 10 saniye sonra yeniden başlıyor\"\nsleep 10\n```\n\n## Performans\n\nSunucu performansını TPS ile izliyorum; 20 ideal, 18'in altı hissediliyor. Performans düşünce ilk şüpheli her zaman çiftlikler, çünkü bir köylü çiftliğinde 180 varlık bulmuştuk. Görüş mesafesini 10'dan 7'ye indirmek performansı en çok artıran ayar oldu. Performans raporunu spark eklentisi üretiyor. Sunucu her sabah 05.00'te yeniden başlıyor.\n\n## Eklentiler\n\nEklenti sayısı 40'tan 14'e indi ve sunucu rahatladı. Ekonomi eklentisini kendim yazdım, ayarları `ekonomi.yml` dosyasında. Bir eklentiyi canlı sunucuya koymadan önce deneme sunucusunda bir hafta tutuyorum. Eklentileri `reload` komutuyla yenilemek bellek sızdırıyor, tam yeniden başlatma şart. Arazi koruma eklentisinde 30 gün giriş yapmayan oyuncunun bölgesi serbest kalıyor, sandıkları ise belediye deposuna taşınıyor. Sohbet filtresi yalnızca hakaret için açık.\n\n## Yedek ve kurallar\n\n- Sunucu yedeği altı saatte bir alınıyor, son 20 yedek saklanıyor.\n- Dünya sınırı 12.000 blok, nether için 1.500 blok.\n- Hile yapan oyuncu ilk seferde yedi gün uzaklaştırılıyor.\n- Sunucu masrafı ortak kasadan ödeniyor.\n"
+  },
+  {
+   "path": "Bilgi/Kavramlar/blog-tasima-kararlari.md",
+   "title": "Blog taşıma kararları",
+   "split": "dev",
+   "body": "# Blog taşıma kararları\n\nKişisel blogu eski içerik yönetim sisteminden durağan site üreticisine taşıdım. Blogda 214 yazı ve yaklaşık 900 görsel vardı. Blogu taşımanın sebebi güncelleme yükü ve yavaş açılan sayfalardı. Taşıma bir hafta sonu sürer sanmıştım, üç hafta sonu sürdü. Bu not blog taşırken verilen kararları tutuyor.\n\n## Yazıların dönüştürülmesi\n\nBlog yazılarını dışa aktarıp Markdown'a çeviren küçük bir betik yazdım. Yazıların 190 tanesi sorunsuz çevrildi, kalanında tablolar bozuldu. Kod bloklarının dili kaybolmuştu, betik ilk satıra bakıp dili tahmin ediyor. Yazı başına düşen ön bilgi başlık, tarih, etiket ve özetten oluşuyor. Taslak yazılar taşınmadı.\n\n## Adresler ve yönlendirme\n\nEski blog adreslerinde tarih vardı, yeni blog adresleri yalnızca yazı adından oluşuyor. Eski adreslerin hepsi için 301 yönlendirmesi üretildi ve `_redirects` dosyasına yazıldı. Arama motorundan gelen trafik ilk ay %18 düştü, ikinci ayın sonunda geri geldi. Etiket sayfalarının adresleri de değişti ama onlara yönlendirme koymadım. RSS adresini bilerek aynı bıraktım, çünkü abonelerin okuyucusu yönlendirmeyi izlemeyebiliyor. Site haritasını taşıma günü yeniden gönderdim.\n\n## Görseller\n\nBlog görselleri toplam 2.3 GB idi, WebP'ye çevrilince 410 MB'a indi. Görsellerin asılları ayrı bir arşivde. Görsellerin genişliği en fazla 1.600 piksel. Alt metni olmayan 300 görsel vardı; en çok okunan 40 yazının görsellerine elle yazdım.\n\n## Yorumlar\n\nBlogdaki yorumları taşımak en çok düşündüğüm konuydu. Dış yorum hizmetleri izleyici eklediği için elendi. Yorum sayısı yılda 60'ı geçmiyordu ve yarısı istenmeyen iletiydi. Sonunda eskileri yazının altına düz metin olarak gömdüm, yenileri için yalnızca e-posta bağlantısı var. Yorum formu olmayınca bakım yükü de sıfırlandı.\n\n## Tasarım ve hız\n\nYeni blogun tasarımını bilerek sade tuttum: tek sütun, bir yazı tipi, iki renk. Blog yazılarının satır genişliği 68 karakter civarında, telefonda da rahat okunuyor. Eski blogda sayfa başına 2.8 MB iniyordu, yeni blogda ortalama 240 KB. Yazı tipini kendi sunucumdan veriyorum, dış adrese istek gitmiyor. Koyu tema işletim sisteminin ayarına uyuyor, ayrıca düğme koymadım.\n\nBlogda arama kutusu eski sitede en az kullanılan parçaydı, yılda yaklaşık 150 arama yapılmıştı. Yine de aramayı kaldırmadım; derleme sırasında yazıların dizini çıkarılıyor ve arama tarayıcıda çalışıyor. Dizin dosyası 310 KB ve yalnızca arama kutusuna tıklayınca iniyor. Ziyaretçi sayımı için çerez kullanmayan basit bir sayaç var, bu yüzden blogda çerez uyarısı yok. Yazı sonundaki benzer yazılar listesi etiketlere göre üretiliyor ve en fazla üç yazı gösteriyor.\n\n## Yayınlama\n\nBlog her itmede kendiliğinden derleniyor, derleme 1 dk 40 sn sürüyor. Node sürümü `.nvmrc` dosyasında 22.4.0 olarak sabit. Bozuk iç bağlantı bulunursa derleme duruyor. Blogu yerelde görmek için `npm run dev` yetiyor.\n"
+  },
+  {
+   "path": "Bilgi/Kavramlar/mekanik-klavye-secimi.md",
+   "title": "Mekanik klavye seçimi",
+   "split": "dev",
+   "body": "# Mekanik klavye seçimi\n\nGünde sekiz saat yazdığım için klavye seçimini ciddiye aldım ve bir yılda üç klavye denedim. Bu not hangi klavyeyi neden bıraktığımı ve şu an kullandığım klavyenin ayarlarını tutuyor. Klavye konusunda herkesin zevki ayrı, bunlar benim elim için geçerli.\n\n## Denenen klavyeler\n\nİlk klavye tam boydu ve fareyi çok uzağa itiyordu, omzum ağrıdı. İkinci klavye %60 boydaydı; ok tuşları katmanda olunca kod yazarken klavyeye bakmak zorunda kaldım. Üçüncü klavye %75 boyda ve hâlâ masamda. Klavyenin gövdesi alüminyum, ağırlığı 1.9 kg, bu yüzden taşımaya uygun değil. Kablosuz klavye denemedim, çünkü pil derdi istemiyorum.\n\n## Anahtarlar\n\nKlavye anahtarlarında önce mavi anahtar denedim, sesi görüşmelerde duyuluyordu. Kahverengi anahtar sessizdi ama tuşun geçtiği nokta belirsizdi. Doğrusal kırmızı anahtarla çok yanlış tuşa bastım. Numune seti alıp on iki anahtarı bir hafta denemek en doğru harcamaydı. Sonunda 62 gramlık sessiz dokunsal modelde karar kıldım, hem parmağa geri bildirim veriyor hem mikrofona ses gitmiyor. Klavye anahtarlarını yağlamak dört saat sürdü ve fark küçük oldu.\n\n## Türkçe düzen ve tuş atamaları\n\nKlavye ABD dizilimiyle geldi, Türkçe harfler için tuş kapaklarını ayrıca aldım. Klavye yazılımı tuş atamalarını klavyenin kendi belleğine yazıyor, başka bilgisayarda da aynı kalıyor.\n\n- Caps Lock basılı tutulunca Ctrl, bir kez basılınca Esc.\n- Sağ Alt + H/J/K/L ok tuşları.\n- F13 mikrofonu kapatıp açıyor.\n- Ayar yedeği `klavye-v3.json` dosyasında.\n\n## Bakım\n\nKlavyeyi ayda bir ters çevirip havayla temizliyorum. Tuş kapakları yılda bir ılık sabunlu suda yıkanıyor ve en az bir gün kurutuluyor. Klavyenin kablosu USB-C, yedeği çekmecede. Bir tuş çift basmaya başlarsa anahtarı lehimsiz değiştirmek iki dakika.\n"
+  },
+  {
+   "path": "Bilgi/Kavramlar/eksi-maya-ekmek-denemeleri.md",
+   "title": "Ekşi maya ekmek denemeleri",
+   "split": "dev",
+   "body": "# Ekşi maya ekmek denemeleri\n\nEkşi maya ekmeğe başlayalı bir yıl oldu ve kırktan fazla ekmek pişti. Bu not ekmek tarifini, maya bakımını ve başarısız ekmeklerden çıkan dersleri tutuyor. Ekmek yapmak zor değil ama ekmek hamurunun sıcaklığını bilmeden sonuç tutarlı olmuyor.\n\n## Temel ekmek tarifi\n\nEkmek hamuru 500 g un, 350 g su, 100 g maya ve 10 g tuzdan oluşuyor. Unun %20'si tam buğday olunca ekmeğin tadı belirginleşiyor. Un ve su karıştırılıp yarım saat dinleniyor, sonra maya ve tuz ekleniyor. Ekmek hamurunu yarım saat arayla dört kez katlıyorum. Oda 24 derece ise ilk mayalanma beş saat sürüyor, kışın yedi saati buluyor. Şekil verilen ekmek buzdolabında 12-16 saat bekliyor.\n\n## Pişirme\n\nEkmek 250 derecede kapaklı döküm tencerede 20 dakika, kapaksız 230 derecede 22 dakika pişiyor. Ekmeğin altı yanıyorsa tencerenin altına boş tepsi koymak işe yarıyor. Ekmeği kesmeden önce en az iki saat beklemek lazım, sıcak kesilen ekmeğin içi hamur gibi kalıyor. Ekmek pişerken fırının fanı kapalı olmalı.\n\n## Maya bakımı\n\nMayayı buzdolabında, cam kavanozda tutuyorum. Haftada bir 20 g maya, 50 g un ve 50 g su ile besleniyor. Ekmek yapmadan önceki akşam maya dışarı çıkıp bir kez daha besleniyor. Mayanın üstünde gri su birikirse sorun yok, karıştırılıyor. Pembe veya turuncu renk görülürse maya çöpe gidiyor. Tatile çıkarken bir kısmını yağlı kâğıda ince sürüp kurutuyor, ufalayıp kavanozda saklıyorum; üç beslemede canlanıyor. Mayayı metal kapla uzun süre temas ettirmiyorum.\n\n## Başarısız ekmekler\n\n- Yassı ekmek: hamur fazla mayalanmış, süreyi bir saat kısalt.\n- İçi sıkı ekmek: maya zayıf, suda yüzme denemesini yap.\n- Ekşiliği fazla ekmek: buzdolabı bekleyişi 24 saati geçmiş.\n- Kabuğu soluk ekmek: kapak geç açılmış ya da fırın yeterince ısınmamış.\n"
+  },
+  {
+   "path": "Bilgi/Kavramlar/git-dal-ve-surum-duzeni.md",
+   "title": "Git dal ve sürüm düzeni",
+   "split": "dev",
+   "body": "# Git dal ve sürüm düzeni\n\nTek başıma çalıştığım projelerde bile dal düzeni olmayınca sürüm çıkarmak karışıyor. Bu not bütün projelerde kullandığım dal, etiket ve sürüm kurallarını tutuyor. Dal düzeni bilerek basit; üç kişiyi geçen bir ekipte yeniden düşünmek gerekir.\n\n## Dallar\n\nAna dal her zaman çalışır durumda ve doğrudan ana dala işleme yapılmıyor. Her iş için kısa ömürlü bir dal açılıyor, dal adı `is/kisa-ad` biçiminde. Dal iki günden uzun yaşarsa ana dalı her sabah dala birleştiriyorum. Birleşen dal hemen siliniyor. Dal birleştirirken işlemeleri tek işlemeye sıkıştırıyorum, böylece ana dalın geçmişi okunuyor. Deneme dalları `deneme/` ile başlıyor ve hiçbir zaman birleşmiyor.\n\n## Sürüm numarası\n\nSürüm numarası üç parçalı ve anlamsal sürümlemeye uyuyor. Hata düzeltmesi son parçayı, yeni özellik orta parçayı artırıyor. Sürüm numarası tek yerde, `pyproject.toml` içinde duruyor. Etiket adı `v` ile başlıyor, örn. `v2.4.1`. Bir keresinde sürüm numarasını artırmadan etiket ittim ve paket eski sürüm adıyla yayımlandı.\n\n## Sürüm çıkarma adımları\n\n- Ana dalda testler yeşil mi, bak.\n- Değişiklik günlüğünün başına sürüm başlığı ekle.\n- Sürüm numarasını artır ve işle.\n- Etiketi oluştur, ana dalla birlikte it.\n- Yayımlanan paketi temiz bir ortama kurup bir komut çalıştır.\n\n## Hata yapınca\n\nYanlış dala işleme yaptıysam işlemeyi yeni dala taşıyıp ana dalı geri alıyorum. İtilmiş dalın geçmişini zorla değiştirmek yasak, yerine geri alma işlemesi yapılıyor. Hatalı sürüm çıktıysa etiketi silmiyorum, düzeltip bir sonraki sürümü çıkarıyorum. Kaybolan bir işlemeyi `git reflog` ile bulmak çoğu zaman mümkün. Yanlışlıkla gönderilen bir parola ise geçmişten silinse bile sızmış sayılır; ilk iş onu geçersiz kılıp yenisini üretmek. Büyük dosya itildiyse dal birleşmeden temizlemek kolay, birleştikten sonra çok uğraştırıyor.\n"
+  },
+  {
+   "path": "Bilgi/Kavramlar/bisiklet-bakim-takvimi.md",
+   "title": "Bisiklet bakım takvimi",
+   "split": "dev",
+   "body": "# Bisiklet bakım takvimi\n\nŞehir içinde işe bisikletle gidiyorum ve yılda yaklaşık 3.200 km yapıyorum. Bisiklet bakımını ihmal edince geçen yıl hem zincir hem kaset birlikte değişti. Bu not bisiklet bakım aralıklarını ve kendi yapabildiğim işleri tutuyor. Bisiklet 2023 model, 9 vitesli, disk frenli.\n\n## Haftalık bakım\n\nHaftalık bakım on dakika sürüyor. Lastik havası, fren kolu boşluğu ve zincirin durumu kontrol ediliyor. Lastik havasını önde 3.2 bar, arkada 3.6 bar tutuyorum. Yağmurda kullanılan bisikletin zinciri aynı akşam kurulanmalı. Bisikleti basınçlı suyla yıkamak rulmanlara zarar veriyor, kova ve sünger yeterli.\n\n## Zincir ve vites\n\nZincir bakımı bisikletin en ucuz ve en etkili bakımı. Zinciri 200 km'de bir silip kuru yağ sürüyorum, fazla yağı mutlaka alıyorum. Zincir uzamasını ölçen aletle ayda bir bakıyorum. Zincir geç değişirse kaset de aşınıyor ve masraf dört katına çıkıyor. Ölçü aleti 0.5'i gösterdiği anda yenisini takıyorum, 0.75'i beklemek kasete mal oldu. Vites atlıyorsa önce tel gerginliğine, sonra vites kulağının eğriliğine bakmak gerekiyor.\n\n| Parça | Aralık | Kim yapıyor |\n|---|---|---|\n| Zincir yağı | 200 km | Ben |\n| Fren balatası | 1.500 km | Ben |\n| Göbek yağı | Yılda bir | Usta |\n| Fren hidroliği | İki yılda bir | Usta |\n\n## Fren\n\nDisk fren ses yapıyorsa balata yağlanmış olabilir. Diske çıplak elle dokunmak bile fren sesine yol açıyor. Balata kalınlığı 1 mm'nin altına inince değiştiriyorum. Yeni balatayı alıştırmak için 20 kez orta sertlikte yavaşlamak lazım.\n\n## Yanımda taşıdıklarım\n\n- Yedek iç lastik, iki levye ve küçük pompa.\n- 4, 5 ve 6 mm alyan anahtar.\n- Zincir için hızlı bağlantı halkası.\n- Bisiklet ışıklarının şarj kablosu, vb. küçük parçalar.\n"
+  },
+  {
+   "path": "Bilgi/Kavramlar/kart-oyunu-denge-kararlari.md",
+   "title": "Kart oyunu denge kararları",
+   "split": "holdout",
+   "body": "# Kart oyunu denge kararları\n\nİki kişilik kart oyununda denge ayarı, kuralları yazmaktan uzun sürdü. Bu not denge için yapılan değişiklikleri ve hangi kartın neden değiştiğini tutuyor. Oyunda 96 kart ve dört deste var. Denge ölçüsü olarak destelerin kazanma oranı kullanılıyor; %45 ile %55 arası dengeli sayılıyor.\n\n## Deste dengesi\n\nDeste dengesini 1.200 benzetim oyunuyla ölçtüm. Ateş destesi %61 kazanıyordu, su destesi %39'da kalmıştı. Ateş kartlarının hasarını düşürmek dengeyi beklediğimden fazla bozdu, deste bu kez %42'ye indi. Kart hasarı yerine kart bedelini değiştirmek daha yumuşak bir ayar oldu. Deste dengesi şimdi dört destede de %47-53 arasında.\n\n## Başlangıç eli\n\nOyuna başlayan taraf belirgin biçimde avantajlıydı ve oyunların %58'ini alıyordu. Başlangıç elini beş karttan dört karta indirmek dengeyi biraz düzeltti ama kötü el şikâyeti arttı. El değiştirme hakkını bire çıkarmak kötü eli azalttı. Bir altın verme denemesi de yeterli olmadı. Son çözümde ikinci oynayan ilk turunda fazladan bir kart çekiyor ve can puanına 22 ile başlıyor. Bu ayardan sonra başlayan tarafın oranı %51.5 oldu.\n\n## Sorunlu kartlar\n\nKart şikâyetlerinin yarısı üç karttan geliyordu. \"Gelgit\" kartı rakibin bütün kartlarını ele döndürüyordu ve oyunu sıkıcı uzatıyordu. \"Kıvılcım\" kartı üst üste oynanınca üçüncü turda oyun bitiyordu; artık turda bir kez oynanabiliyor. \"Ayna\" kartı ise kopyaladığı kartın bedelini ödemiyordu. Kartı yasaklamak yerine metnini değiştirmek oyuncuların hoşuna gitti. \"Gelgit\" yalnızca bedeli 3 ve altındakileri etkileyecek şekilde daraltıldı. Kart metinleri 120 karakteri geçmiyor.\n\n## Oyun süresi\n\nHedef süre 15 dakika, ortalama 17.4 dakika çıkıyor. Onuncu turdan sonra her iki oyuncu tur başında 1 hasar alıyor. Acemi oyuncularda oyun 25 dakikayı buluyor, bu kabul edilebilir.\n\n## Sonraki denemeler\n\n- Beşinci deste için denge ölçümü en az 2.000 oyun olacak.\n- Kart bedelleri `kartlar.csv` dosyasında, sürüm 0.9.3.\n- Benzetimdeki yapay oyuncu blöf yapmıyor, sonuçlar buna göre okunmalı.\n"
+  },
+  {
+   "path": "Bilgi/Kavramlar/podcast-kayit-ve-ses-duzeni.md",
+   "title": "Podcast kayıt ve ses düzeni",
+   "split": "holdout",
+   "body": "# Podcast kayıt ve ses düzeni\n\nPodcast'i iki haftada bir evde kaydediyorum. İlk bölümlerin sesi yankılıydı ve ses temizlemek kayıttan uzun sürüyordu. Bu not kayıt odasını, mikrofon düzenini ve ses işleme zincirini tutuyor. Podcast bölümleri 35-45 dakika.\n\n## Kayıt odası\n\nSes kaydı için evin en iyi yeri giysi dolabının olduğu oda çıktı. Odadaki halı ve kalın perde yankıyı belirgin azaltıyor. Köşelere köpük yapıştırmak kayıt sesini değiştirmedi, param boşa gitti. Kayıt sırasında buzdolabını kapatmak gerekmiyor ama klima ve bilgisayar fanı kayda giriyor. Bilgisayarı kapının dışına alıp kabloyu altından geçirmek dip gürültüsünü 9 dB azalttı. Kayıttan önce 20 saniye oda sesi almak temizlikte işe yarıyor.\n\n## Mikrofon\n\nDinamik mikrofon, oda sesini yoğunlaştırıcı mikrofondan daha az alıyor. Mikrofonla ağız arasında dört parmak mesafe olmalı. Mikrofonu ağzın tam karşısına değil 30 derece yana koymak patlayan P seslerini kesiyor. Ses seviyesi konuşurken -12 dB civarında, gülünce -6 dB'yi geçmemeli. Konuğun mikrofonu yoksa telefon kulaklığı dizüstü bilgisayarın mikrofonundan iyi sonuç veriyor.\n\n## Uzaktan konuk\n\nKonukla görüntülü görüşüyoruz ama ses kaydını iki taraf kendi bilgisayarında yapıyor. Kayıtlar 48 kHz, WAV biçiminde. Konuğun kaydı genelde aynı akşam geliyor. Kaymayı önlemek için ikimiz de başta üçe kadar sayıp el çırpıyoruz, kurguda tepe noktalarını üst üste getiriyorum. Yine de bir saatlik kayıtta 0.3 saniyelik kayma olabiliyor, ortadan bölüp düzeltiyorum.\n\n## Ses işleme\n\n- Gürültü azaltma: en fazla 10 dB, fazlası sesi su altında gibi yapıyor.\n- Alçak kesme: 80 Hz.\n- Sıkıştırıcı: oran 3:1, eşik -18 dB.\n- Son ses yüksekliği: -16 LUFS, tepe -1.5 dB.\n- Çıktı: MP3, 128 kbps, tek kanal.\n\n## Yayın\n\nBölüm salı sabahı 07.00'de yayınlanıyor. Bölüm notları ve bağlantılar bir gün önceden hazır oluyor. Ses dosyasının adı `bolum-034.mp3` biçiminde.\n"
+  },
+  {
+   "path": "Bilgi/Kavramlar/ev-sunucusu-yedekleme.md",
+   "title": "Ev sunucusu ve yedekleme",
+   "split": "holdout",
+   "body": "# Ev sunucusu ve yedekleme\n\nEvdeki küçük sunucu fotoğrafları, belgeleri ve proje arşivini tutuyor. Yedekleme düzenini geçen yıl bir disk bozulunca kurdum; o gün yedek olmadığı için iki aylık fotoğraf gitti. Bu not yedekleme planını, disk düzenini ve geri yükleme adımlarını anlatıyor. Yedek, geri yüklenebildiği sürece yedektir.\n\n## Disk düzeni\n\nSunucuda iki adet 4 TB disk var ve birbirinin aynası. Ayna disk yedek değildir, yanlışlıkla silinen dosya iki diskten de siliniyor. Sistem diski ayrı ve 256 GB. Disklerin sağlık raporu her pazartesi e-postayla geliyor. Disk sıcaklığı yazın 46 dereceye çıktı, dolabın kapısını aralık bırakınca 39'a indi.\n\n## Yedekleme planı\n\nYedekleme üç yere yapılıyor: harici disk, bulut ve uzaktaki bir disk. Yedekleme işi her gece çalışıyor ve yalnızca değişen dosyaları yedekliyor. Bulut yedeği şifreli gidiyor. Yedekleme bitince telefona bildirim düşüyor, bildirim gelmezse sabah bakıyorum.\n\n| Yedek | Sıklık | Saklama |\n|---|---|---|\n| Harici disk | Her gece 02.30 | 30 gün |\n| Bulut | Her gece 04.00 | 90 gün |\n| Yazlıktaki disk | Üç ayda bir, elle | Son iki kopya |\n| Ayar dosyaları | Her değişiklikte | Süresiz |\n\n## Sunucudaki hizmetler\n\nSunucuda dört hizmet çalışıyor: fotoğraf arşivi, dosya paylaşımı, not eşitleme ve ev içi reklam engelleyici. Sunucu işletim sistemi uzun destekli bir Linux sürümü ve güvenlik güncellemeleri kendiliğinden kuruluyor. Hizmetlerin hepsi kapsayıcı içinde, ayarları tek bir `compose.yml` dosyasında. Fotoğraf arşivi yüz tanıma yaparken işlemciyi iki gün boyunca doldurdu, sonra normale döndü. Sunucunun elektrik tüketimi boşta 14 W, yük altında 38 W ölçüldü.\n\nSunucuya evin dışından yalnızca VPN ile giriliyor, modemde açık bırakılan başka kapı yok. Sunucu kesintisiz güç kaynağına bağlı ve elektrik gidince yaklaşık 25 dakika dayanıyor. Güç kaynağının aküsü üç yılda bir değişiyor. Disk bozulursa aynı kapasitede yeni disk takılıyor ve ayna yaklaşık 7 saatte yeniden kuruluyor. Yeni diski iki farklı satıcıdan almak iyi fikir, çünkü aynı partiden çıkan diskler birbirine yakın zamanda bozulabiliyor.\n\n## Yedeklenmeyenler\n\nFilm arşivi yedeklenmiyor, yeniden bulunabilir. Önbellek klasörleri, sanal ortamlar ve `node_modules` yedek dışında. Yedek dışı liste `haric.txt` dosyasında. Bu liste sayesinde yedek boyutu 1.7 TB'tan 620 GB'a indi.\n\n## Geri yükleme\n\nGeri yükleme denemesini yılda iki kez yapıyorum, rastgele on dosya seçip özetini karşılaştırıyorum. İlk geri yükleme denemesinde yedeğin yarısının boş klasör olduğu ortaya çıktı, çünkü yedekleme kullanıcısının okuma izni yoktu. Tam geri yükleme harici diskten yaklaşık 5 saat sürüyor. Buluttan geri yükleme günler alıyor. Yedeğin parolası kâğıtta, evrak dosyasının içindeki kapalı zarfta; o kaybolursa buluttaki kopya açılamaz. Geri yüklemeden sonra ilk iş yeni bir yedek almak.\n"
+  },
+  {
+   "path": "Bilgi/Kavramlar/araba-bakim-ve-evrak.md",
+   "title": "Araba bakım ve evrak notları",
+   "split": "holdout",
+   "body": "# Araba bakım ve evrak notları\n\nAraba 2019 model, dizel ve şu an 118.000 km'de. Araba ile ilgili her şeyi tek notta topluyorum, çünkü bakım faturalarını hep kaybediyordum. Bu not araba bakımını, lastikleri, sigortayı ve muayeneyi kapsıyor.\n\n## Periyodik bakım\n\nAraba bakımı 15.000 km'de veya yılda bir yapılıyor, hangisi önce gelirse. Bakımda motor yağı, yağ filtresi, hava filtresi ve polen filtresi değişiyor. Arabanın motor yağı 5W-30 ve 4.3 litre alıyor. Son bakım yetkili serviste değil sanayideki özel serviste yapıldı, fiyatı yarı yarıya düştü. Bakım faturasını saklamak ikinci el satışta değer katıyor. Triger seti 150.000'e gelmeden yenilenmeli, koparsa motoru götürüyor. Bakımdan sonra yağ göstergesine bir hafta boyunca bakıyorum.\n\n## Lastikler\n\nKış lastiği kasım ortasında takılıyor, nisan başında çıkıyor. Lastik ölçüsü 205/55 R16. Lastik basıncı önde 2.3, arkada 2.1 bar; yük varsa arkaya 0.3 bar ekleniyor. Yazlık lastikler lastikçinin deposunda duruyor. Kış lastiklerinin diş derinliği geçen ölçümde 5 mm çıktı.\n\n## Sigorta ve kasko\n\nTrafik sigortası eylülde, kasko şubatta yenileniyor. Sigorta için yenilemeden üç hafta önce en az dört teklif topluyorum, sigorta teklifleri arasında %40 fark çıkabiliyor. Kasko teklifinde yetkili servis şartını kaldırmak fiyatı düşürüyor. Hasarsızlık indirimi kademesi 6. Küçük çizikte kaskoyu kullanmak indirimi bozduğu için mantıklı değil. Cam kırılması bunun dışında: yılda bir kez, kademe düşmeden değiştirilebiliyor. Sigorta poliçeleri `araba-police.pdf` adıyla arşivde.\n\n## Muayene\n\nMuayene iki yılda bir. Son muayenede arka fren balatası hafif kusur olarak yazıldı. Muayene randevusunu bir ay önce almak gerekiyor, ay sonları doluyor. Muayeneye giderken yanımda olması gerekenler:\n\n- Ruhsat ve kimlik.\n- Yangın tüpü; son kullanma tarihine bakılıyor.\n- Üçgen reflektör, ilk yardım çantası vb. donanım.\n- Egzoz ölçüm belgesi, muayene günü istasyonda da yapılabiliyor.\n"
+  },
+  {
+   "path": "Bilgi/Kavramlar/uyku-duzeni-denemeleri.md",
+   "title": "Uyku düzeni denemeleri",
+   "split": "holdout",
+   "body": "# Uyku düzeni denemeleri\n\nUyku düzenim yıllarca kötüydü; gece ikide yatıp sabah yorgun kalkıyordum. Üç ay boyunca uyku saatlerini yazıp tek tek değişiklik denedim. Bu not hangi uyku alışkanlığının işe yaradığını tutuyor. Ortalama uyku süresi 5.8 saatten 7.2 saate çıktı.\n\n## Uyku kaydı\n\nUyku kaydını saatle değil kâğıtla tuttum, çünkü saatin uyku puanı beni geriyordu. Her sabah yatış saatini, uyanma sayısını ve 1-5 arası uyku kalitesini yazdım. İlk iki hafta hiçbir şeyi değiştirmeden yalnızca uyku kaydı tutmak doğru başlangıç oldu. Kayıtlar `uyku.csv` dosyasında. Hafta sonu geç kalkmanın pazartesi uykusunu bozduğu kayıtta çok net görünüyor.\n\n## Kafein ve yemek\n\nKahveyi seviyorum ve bırakmak istemedim. Kafeinin uykuya etkisini anlamak için üç hafta boyunca son kahve saatini değiştirdim. Saat 17.00'de içilen kahve uykuya dalmayı geciktirmedi gibi geldi ama gece uyanma sayısı arttı. Uykudan önce ağır yemek de uykuyu bölüyor. Siyah çay da sayılıyor, onu unutuyordum. Deneme sonunda günün son fincanını öğleden sonra ikiye sabitledim, ondan sonrası kafeinsiz. Alkol uykuya daldırıyor ama uykunun ikinci yarısını mahvediyor.\n\n## Yatak odası\n\nUyku için oda sıcaklığı 18-19 derece iyi geliyor. Karartma perdesi yazın uykuyu yaklaşık 40 dakika uzattı. Telefon yatak odasında şarj edilmiyor, yerine 12 dolarlık basit bir çalar saat var. Gürültü için kulak tıkacı denedim, kulağımı ağrıttı. Beyaz gürültü kaydı ise işe yaradı.\n\n## Uykuya dalamayınca\n\nYatakta uyku beklemek uykusuzluğu büyütüyor. Yirmi dakika geçtiği hâlde gözüm kapanmadıysa kalkıp loş ışıkta kâğıt kitap okuyorum, esneme gelince dönüyorum. Aklıma iş gelirse başucundaki deftere yazıp bırakıyorum. Uyku ilacı kullanmadım; melatonini jet lag için iki kez denedim, 0.5 mg yetti.\n\n## Oturan düzen\n\n- Yatış 23.30, kalkış 07.00; hafta sonu en fazla bir saat oynuyor.\n- Uyandıktan sonra on dakika dışarıda gün ışığı.\n- Ekranlar 22.30'da kapanıyor.\n- Gündüz uykusu en fazla 20 dakika.\n"
+  },
+  {
+   "path": "Bilgi/Kavramlar/japonya-gezi-plani.md",
+   "title": "Japonya gezi planı ve dersler",
+   "split": "holdout",
+   "body": "# Japonya gezi planı ve dersler\n\nJaponya gezisini kasımda 12 gün yaptık: Tokyo, Kyoto, Osaka ve Hiroşima. Japonya gezi planını altı ay önceden yapmaya başladık. Bu not planı, ulaşımı, parayı ve bir dahaki Japonya gezisinde değiştireceklerimizi tutuyor.\n\n## Uçuş ve şehirler\n\nJaponya uçuşunu Tokyo'ya gidiş, Osaka'dan dönüş olarak almak bir günlük tren yolunu kurtardı. Tokyo'da beş gece, Kyoto'da dört gece, Osaka'da iki gece kaldık. Hiroşima günübirlik oldu ve yorucuydu. Tokyo için beş gün az geldi, Osaka için iki gün yeterliydi. Kasım sonunda Kyoto'da yaprak rengi en güzel dönemindeydi, kalabalık da öyle.\n\n## Trenler\n\nJaponya'da trenler dakik ve şehirler arası tren biletleri pahalı. Ülke çapındaki tren kartı zamdan sonra bizim rotada kendini çıkarmadı, biletleri tek tek almak 60 dolar ucuza geldi. Trende büyük bavul için yer ayırtmak gerekiyor. Şehir içi trenlerde telefondaki temassız kart en rahatı. Tokyo'da son tren gece yarısı civarında, kaçırırsan taksi çok pahalı. Bavulları Tokyo'dan Kyoto'daki otele kargoyla yolladık, ertesi gün varmıştı ve trende elimiz boştu. Tren istasyonlarında çıkış numarasına bakmadan yürümek yarım saat kaybettiriyor.\n\n## Para\n\nJaponya'da nakit hâlâ lazım; küçük lokantalar ve tapınaklar kart almıyor. Parayı havalimanında değil marketlerdeki bankamatikten çektik, komisyon daha düşüktü. Günlük kişi başı yemek parası 35 dolar tuttu. Vergi iadesi için pasaport yanında olmalı, yoksa mağaza işlem yapmıyor.\n\n## İnternet ve uygulamalar\n\nTelefona gelmeden önce eSIM kurduk, 10 GB yetti. Çeviri uygulamasının kamera özelliği menülerde çok işe yaradı. Harita uygulaması trenlerin peronunu bile gösteriyor.\n\n## Bir dahaki sefere\n\n- Kyoto'da tapınaklara sabah 07.00'den önce gidilecek.\n- Dijital sanat müzesinin biletleri bir ay önceden tükeniyor, uçuşla aynı gün alınacak.\n- Hiroşima için bir gece konaklama konacak.\n- Yürüyüş ayakkabısı yeni olmayacak, günde 22.000 adım attık.\n- Dönüş bavulunda en az 5 kg boş yer bırakılacak.\n"
+  },
+  {
+   "path": "Bilgi/Kavramlar/unity-basarim-notlari.md",
+   "title": "Unity başarım notları",
+   "split": "holdout",
+   "body": "# Unity başarım notları\n\nMobil bulmaca oyununda kare hızı orta seviye telefonda 34'e düşüyordu, hedef 60. Bu not Unity'de başarımı ölçme sırasını ve en çok kazandıran değişiklikleri tutuyor. Başarım sorununu tahminle aramak iki günümü yedi; önce profil çıkarmak gerekiyor. Unity sürümü 6000.0.28f1.\n\n## Ölçme\n\nBaşarımı düzenleyicide değil gerçek telefonda ölçmek şart. Unity profil aracını geliştirme derlemesine bağlayınca hangi karede ne kadar zaman gittiği görünüyor. Kare süresi hedefi 16.6 ms. Başarım ölçümünü telefon ısındıktan sonra yapmak gerekiyor, ilk iki dakikadaki kare hızı yanıltıyor. Unity'nin bellek profil aracı da dokuların 380 MB tuttuğunu gösterdi.\n\n## Çizim çağrıları\n\nÇizim çağrısı sayısı 420 idi, 95'e indi. En büyük kazanç arayüz görsellerini tek atlasa toplamaktan geldi. Saydam nesneler üst üste binince çizim maliyeti katlanıyor. Gölgeler kapatıldı, yerine zemine bulanık bir görsel kondu. Hareketli sayaçları ayrı bir Canvas'a ayırınca bütün arayüzün her karede yeniden kurulması bitti ve 4 ms kazandık. Çizim çağrılarını kare hata ayıklayıcısında tek tek izlemek öğretici oldu.\n\n## Bellek ve çöp toplama\n\nUnity'de çöp toplama takılması oyunda belli aralıklarla hissediliyordu. Patlama efektleri nesne havuzundan geliyor, havuz boyutu 40. `Update` içinde metin birleştirmek her karede çöp üretiyordu. LINQ kullanımını oyun döngüsünden çıkardım. Çöp toplama artımlı kipe alındı.\n\n```csharp\nvoid Awake() {\n    QualitySettings.vSyncCount = 0;\n    Application.targetFrameRate = 60;\n    havuz = new ObjectPool<Efekt>(Olustur, defaultCapacity: 40);\n}\n```\n\n## Derleme boyutu\n\nAndroid derlemesi 148 MB'tan 71 MB'a indi. Dokular ASTC 6x6 ile sıkıştırıldı. Ses dosyaları Vorbis, kalite %55. Kullanılmayan paketler `manifest.json` içinden çıkarıldı. Unity açılış sahnesinde yalnızca logo ve yükleme çubuğu var, ilk açılış 2.9 saniye.\n"
+  },
+  {
+   "path": "Bilgi/Kavramlar/magaza-odeme-akisi.md",
+   "title": "Mağaza ödeme akışı kararları",
+   "split": "holdout",
+   "body": "# Mağaza ödeme akışı kararları\n\nKüçük el yapımı ürün mağazasının ödeme akışı bu notta. Ödeme sayfasında müşterilerin %68'i sepeti bırakıyordu; hedef bunu %50'nin altına indirmekti. Ödeme akışı baştan tasarlandı ve ödeme adımı dörtten ikiye indi. Şu an sepeti bırakma oranı %47.\n\n## Ödeme sayfası\n\nÖdeme sayfası tek sütun ve telefonda tek elle kullanılabiliyor. Üye olmadan ödeme yapmak mümkün; üyelik teklifi ödeme bittikten sonra çıkıyor. Kargo ücreti ödeme sayfasından önce, sepette gösteriliyor. Ödeme düğmesinde toplam tutar yazıyor. İndirim kodu kutusu kapalı bir bağlantının altına alındı, çünkü boş kutuyu gören müşteri kod aramaya gidip dönmüyordu.\n\n## Ödeme sağlayıcısı\n\nKart bilgisi hiçbir zaman bizim sunucuya gelmiyor, ödeme sağlayıcısının formu kullanılıyor. Ödeme sağlayıcısının komisyonu %2.9. Ödeme sonucu hem tarayıcı dönüşüyle hem de sunucuya gelen bildirimle öğreniliyor. Tarayıcı dönüşüne güvenmek yanlış, müşteri ödeme sonrası sekmeyi kapatabiliyor. Ödeme bildirimi bazen iki kez geliyor. Aynı işlem numarası ikinci kez görülürse sipariş açılmıyor, yalnızca 200 dönülüyor. Bildirimin imzası doğrulanmadan hiçbir kayıt değişmiyor.\n\n## Stok\n\nStok, sepete ekleyince değil ödeme başlayınca ayrılıyor. Ödeme yarım kalırsa ayrılan stok geri dönüyor. Tek kalan üründe iki müşteri aynı anda ödeme yaparsa ikincisi hata görüyor. İlk sürümde stok hiç geri dönmüyordu ve ürünler yok satmış görünüyordu. Ayırma süresi 12 dakika; dolunca zamanlanmış iş ürünü yeniden satışa açıyor. Stok sayısı üçün altına inince bana e-posta geliyor.\n\n## İade\n\nİade talebi teslimattan sonra 14 gün içinde açılabiliyor. İade parası ürün elime ulaşınca aynı karta gönderiliyor ve bankaya göre 3-10 iş günü sürüyor. Kişiye özel yazılı ürünlerde iade yok, bu bilgi ürün sayfasında kalın yazıyor.\n\n## Kargo ve bildirimler\n\nÖdeme tamamlanınca müşteriye tek bir e-posta gidiyor; içinde sipariş özeti, teslimat adresi ve tahmini kargo günü var. Eskiden ödeme, hazırlık ve paketleme için ayrı ayrı e-posta gidiyordu ve müşteriler bunları istenmeyen ileti sanıyordu. Kargo takip bağlantısı paket verildiğinde ikinci bir e-postayla gönderiliyor. Siparişler salı ve cuma günleri kargoya veriliyor. 750 TL üstü siparişte kargo ücretsiz, altında 65 TL.\n\nÖdeme sonrası gelen soruların çoğu adres değişikliğiydi. Müşteri sipariş sayfasından adresini paket hazırlanana kadar kendisi değiştirebiliyor. Hediye paketi seçeneği ödeme sayfasında değil, ürün sayfasında duruyor. Fatura ödeme günü PDF olarak üretiliyor ve sipariş sayfasından indirilebiliyor. Kargoda kırılan ürün için fotoğraf yeterli, ürünü geri istemeden yenisini yolluyorum; geçen yıl 640 siparişte bu yalnızca 7 kez oldu.\n\n## Ölçüm\n\n- Ödeme başlatma, ödeme bitirme ve hata olayları kaydediliyor.\n- Haftalık özet `odeme-ozet.csv` dosyasına yazılıyor.\n- Hata oranı %3'ü geçerse uyarı geliyor.\n"
+  },
+  {
+   "path": "Bilgi/Kavramlar/balkon-bahcesi-notlari.md",
+   "title": "Balkon bahçesi notları",
+   "split": "holdout",
+   "body": "# Balkon bahçesi notları\n\nBalkon güneybatıya bakıyor ve yazın altı saat güneş alıyor. Balkonda üç yıldır domates, biber, fesleğen ve nane yetiştiriyorum. Bu not balkon bitkilerinin ekim takvimini, sulamayı ve zararlılarla uğraşmayı tutuyor. Balkonun taşıma sınırı yüzünden büyük saksı sayısı altıyı geçmiyor.\n\n## Saksı ve toprak\n\nDomates için en az 25 litrelik saksı gerekiyor, küçük saksıda domates çiçek döküyor. Saksı toprağına %30 perlit karıştırmak toprağın taşlaşmasını önledi. Saksı altlığında su bırakmak kökü çürütüyor. Toprak her yıl yenilenmiyor; üstten 10 cm alınıp kompost ekleniyor. Fesleğen ile domates aynı saksıda iyi anlaşıyor, nane ise mutlaka tek başına saksıda olmalı.\n\n## Sulama\n\nSulama yazın her gün, ilkbaharda üç günde bir. Sulamayı sabah erken yapıyorum, akşam sulaması yapraklarda mantar yaptı. Parmağı toprağa iki boğum batırıp nemi yoklamak sulama saatinden daha güvenilir. Damla sulama hortumunun saati pille çalışıyor ve yaz başında değişiyor. Domatese düzensiz sulama yapınca meyve çatlıyor. Tatilde komşuya anahtar vermek yerine 20 litrelik bidona bağlı pamuk fitiller kullandım, dokuz gün idare etti. Sulama suyunu bir gece dinlendirmek fesleğene iyi geldi.\n\n## Zararlılar\n\nBalkondaki en sık zararlı yaprak biti. Yaprak bitine karşı önce suyla yıkamak, sonra sabunlu su sıkmak yetiyor. Sabunlu suyu güneşte sıkmak yaprağı yakıyor, akşamüstü sıkıyorum. Kırmızı örümcek sıcak ve kuru havada çıkıyor; yaprak altını nemlendirmek yayılmayı yavaşlatıyor. Beyaz sineğe karşı sarı yapışkan kart astım.\n\n## Ekim takvimi\n\n| Bitki | Tohum | Balkona çıkış | Hasat |\n|---|---|---|---|\n| Domates | Şubat sonu | Nisan sonu | Temmuz |\n| Biber | Ocak sonu | Mayıs ortası | Ağustos |\n| Fesleğen | Mart | Mayıs başı | Haziran |\n| Roka | Eylül | Doğrudan saksıya | Ekim |\n\n## Kış\n\nKışın balkonda yalnızca nane, maydanoz ve roka kalıyor. Saksıların altına strafor koymak kökleri dondan koruyor. Boş saksılar 1/10 sirkeli suyla yıkanıp kaldırılıyor.\n"
+  },
+  {
+   "path": "Bilgi/Kavramlar/docker-imaj-kucultme.md",
+   "title": "Docker imaj küçültme dersleri",
+   "split": "holdout",
+   "body": "# Docker imaj küçültme dersleri\n\nWeb API projesinin Docker imajı 1.9 GB idi ve her dağıtım altı dakika sürüyordu. Docker imajını küçültmek için bir gün ayırdım, imaj 164 MB'a indi. Bu not Docker imajlarında işe yarayan adımları ve yaptığım hataları tutuyor. Docker sürümü 27.3.1.\n\n## Çok aşamalı derleme\n\nDocker imajını derleme ve çalışma aşamalarına ayırmak tek başına 1.2 GB kazandırdı. Derleme araçları son imaja hiç girmiyor. Son aşamada yalnızca derlenmiş paketler ve uygulama klasörü kopyalanıyor. Temel imaj olarak `slim` kullanılıyor; Alpine denendi ama bazı Python paketleri baştan derlendiği için imaj derleme süresi 14 dakikaya çıktı.\n\n## Katman sırası\n\nDocker katmanları yukarıdan aşağıya önbelleğe alıyor ve değişen katmandan sonrası yeniden derleniyor. Bağımlılık dosyasını koddan önce kopyalamak imaj derlemesini 4 dakikadan 25 saniyeye indirdi. Her `RUN` satırı yeni bir katman açıyor; dosyayı sonraki katmanda silmek imajı küçültmüyor. Bu yüzden indirme ve silme aynı satırda olmalı. `.dockerignore` dosyası olmayınca `.git` klasörü de imaja giriyordu.\n\n```dockerfile\nFROM python:3.12-slim AS derleme\nCOPY pyproject.toml uv.lock ./\nRUN pip wheel --no-cache-dir -w /paket .\n```\n\n## Güvenlik\n\nDocker imajı kök kullanıcıyla çalışmıyor, 10001 numaralı kullanıcı açıldı. İmaj taraması haftada bir çalışıyor. Docker imajına ortam değişkeniyle bile gizli bilgi gömülmüyor. Etiket olarak `latest` kullanılmıyor, işleme özeti kullanılıyor.\n\n## Çalıştırma sorunları\n\nDocker kapsayıcısı durdurulurken 10 saniye bekleyip zorla kapanıyordu ve yarım kalan istekler kesiliyordu. İlk önce Docker'ın bekleme süresini 30 saniyeye çıkardım, yalnızca daha yavaş kapandı. Sağlık denetimi `/saglik` adresine 30 saniyede bir bakıyor. Günlükler standart çıktıya yazılıyor. Asıl suçlu, başlatma komutunun kabuk biçiminde yazılmasıydı; köşeli parantezli biçime geçince SIGTERM uygulamaya ulaştı. Bellek sınırı 512 MB, aşılırsa kapsayıcı yeniden başlıyor.\n"
+  },
+  {
+   "path": "Bilgi/Kavramlar/altyazi-uretme-akisi.md",
+   "title": "Altyazı üretme akışı",
+   "split": "holdout",
+   "body": "# Altyazı üretme akışı\n\nVideolara altyazı eklemek elle iki saat sürüyordu, şimdi 25 dakika. Altyazı üretimi bilgisayarda çalışan konuşma tanıma modeliyle yapılıyor. Bu not altyazı üretme komutlarını, altyazı düzeltme sırasını ve biçim kurallarını tutuyor. Altyazı hem erişilebilirlik hem arama için değerli.\n\n## Model seçimi\n\nAltyazı için dört model boyutu denedim. Küçük model hızlıydı ama Türkçe eklerde çok hata yaptı. Büyük model 10 dakikalık videoyu 3 dakikada çözüyor ve 6.2 GB ekran kartı belleği istiyor. Kelime hata oranı küçük modelde %19, büyük modelde %6 çıktı. Bulut hizmeti daha doğruydu ama ham sesi dışarı göndermek istemedim.\n\n## Altyazı biçimi\n\nAltyazı satırı en fazla 42 karakter, altyazı kutusu en fazla iki satır. Bir altyazı ekranda en az 1.2 saniye, en çok 6 saniye kalıyor. Altyazı cümle ortasında bölünecekse bağlaçtan önce bölünüyor. Dosya biçimi SRT, kodlama UTF-8. Dikey videolarda altyazı ekranın alt kenarından %20 yukarıda duruyor, çünkü uygulama düğmeleri altta.\n\n## Düzeltme\n\nAltyazı metnini önce videoyu izlemeden okuyup açık hataları düzeltiyorum. Sonra altyazıyı videoyla birlikte 1.25 hızda izliyorum. Zaman kayması varsa bütün altyazıyı tek komutla kaydırmak mümkün. Sayılar rakamla yazılıyor. Model sessiz yerlerde olmayan cümleler uyduruyor, özellikle müzikli girişte. Program adları ile İngilizce terimler sürekli yanlış çıkıyordu; bunları `sozluk.txt` içine yazıp modele ön metin olarak verince hataların çoğu kayboldu. Altyazı düzeltme süresi böylece yarıya indi.\n\n## Çeviri\n\nİngilizce altyazı Türkçe altyazıdan çevriliyor. Çevrilen altyazı genelde daha kısa olduğu için zamanlama değişmiyor. Deyimleri elle kontrol etmek gerekiyor. Altyazı dosyaları `video-adı.tr.srt` ve `video-adı.en.srt` biçiminde adlandırılıyor.\n"
+  },
+  {
+   "path": "Bilgi/Kavramlar/ev-tasinma-kontrol-listesi.md",
+   "title": "Ev taşınma kontrol listesi",
+   "split": "holdout",
+   "body": "# Ev taşınma kontrol listesi\n\nSon taşınma iki yıl önceydi ve taşınma günü yarısı unutulmuş bir listeyle geçti. Bu not bir sonraki taşınma için hazırlandı. Taşınma 2+1 evden 3+1 eve oldu, toplam 74 koli çıktı. Taşınma masrafı beklenenin %30 üstünde kaldı, çünkü asansör kirası hesapta yoktu.\n\n## Taşınmadan altı hafta önce\n\nNakliye şirketinden en az üç teklif almak gerekiyor, teklif için eve gelip eşyayı görmeleri şart. Telefonla verilen nakliye teklifi taşınma günü değişti. Nakliye sözleşmesinde sigorta tutarı yazmalı. Taşınma günü olarak hafta içi seçmek %20 ucuz. Kullanılmayan eşyayı taşınmadan önce dağıtmak koli sayısını azaltıyor.\n\n## Kolileme\n\nKoliler oda adı ve numarayla işaretlendi. Kitap kolisi küçük olmalı, büyük koliye kitap koyunca koli yırtıldı. Mutfak kolisinde tabaklar dik duruyor. Koli içeriğini `koliler.xlsx` dosyasına yazmak taşınma sonrası aramayı bitirdi. Televizyonun kendi kutusunu saklamak iyi olurmuş. Çarşaf, şarj aleti, ilaç, tornavida ve çaydanlık ayrı bir valizde benimle geldi, ilk gece başka hiçbir şeyi açmadık. Kolilerin %80'i ilk hafta açıldı, kalanı aylarca bekledi.\n\n## Abonelik ve adres\n\nElektrik, su ve doğal gaz aboneliği için yeni evin tesisat numaraları lazım. Doğal gaz açılışı randevulu, taşınma gününden en az beş gün önce alınmalı. İnternet nakli 9 gün sürdü. Adres değişikliğini 20 iş günü içinde bildirmek gerekiyor.\n\n- Eski evin sayaçlarının fotoğrafı çekilecek.\n- Bankalar, sigorta, araç ruhsatı vb. adresler güncellenecek.\n- Posta yönlendirmesi üç ay açık kalacak.\n\n## Taşınma günü\n\nTaşınma ekibi 08.30'da geldi ve iş 7.5 saat sürdü. Boş evin fotoğraflarını çekmek depozito için gerekli. Asansörü bir gün önceden yönetimden ayırtmak lazım. Yeni evde büyük eşyanın yeri önceden bantla işaretlenince ekip soru sormadı. Kilit göbeğini taşınma günü değiştirdim.\n"
+  },
+  {
+   "path": "Bilgi/Kavramlar/alerji-ve-bahar-duzeni.md",
+   "title": "Alerji ve bahar düzeni",
+   "split": "holdout",
+   "body": "# Alerji ve bahar düzeni\n\nPolen alerjisi her yıl mart sonunda başlıyor ve haziran ortasına kadar sürüyor. Alerji testinde çayır poleni ve ev tozu akarı çıktı. Bu not alerji belirtilerini, ilaç düzenini ve evde yapılan değişiklikleri tutuyor. İlaç kararları doktorun, burada yalnızca kendi kaydım var.\n\n## Alerji belirtileri\n\nAlerji belirtileri burun akıntısı, göz kaşıntısı ve sabah hapşırığı. Alerji rüzgârlı ve kuru günlerde artıyor, yağmurdan sonra azalıyor. Alerji belirtilerini 0-10 arası puanlayıp takvime yazıyorum. Geçen bahar alerji puanı ortalaması 6.4 iken bu bahar 3.1 oldu. Nefes darlığı hiç olmadı, olursa beklemeden hastaneye gitmem söylendi.\n\n## İlaç düzeni\n\nAlerji ilacını belirtiler başlayınca değil, mevsimden iki hafta önce başlatmak en büyük farkı yarattı. Alerji hapını akşam alıyorum, sabah alınca öğlene kadar uyku yapıyordu. Burun spreyinin etkisi hemen değil, düzenli kullanımda beş günde oturuyor. Göz damlası buzdolabında durunca daha çok rahatlatıyor. Alerji aşısı konuşuldu, üç yıl sürdüğü için şimdilik ertelendi. Bir de spreyi burnun ortasındaki duvara değil, ters elle dışa doğru sıkmam gerekiyormuş; öyle yapınca kanama kesildi. Alerji ilacı bitmeden bir hafta önce yenisi alınıyor.\n\n## Evdeki değişiklikler\n\nYatak odasına HEPA filtreli hava temizleyici koydum, filtre 8 ayda bir değişiyor. Çarşaflar haftada bir 60 derecede yıkanıyor. Polen yoğun günlerde pencere yalnızca gece geç saatte açılıyor. Çamaşırı bahar boyunca dışarıda kurutmuyorum. Eve gelince kıyafet değiştirip duş almak gece alerjisini azalttı.\n\n## Dışarıda\n\n- Güneş gözlüğü göz kaşıntısını yarı yarıya azaltıyor.\n- Koşuyu yağmur sonrasına veya akşama almak iyi geliyor.\n- Arabada iç hava dolaşımı açık, polen filtresi yılda bir değişiyor.\n- Polen tahminine sabah bakılıyor; yüksekse maske takılıyor.\n"
+  }
+ ],
+ "cases": [
+  {
+   "id": "u01",
+   "split": "dev",
+   "question": "Ada oyununda yakınımda düşman varken otomatik kayıt nasıl davranıyordu?",
+   "target": "Bilgi/Kavramlar/ada-oyunu-kayit-sistemi.md",
+   "answer": "Düşman 15 metreden yakındaysa yazma işlemi erteleniyor ve tehlike geçince kendiliğinden yapılıyor."
+  },
+  {
+   "id": "u02",
+   "split": "dev",
+   "question": "Oyuncunun kayıt dosyası bozuk çıkarsa oyun açılışta ne yapıyor?",
+   "target": "Bilgi/Kavramlar/ada-oyunu-kayit-sistemi.md",
+   "answer": "Oyun açılırken özet değeri tutmayan dosyayı görürse son üç yedekten en yenisini sessizce yükleyip oyuncuya kaç dakika kaybettiğini söylüyor."
+  },
+  {
+   "id": "u03",
+   "split": "dev",
+   "question": "Kurguda ben konuşurken müziğin sesini kaç desibele kısıyordum?",
+   "target": "Bilgi/Kavramlar/video-kurgu-ve-disa-aktarma.md",
+   "answer": "Müzik seviyesini konuşmanın altında tutmak gerekiyor; konuşma sırasında arka plan parçasını -24 dB civarına çekiyorum, boşluklarda -14 dB'ye kadar çıkabiliyor."
+  },
+  {
+   "id": "u04",
+   "split": "dev",
+   "question": "Telefona uygun dik çekimleri hangi ayarlarla dışa aktarıyorum?",
+   "target": "Bilgi/Kavramlar/video-kurgu-ve-disa-aktarma.md",
+   "answer": "| Dikey kısa video | 1080x1920 | 12 Mbps | H.264 |"
+  },
+  {
+   "id": "u05",
+   "split": "dev",
+   "question": "Evde tesisattan su eksilmesinin sebebi neymiş, neresi kaçırıyordu?",
+   "target": "Bilgi/Kavramlar/kombi-ve-isitma-notlari.md",
+   "answer": "İki yıl önce böyle olmuştu ve suyu kaçıran yer banyodaki havlupanın alt rakoruydu, conta değişince düzeldi."
+  },
+  {
+   "id": "u06",
+   "split": "dev",
+   "question": "Günaydın, kahvemi aldım; kombideki anot çubuğunu bir daha ne zaman yeniletmeliyim?",
+   "target": "Bilgi/Kavramlar/kombi-ve-isitma-notlari.md",
+   "answer": "- Magnezyum anot: üç yılda bir, sıradaki değişim 2028 sonbaharında."
+  },
+  {
+   "id": "u07",
+   "split": "dev",
+   "question": "Ağ diskinde duran veritabanı için WAL yerine neyi seçmiştim?",
+   "target": "Bilgi/Kavramlar/sqlite-kilitlenme-dersleri.md",
+   "answer": "Ayrıca bu kip ağ paylaşımındaki klasörlerde güvenilir değil, NAS üstündeki dosyayı DELETE günlük kipinde bıraktım."
+  },
+  {
+   "id": "u08",
+   "split": "dev",
+   "question": "Kod örneğinde kilit açılana kadar en fazla kaç milisaniye bekletiyorduk?",
+   "target": "Bilgi/Kavramlar/sqlite-kilitlenme-dersleri.md",
+   "answer": "db.execute(\"PRAGMA busy_timeout=4000\")"
+  },
+  {
+   "id": "u09",
+   "split": "dev",
+   "question": "Belim için hangi hareketlerden uzak durmam gerekiyordu?",
+   "target": "Bilgi/Kavramlar/bel-agrisi-ve-masa-duzeni.md",
+   "answer": "Mekik ve öne eğilerek ayak ucuna dokunma bana yasak, ikisinden sonra da iki gün boyunca doğrulamadım."
+  },
+  {
+   "id": "u10",
+   "split": "dev",
+   "question": "Bel ağrım tuttuğunda nasıl uyursam sabah daha rahat kalkıyorum?",
+   "target": "Bilgi/Kavramlar/bel-agrisi-ve-masa-duzeni.md",
+   "answer": "Geceleri yan yatıp dizlerin arasına ince bir yastık koymak sabah tutukluğunu neredeyse bitiriyor."
+  },
+  {
+   "id": "u11",
+   "split": "dev",
+   "question": "Kapadokya'ya tekrar gidersek otel için hangi köyü düşünüyordum?",
+   "target": "Bilgi/Kavramlar/kapadokya-gezi-notlari.md",
+   "answer": "Bir dahaki sefere Uçhisar'da kalmak daha mantıklı, hem sessiz hem de otopark derdi yok."
+  },
+  {
+   "id": "u12",
+   "split": "dev",
+   "question": "Balona binerken en çok nerede üşümüştük, kalın giyinmek gerekiyor mu?",
+   "target": "Bilgi/Kavramlar/kapadokya-gezi-notlari.md",
+   "answer": "Yukarısı sanıldığı kadar soğuk değil; asıl üşüten, kalkıştan önce tarlada geçen kırk dakikalık bekleyiş."
+  },
+  {
+   "id": "u13",
+   "split": "dev",
+   "question": "Web sitelerimin domain ve hosting parası hangi ayda çıkıyor?",
+   "target": "Bilgi/Kavramlar/aylik-butce-duzeni.md",
+   "answer": "| Alan adı ve barındırma | Haziran | 2.640 |"
+  },
+  {
+   "id": "u14",
+   "split": "dev",
+   "question": "Kenardaki acil durum birikimini hangi hâllerde harcamama izin var?",
+   "target": "Bilgi/Kavramlar/aylik-butce-duzeni.md",
+   "answer": "Oradan ancak iş kaybı, sağlık sorunu ya da evde yaşamayı engelleyen bir arıza için çekim yapılabilir."
+  },
+  {
+   "id": "u15",
+   "split": "dev",
+   "question": "Sunucuyu başlatan komutta belleği ve çöp toplayıcıyı nasıl vermiştim?",
+   "target": "Bilgi/Kavramlar/minecraft-sunucu-isletme.md",
+   "answer": "java -Xms8G -Xmx8G -XX:+UseG1GC -jar paper.jar --nogui"
+  },
+  {
+   "id": "u16",
+   "split": "dev",
+   "question": "Uzun süre oyuna girmeyen birinin arazisine sunucuda ne oluyor?",
+   "target": "Bilgi/Kavramlar/minecraft-sunucu-isletme.md",
+   "answer": "Arazi koruma eklentisinde 30 gün giriş yapmayan oyuncunun bölgesi serbest kalıyor, sandıkları ise belediye deposuna taşınıyor."
+  },
+  {
+   "id": "u17",
+   "split": "dev",
+   "question": "Blogu taşırken besleme adresini neden değiştirmemiştim?",
+   "target": "Bilgi/Kavramlar/blog-tasima-kararlari.md",
+   "answer": "RSS adresini bilerek aynı bıraktım, çünkü abonelerin okuyucusu yönlendirmeyi izlemeyebiliyor."
+  },
+  {
+   "id": "u18",
+   "split": "dev",
+   "question": "Yeni sitede eski okur yorumlarını ne yaptık, yorum yazmak mümkün mü?",
+   "target": "Bilgi/Kavramlar/blog-tasima-kararlari.md",
+   "answer": "Sonunda eskileri yazının altına düz metin olarak gömdüm, yenileri için yalnızca e-posta bağlantısı var."
+  },
+  {
+   "id": "u19",
+   "split": "dev",
+   "question": "Selam, toplantı uzadı; klavyede hangi switch'i seçmiştim, niye?",
+   "target": "Bilgi/Kavramlar/mekanik-klavye-secimi.md",
+   "answer": "Sonunda 62 gramlık sessiz dokunsal modelde karar kıldım, hem parmağa geri bildirim veriyor hem mikrofona ses gitmiyor."
+  },
+  {
+   "id": "u20",
+   "split": "dev",
+   "question": "Uzun süre evde olmayınca ekşi mayayı ölmeden nasıl saklıyordum?",
+   "target": "Bilgi/Kavramlar/eksi-maya-ekmek-denemeleri.md",
+   "answer": "Tatile çıkarken bir kısmını yağlı kâğıda ince sürüp kurutuyor, ufalayıp kavanozda saklıyorum; üç beslemede canlanıyor."
+  },
+  {
+   "id": "u21",
+   "split": "dev",
+   "question": "Bugün çok yoruldum ya; depoya kazara şifre itersem önce ne yapmam lazım?",
+   "target": "Bilgi/Kavramlar/git-dal-ve-surum-duzeni.md",
+   "answer": "Yanlışlıkla gönderilen bir parola ise geçmişten silinse bile sızmış sayılır; ilk iş onu geçersiz kılıp yenisini üretmek."
+  },
+  {
+   "id": "u22",
+   "split": "dev",
+   "question": "Zincirin değişme vakti geldiğini ölçerin hangi değerinde anlıyordum?",
+   "target": "Bilgi/Kavramlar/bisiklet-bakim-takvimi.md",
+   "answer": "Ölçü aleti 0.5'i gösterdiği anda yenisini takıyorum, 0.75'i beklemek kasete mal oldu."
+  },
+  {
+   "id": "u23",
+   "split": "holdout",
+   "question": "Kart oyununda başlamayan tarafa dengelemek için ne vermiştik?",
+   "target": "Bilgi/Kavramlar/kart-oyunu-denge-kararlari.md",
+   "answer": "Son çözümde ikinci oynayan ilk turunda fazladan bir kart çekiyor ve can puanına 22 ile başlıyor."
+  },
+  {
+   "id": "u24",
+   "split": "holdout",
+   "question": "Herkesin şikâyet ettiği Gelgit kartını sonunda nasıl zayıflattık?",
+   "target": "Bilgi/Kavramlar/kart-oyunu-denge-kararlari.md",
+   "answer": "\"Gelgit\" yalnızca bedeli 3 ve altındakileri etkileyecek şekilde daraltıldı."
+  },
+  {
+   "id": "u25",
+   "split": "holdout",
+   "question": "Podcast odasında fan gürültüsünden kurtulmak için ne yapmıştım?",
+   "target": "Bilgi/Kavramlar/podcast-kayit-ve-ses-duzeni.md",
+   "answer": "Bilgisayarı kapının dışına alıp kabloyu altından geçirmek dip gürültüsünü 9 dB azalttı."
+  },
+  {
+   "id": "u26",
+   "split": "holdout",
+   "question": "Konukla ayrı ayrı aldığımız kayıtları kurguda nasıl eşitliyorduk?",
+   "target": "Bilgi/Kavramlar/podcast-kayit-ve-ses-duzeni.md",
+   "answer": "Kaymayı önlemek için ikimiz de başta üçe kadar sayıp el çırpıyoruz, kurguda tepe noktalarını üst üste getiriyorum."
+  },
+  {
+   "id": "u27",
+   "split": "holdout",
+   "question": "Yazlıkta duran diske ne sıklıkla yedek alıyorum, kaç kopya kalıyor?",
+   "target": "Bilgi/Kavramlar/ev-sunucusu-yedekleme.md",
+   "answer": "| Yazlıktaki disk | Üç ayda bir, elle | Son iki kopya |"
+  },
+  {
+   "id": "u28",
+   "split": "holdout",
+   "question": "Bulut yedeğini açacak parolayı evde nereye koymuştum?",
+   "target": "Bilgi/Kavramlar/ev-sunucusu-yedekleme.md",
+   "answer": "Yedeğin parolası kâğıtta, evrak dosyasının içindeki kapalı zarfta; o kaybolursa buluttaki kopya açılamaz."
+  },
+  {
+   "id": "u29",
+   "split": "holdout",
+   "question": "Arabanın triger kayışını en geç kaç kilometrede değiştirmem gerekiyor?",
+   "target": "Bilgi/Kavramlar/araba-bakim-ve-evrak.md",
+   "answer": "Triger seti 150.000'e gelmeden yenilenmeli, koparsa motoru götürüyor."
+  },
+  {
+   "id": "u30",
+   "split": "holdout",
+   "question": "Yolda ön cam çatladı ya, kaskoyu kullansam hasarsızlık indirimim bozulur mu?",
+   "target": "Bilgi/Kavramlar/araba-bakim-ve-evrak.md",
+   "answer": "Cam kırılması bunun dışında: yılda bir kez, kademe düşmeden değiştirilebiliyor."
+  },
+  {
+   "id": "u31",
+   "split": "holdout",
+   "question": "Uykum bozulmasın diye en son kahveyi saat kaçta içmeye karar vermiştim?",
+   "target": "Bilgi/Kavramlar/uyku-duzeni-denemeleri.md",
+   "answer": "Deneme sonunda günün son fincanını öğleden sonra ikiye sabitledim, ondan sonrası kafeinsiz."
+  },
+  {
+   "id": "u32",
+   "split": "holdout",
+   "question": "Gece yatıp bir türlü uyuyamayınca kendime ne yapmamı söylemiştim?",
+   "target": "Bilgi/Kavramlar/uyku-duzeni-denemeleri.md",
+   "answer": "Yirmi dakika geçtiği hâlde gözüm kapanmadıysa kalkıp loş ışıkta kâğıt kitap okuyorum, esneme gelince dönüyorum."
+  },
+  {
+   "id": "u33",
+   "split": "holdout",
+   "question": "Japonya'da şehir değiştirirken valizleri nasıl taşımıştık?",
+   "target": "Bilgi/Kavramlar/japonya-gezi-plani.md",
+   "answer": "Bavulları Tokyo'dan Kyoto'daki otele kargoyla yolladık, ertesi gün varmıştı ve trende elimiz boştu."
+  },
+  {
+   "id": "u34",
+   "split": "holdout",
+   "question": "Merhaba, çay demledim; Tokyo'daki dijital müzeye bileti ne zaman almalıyız?",
+   "target": "Bilgi/Kavramlar/japonya-gezi-plani.md",
+   "answer": "- Dijital sanat müzesinin biletleri bir ay önceden tükeniyor, uçuşla aynı gün alınacak."
+  },
+  {
+   "id": "u35",
+   "split": "holdout",
+   "question": "Arayüz her karede baştan çizilmesin diye Unity'de ne yapmıştık?",
+   "target": "Bilgi/Kavramlar/unity-basarim-notlari.md",
+   "answer": "Hareketli sayaçları ayrı bir Canvas'a ayırınca bütün arayüzün her karede yeniden kurulması bitti ve 4 ms kazandık."
+  },
+  {
+   "id": "u36",
+   "split": "holdout",
+   "question": "Kodda oyunun kare hızını 60'a sabitleyen satır hangisiydi?",
+   "target": "Bilgi/Kavramlar/unity-basarim-notlari.md",
+   "answer": "Application.targetFrameRate = 60;"
+  },
+  {
+   "id": "u37",
+   "split": "holdout",
+   "question": "Ödeme sağlayıcısı aynı bildirimi iki defa yollarsa sistem ne yapıyor?",
+   "target": "Bilgi/Kavramlar/magaza-odeme-akisi.md",
+   "answer": "Aynı işlem numarası ikinci kez görülürse sipariş açılmıyor, yalnızca 200 dönülüyor."
+  },
+  {
+   "id": "u38",
+   "split": "holdout",
+   "question": "Müşteri ödemeyi yarıda bırakırsa ürün kaç dakika onun için tutuluyor?",
+   "target": "Bilgi/Kavramlar/magaza-odeme-akisi.md",
+   "answer": "Ayırma süresi 12 dakika; dolunca zamanlanmış iş ürünü yeniden satışa açıyor."
+  },
+  {
+   "id": "u39",
+   "split": "holdout",
+   "question": "Tatildeyken balkondaki bitkileri komşusuz nasıl sulamıştım?",
+   "target": "Bilgi/Kavramlar/balkon-bahcesi-notlari.md",
+   "answer": "Tatilde komşuya anahtar vermek yerine 20 litrelik bidona bağlı pamuk fitiller kullandım, dokuz gün idare etti."
+  },
+  {
+   "id": "u40",
+   "split": "holdout",
+   "question": "Biberleri dışarı ne zaman çıkarıyordum, tohumunu hangi ay ekiyorum?",
+   "target": "Bilgi/Kavramlar/balkon-bahcesi-notlari.md",
+   "answer": "| Biber | Ocak sonu | Mayıs ortası | Ağustos |"
+  },
+  {
+   "id": "u41",
+   "split": "holdout",
+   "question": "Kapsayıcı neden düzgün kapanmıyordu, sorun nereden çıkmıştı?",
+   "target": "Bilgi/Kavramlar/docker-imaj-kucultme.md",
+   "answer": "Asıl suçlu, başlatma komutunun kabuk biçiminde yazılmasıydı; köşeli parantezli biçime geçince SIGTERM uygulamaya ulaştı."
+  },
+  {
+   "id": "u42",
+   "split": "holdout",
+   "question": "Yazılım isimleri transkriptte hep bozuk çıkıyordu, onu nasıl çözmüştük?",
+   "target": "Bilgi/Kavramlar/altyazi-uretme-akisi.md",
+   "answer": "Program adları ile İngilizce terimler sürekli yanlış çıkıyordu; bunları `sozluk.txt` içine yazıp modele ön metin olarak verince hataların çoğu kayboldu."
+  },
+  {
+   "id": "u43",
+   "split": "holdout",
+   "question": "Of, yine taşınıyoruz galiba; ilk akşam için yanıma neler almıştım?",
+   "target": "Bilgi/Kavramlar/ev-tasinma-kontrol-listesi.md",
+   "answer": "Çarşaf, şarj aleti, ilaç, tornavida ve çaydanlık ayrı bir valizde benimle geldi, ilk gece başka hiçbir şeyi açmadık."
+  },
+  {
+   "id": "u44",
+   "split": "holdout",
+   "question": "Burnuma sıktığım ilaç kanatıyordu, onu nasıl tutmam gerekiyordu?",
+   "target": "Bilgi/Kavramlar/alerji-ve-bahar-duzeni.md",
+   "answer": "Bir de spreyi burnun ortasındaki duvara değil, ters elle dışa doğru sıkmam gerekiyormuş; öyle yapınca kanama kesildi."
+  }
+ ]
+}

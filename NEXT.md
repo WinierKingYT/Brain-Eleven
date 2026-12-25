@@ -20,6 +20,7 @@ geçemez (`tests/test_v2_status_file.py`): biten işin ayrıntısı PR'da ve
 
 ## Şu an (2026-12-24)
 
+- **Sürüm 2.12.9:** uzun notta soruya uyan bölüm gelir (gelişim paketi 4); alt ajan raporlarına not eklenmez.
 - **Sürüm 2.12.8:** `doctor --mesaj` bir notun neden gelip gelmediğini söyler (gelişim paketi 7).
 - **Sürüm 2.12.7:** otomatik mesajlara not eklenmez; not metninin yaklaşık yarısı onlara gidiyordu.
 - **Sürüm 2.12.6:** kural yazılmadan biten düzeltme aynı oturumda bir kez hatırlatılır (gelişim paketi 6).
