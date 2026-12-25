@@ -22,8 +22,9 @@ import unicodedata
 from brain_eleven import __version__
 from brain_eleven.projects.registry import ProjectRegistry
 
+from .embeddings import AUTO_PROBE_FILENAME, EMBED_CONFIG_FILENAME
 from .frontmatter import SOZ_LABELS, note_soz, parse_note, read_note_text
-from .index import index_db_path, sync_vault
+from .index import LAST_FULL_SYNC_FILENAME, index_db_path, sync_vault
 from .paths import VAULT_DIRS, is_v2_vault, state_dir_for_vault, validate_vault_root
 from .search_text import normalize_turkish
 from .writer import recover_intents
@@ -633,9 +634,14 @@ def doctor(
 _SUMMARY_MAX_STEPS = 5
 
 _MESSAGE_CANDIDATES = 8
+# What the message selection reads from the state folder.
+_SELECTION_STATE_FILES = (
+    "index.sqlite", "index.sqlite-wal", "index-stale.marker", LAST_FULL_SYNC_FILENAME, EMBED_CONFIG_FILENAME, AUTO_PROBE_FILENAME,
+)
 _OUTCOME_TR = {
     "repeat": "bu oturumda zaten verilmişti",
-    "full": "yer kalmadı (bir mesajda en çok 3 not, 3500 karakter)",
+    "full": "yer doldu, eşiğe bakılmadı (bir mesajda en çok 3 not, 3500 karakter)",
+    "room": "eşiği geçti ama kalan yere sığmadı",
     "empty": "verilecek metni yok",
     "secret": "adı şifreye benziyor, verilmedi",
     "rejected": "geçersiz sayılmış (validity: rejected)",
@@ -675,8 +681,14 @@ def explain_message(vault: str | Path, message: str, *, project: str | None = No
 
     Runs the hook's own selection on a temporary copy of the state folder, so an index refresh stays in the copy.
     """
-    from .hooks import _load_session_state, prompt_candidates, prompt_search, resolve_project_label, searchable_prompt
+    from .hooks import (
+        _load_session_state, is_harness_report, prompt_candidates, prompt_search, resolve_project_label, searchable_prompt,
+    )
 
+    if os.environ.get("BRAIN_ELEVEN_MODE", "").strip().lower() == "orchestra":
+        return "Hook bu ortamda hiç not vermez: BRAIN_ELEVEN_MODE=orchestra."
+    if is_harness_report(message):
+        return "Hook bu mesaja not vermez: otomatik bildirim, elle yazılmamış."
     vault_root = validate_vault_root(vault)
     prompt, words = searchable_prompt(message)
     if len(words) < 2:
@@ -686,19 +698,21 @@ def explain_message(vault: str | Path, message: str, *, project: str | None = No
     injected = dict(_load_session_state(vault_root, "claude", session_id, project)[1]["injected"]) if session_id else {}
     state = state_dir_for_vault(vault_root)
     previous = os.environ.get("BRAIN_ELEVEN_STATE_DIR")
-    with tempfile.TemporaryDirectory(prefix="brain-eleven-", ignore_cleanup_errors=True) as tmp:
+    with tempfile.TemporaryDirectory(prefix="brain-eleven-") as tmp:
         os.environ["BRAIN_ELEVEN_STATE_DIR"] = tmp
         try:
             copy = state_dir_for_vault(vault_root)
             copy.mkdir(parents=True)
-            for path in state.iterdir() if state.is_dir() else ():
-                if path.is_file() and not path.name.endswith((".jsonl", "-shm")):
-                    shutil.copy2(path, copy)
+            for name in _SELECTION_STATE_FILES:
+                if (state / name).is_file():
+                    shutil.copy2(state / name, copy)
             # Unfinished writes stay out: recovering them would change the vault.
             if any((state / "intents").glob("*.json")):
                 (copy / "index-stale.marker").touch()
             rows = list(prompt_candidates(vault_root, prompt, words, project, injected))
             dropped = prompt_search(vault_root, prompt, project, only_dropped=True)
+        except sqlite3.DatabaseError as exc:
+            raise ValueError(f"Dizin okunamadı ({exc}). Hook da bu durumda not veremez.") from exc
         finally:
             if previous is None:
                 del os.environ["BRAIN_ELEVEN_STATE_DIR"]

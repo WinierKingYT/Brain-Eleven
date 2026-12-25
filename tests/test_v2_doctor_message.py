@@ -8,11 +8,12 @@ from pathlib import Path
 import random
 import re
 import shutil
+import tempfile
 
 import pytest
 
 from brain_eleven.__main__ import main
-from brain_eleven.vault import dispatch_hook, init_vault, set_embed_fn_override, sync_vault
+from brain_eleven.vault import dispatch_hook, hooks, init_vault, set_embed_fn_override, state_dir_for_vault, sync_vault
 
 WORDS = "zürafa akasya barınak yalak kiraz fener testere mantar deniz vapur gitar kilim soba bakır kuyu elek".split()
 SESSION = "oturum-1"
@@ -151,8 +152,62 @@ def test_no_room_no_words_one_shared_word_and_pending_write(tmp_path, capsys):
     intents.mkdir(exist_ok=True)
     (intents / "x.json").write_text("{}", encoding="utf-8")
     shown = _ask(capsys, vault, "zürafa akasya")
-    assert len(_given(shown)) == 3 and sum("yer kalmadı" in ln for ln in shown) == 2
+    assert len(_given(shown)) == 3 and sum("yer doldu, eşiğe bakılmadı" in ln for ln in shown) == 2
     assert "yalnız bir kelime eşleşti" in "\n".join(_ask(capsys, vault, "soba helikopter"))
     assert _ask(capsys, vault, "tamam") == ["Not aranmadı: mesajda en az iki anlamlı kelime olmalı."]
     assert "Aday yok" in _ask(capsys, vault, "helikopter pervane")[-1]
     shutil.rmtree(intents)
+
+
+def test_broken_index_gives_a_clear_message_and_leaves_no_copy(tmp_path, capsys, monkeypatch):
+    vault = tmp_path / "kasa"
+    init_vault(vault)
+    _write(vault, "Bilgi/Kavramlar/a.md", "# A\n\nzürafa akasya")
+    sync_vault(vault)
+    (state_dir_for_vault(vault) / "index.sqlite").write_bytes(b"bozuk dizin " * 500)
+    temp = tmp_path / "gecici"
+    temp.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(temp))
+    capsys.readouterr()
+    assert main(["--vault", str(vault), "doctor", "--mesaj", "zürafa akasya"]) == 2
+    assert "Dizin okunamadı" in capsys.readouterr().out
+    assert list(temp.iterdir()) == []
+
+
+def test_only_the_state_files_the_selection_reads_are_copied(tmp_path, capsys, monkeypatch):
+    vault = tmp_path / "kasa"
+    init_vault(vault)
+    _write(vault, "Bilgi/Kavramlar/a.md", "# A\n\nzürafa akasya")
+    sync_vault(vault)
+    for name in ("last-yakala.json", "baska.sqlite", "embedding.json"):
+        (state_dir_for_vault(vault) / name).write_text("{}", encoding="utf-8")
+    copied = []
+    real = shutil.copy2
+    monkeypatch.setattr(shutil, "copy2", lambda src, dst: (copied.append(Path(src).name), real(src, dst))[1])
+    assert len(_given(_ask(capsys, vault, "zürafa akasya"))) == 1
+    assert {"index.sqlite", "last_full_sync.json", "embedding.json"} <= set(copied)
+    assert not {"last-yakala.json", "baska.sqlite"} & set(copied)
+
+
+def test_messages_the_hook_never_answers_say_so(tmp_path, capsys, monkeypatch):
+    vault = tmp_path / "kasa"
+    init_vault(vault)
+    _write(vault, "Bilgi/Kavramlar/a.md", "# A\n\nzürafa akasya")
+    report = "<task-notification> zürafa akasya"
+    assert _hook(vault, report, tmp_path) == []
+    lines = _ask(capsys, vault, report)
+    assert len(lines) == 1 and "otomatik bildirim" in lines[0]
+    monkeypatch.setenv("BRAIN_ELEVEN_MODE", "orchestra")
+    assert _hook(vault, "zürafa akasya", tmp_path) == []
+    lines = _ask(capsys, vault, "zürafa akasya")
+    assert len(lines) == 1 and "orchestra" in lines[0]
+
+
+def test_a_note_that_passes_the_gate_but_does_not_fit(tmp_path, capsys, monkeypatch):
+    vault = tmp_path / "kasa"
+    init_vault(vault)
+    for name in "ab":
+        _write(vault, f"Bilgi/Kavramlar/{name}.md", "# Aynı\n\nzürafa akasya " + "kelime " * 8)
+    monkeypatch.setattr(hooks, "MAX_PROMPT_CHARS", 230)
+    text = "\n".join(_ask(capsys, vault, "zürafa akasya"))
+    assert text.count(": verildi") == 1 and text.count("eşiği geçti ama kalan yere sığmadı") == 1, text

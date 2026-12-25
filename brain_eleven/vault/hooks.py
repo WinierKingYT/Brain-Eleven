@@ -1406,7 +1406,7 @@ def prompt_candidates(
     """Yield every note considered for the prompt with its ``outcome``, in the order the hook gives them.
 
     ``given`` | ``gate`` (with the gate's score and limit) | ``repeat`` (*injected* already holds it) |
-    ``full`` (no room left) | ``empty`` | ``secret``. The hook gives the ``given`` ones; `doctor --mesaj` shows all.
+    ``full`` (the room ran out before it, gate not checked) | ``room`` (passed the gate but does not fit) | ``empty`` | ``secret``. The hook gives the ``given`` ones; `doctor --mesaj` shows all.
     """
     try:
         sync_vault_if_needed(vault_root, interval_s=HOOK_SYNC_INTERVAL_S)
@@ -1493,7 +1493,7 @@ def prompt_candidates(
             remaining = MAX_PROMPT_CHARS - used - sep
             trimmed = _fit_text(block, remaining) if remaining >= len(header_line) + 25 else ""
             if len(trimmed) <= len(header_line) + 2:
-                yield {**found, "outcome": "full"}
+                yield {**found, "outcome": "room"}
                 continue
             block = trimmed
         count += 1
@@ -1511,6 +1511,10 @@ _NOT_TYPED = (
     "stop hook feedback:",
     "this session is being continued from a previous conversation",
 )
+
+
+def is_harness_report(prompt: str) -> bool:
+    return prompt.lstrip()[:60].casefold().startswith(_NOT_TYPED)
 
 
 def handle_user_prompt(
@@ -1546,7 +1550,7 @@ def handle_user_prompt(
         pass
     if not isinstance(prompt, str) or not prompt.strip():
         return {}
-    if prompt.lstrip()[:60].casefold().startswith(_NOT_TYPED):
+    if is_harness_report(prompt):
         return {}
     prompt, m_tokens = searchable_prompt(prompt)
     if len(m_tokens) < 2:
