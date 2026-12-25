@@ -17,6 +17,22 @@ Paket kayıtlarına (PyPI vb.) yayın yapılmaz.
 
 ## [Yayınlanmadı]
 
+## [2.12.6] - 2026-12-25
+
+Düzeltme, oturum bitmeden de hatırlatılır.
+
+### Eklendi
+- Eleven ajanı düzelttiyse ve hiçbir kural ya da karar notu değişmediyse oturum sonunda bir kez hatırlatma çıkar. İş kaydı hatırlatmasıyla birleşir; oturum bir kereden fazla durdurulmaz.
+- `rapor --ozet`: son 7 günde düzeltme olan oturum sayısı ve sonrasında kural ya da karar yazılan oturum sayısı.
+
+### Düzeltildi
+- `soz: eleven-karar` işaretli her not düzeltmenin karşılığı sayılır; projesiz notlarda yalnız bunlar sayılır.
+
+### Bilinen sınırlar
+- Projenin devir kartı otomatik sıkışınca karar notu değişir ve bekleyen düzeltme karşılanmış sayılır.
+- Yükseltmeden sonraki ilk oturumda eski bir düzeltme bir kez fazladan hatırlatılabilir.
+- Antigravity'de oturum sonu hatırlatması yok; sonraki oturumun başındaki hatırlatma çalışır.
+
 ## [2.12.5] - 2026-12-25
 
 Dışarıdan yakalanan metin ajana talimat gibi gitmez.
