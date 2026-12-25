@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 import re
+import time
 
 import pytest
 
@@ -140,9 +141,9 @@ FREE_TEXT = """# Kurallar
   - eski tablo
   **neden:** Bir kez bozuldu.
 - **kural:** Dalı silme.
-- **neden:** Dal bir kez kayboldu.
+  - **neden:** Dal bir kez kayboldu.
 
-1. Numaralı kural **neden:** alışkanlık **istisna:** acil iş
+1. Numaralı kural. **neden:** alışkanlık **istisna:** acil iş
 
 Commit yazarken:
 - Türkçe yaz.
@@ -158,6 +159,7 @@ def test_rules_file_is_free_text():
     short = fit(len(full) - 1, len)
     assert short.splitlines() == [
         "## Genel Kurallar",
+        "# Kurallar",
         "Önce sor, sonra sil.",
         "## Yasak olanlar",
         "- Emoji koyma.",
@@ -166,12 +168,12 @@ def test_rules_file_is_free_text():
         "  - boş tablo",
         "  - eski tablo",
         "- **kural:** Dalı silme.",
-        "1. Numaralı kural **istisna:** acil iş",
+        "1. Numaralı kural. **istisna:** acil iş",
         "Commit yazarken:",
         "- Türkçe yaz.",
         "(6 kuralın hepsi gösterildi, gerekçeler: Companion/Kurallar.md)",
     ]
-    whole = {"Önce sor, sonra sil.", "- Emoji koyma.", "- **kural:** Dalı silme.", "- Türkçe yaz.", "1. Numaralı kural **istisna:** acil iş",
+    whole = {"Önce sor, sonra sil.", "- Emoji koyma.", "- **kural:** Dalı silme.", "- Türkçe yaz.", "1. Numaralı kural. **istisna:** acil iş",
              "- **kural:** Tabloyu elle bozma.\n  Şu iki durumda da geçerli:\n  - boş tablo\n  - eski tablo"}
     for limit in range(0, len(short)):
         text = fit(limit, len)
@@ -210,19 +212,116 @@ def test_secrets_and_private_notes_stay_out_of_a_shortened_section(tmp_path):
     assert secret not in ctx and "Proje kuralı" not in ctx and "Projeler/Film/Kurallar.md" not in ctx
 
 
-def test_doctor_line_matches_the_hook_and_writes_nothing(tmp_path):
+def _rules(text: str, limit: int) -> str:
+    from brain_eleven.vault.session_fit import rules_fitter
+
+    return rules_fitter("Genel Kurallar", "K.md", text)(limit, len)
+
+
+def test_plain_lines_and_table_rows_are_rules_of_their_own():
+    text = _rules("\n".join(f"Düz kural {i:03d}, dosyayı kaydetmeden önce denetle" for i in range(200)), 1500)
+    shown = text.count("Düz kural")
+    assert shown > 20 and "Düz kural 199" in text and f"(200 kuraldan {shown}'" in text
+
+    table = "Bunlar yasak\n\n| Araç | Kural |\n|---|---|\n" + "\n".join(f"| araç{i:03d} | elle çalıştırma, önce sor |" for i in range(160))
+    text = _rules(table, 1500)
+    shown = text.count("elle çalıştırma")
+    assert shown > 20 and "araç159" in text and f"(160 kuraldan {shown}'" in text
+    assert text.splitlines()[1:4] == ["Bunlar yasak", "| Araç | Kural |", "|---|---|"]
+
+
+def test_one_giant_rule_is_cut_at_a_sentence_and_says_so(tmp_path):
+    giant = "- **kural:** " + " ".join(f"Adım {i} şöyle yapılır." for i in range(300))
+    vault, proj = _full_vault(tmp_path)
+    _put(vault, "Companion/Kurallar.md", giant)
+    ctx = _start(vault, proj, "codex")
+    assert "yapılır.\n(1 kuraldan 1'i kesilerek gösterildi, tamamı: Companion/Kurallar.md)" in ctx
+    assert "Adım 5 şöyle" in ctx
+
+
+@pytest.mark.parametrize(
+    ("rule", "short"),
+    [
+        ("- Notlarda **neden:** alanı zorunlu, boşsa kaydetme.", None),
+        ("- Kart adını `**neden:**` ile başlatma, reddedilir.", None),
+        ("- Şöyle yazma: `Sil. **neden:** eski`.", None),
+        ("- Örnek.\n  ```\n  **neden:** x\n  ```\n  Buna uy.", None),
+        ("- **neden:** alanı boş kalmaz.", None),
+        ("- Sor. **neden:** uzun bir gerekçe ki\n  alt satırda biter.", None),
+        ("- Sor.\n  **neden:** şunlar oldu:\n  - dal silindi", None),
+        ("- **kural:** Dalı silme. **neden:** Bir kez kayboldu.\n  Etiketi de silme.", "- **kural:** Dalı silme.\n  Etiketi de silme."),
+        ("- **Dalı silme.** **Neden:** Kayboldu. **istisna:** acil iş", "- **Dalı silme.** **istisna:** acil iş"),
+    ],
+)
+def test_only_a_clear_reason_is_dropped(rule, short):
+    from brain_eleven.vault.session_fit import _without_reason
+
+    assert _without_reason(rule) == (short or rule)
+
+
+@pytest.mark.parametrize(
+    "intro",
+    ["**Bunları asla yapma** (Eleven onayı olmadan)\n", "Bunları asla yapma\nonay olmadan\n\n", "# Bunları asla yapma\n", "- Bunları asla yapma:\n",
+     "- Kısa yaz.\nBunları asla yapma:\n"],
+)
+def test_a_list_keeps_the_line_that_gives_it_its_meaning(intro):
+    text = _rules("Selam ver.\n\n" + intro + "\n".join(f"- Dalı {i} sil" for i in range(60)), 400)
+    assert "- Dalı 59 sil" in text and text.index("Bunları asla yapma") < text.index("- Dalı")
+    for line in intro.strip().splitlines():
+        assert line in text or line == "- Kısa yaz."
+
+
+def test_a_wrapped_paragraph_line_stays_with_its_sentence():
+    text = _rules("\n\n".join(f"Dalı {i} silme,\nEleven onaylarsa sil" for i in range(40)), 400)
+    assert text.count("silme,") == text.count("Eleven onaylarsa sil") > 0
+
+
+def test_unclosed_comments_do_not_slow_the_start():
+    started = time.perf_counter()
+    _rules("<!-- a\n" * 20_000, 1500)
+    assert time.perf_counter() - started < 2
+
+
+def test_core_with_one_long_paragraph_still_shows_its_start():
+    from brain_eleven.vault.session_fit import text_fitter
+
+    text = text_fitter("Core", "C.md", "# Core\n\n" + "uzun anlatım " * 400)(1200, len)
+    assert text.count("uzun anlatım") > 70 and text.endswith("…\n(2 satırdan 1'i gösterildi, tamamı: C.md)")
+
+
+def test_subsections_are_topics_of_their_own():
+    from brain_eleven.vault.session_fit import topics_fitter
+
+    body = "## Film\n" + "\n".join(f"### Konu {i}\nayrıntı {'a' * 80}" for i in range(9)) + "\n## Bitti\n**Durum:** kapandı"
+    text = topics_fitter("Açık Konular", "T.md", body)(500, len)
+    assert text.splitlines()[1:] == [f"- Konu {i}" for i in range(8, -1, -1)] + ["(9 konunun hepsi tek satırla gösterildi, tamamı: T.md)"]
+
+
+def test_doctor_names_the_client_and_project_that_miss_rules(tmp_path, monkeypatch):
     from brain_eleven.vault.doctor import doctor, format_doctor_summary
 
     vault, proj = _full_vault(tmp_path)
     home = tmp_path / "home"
     home.mkdir()
-    assert "oturum başında görünmüyor" not in format_doctor_summary(doctor(vault, home=home))
 
-    _put(vault, "Companion/Kurallar.md", "\n".join(f"- Kural {i}: " + "uzun metin " * 12 for i in range(120)))
-    before = {p: p.read_bytes() for root in (vault, tmp_path / "state") for p in root.rglob("*") if p.is_file()}
-    hidden = hooks.hidden_rule_count(vault, "claude")
-    assert {p: p.read_bytes() for root in (vault, tmp_path / "state") for p in root.rglob("*") if p.is_file()} == before
-    counts = _counts(_start(vault, proj))
-    assert hidden == sum(total - shown for total, shown in counts.values()) > 0
-    line = next(ln for ln in format_doctor_summary(doctor(vault, home=home)).splitlines() if "görünmüyor" in ln)
-    assert re.fullmatch(rf"Kuralların {hidden}'\w+ oturum başında görünmüyor", line)
+    def lines() -> list[str]:
+        return [ln for ln in format_doctor_summary(doctor(vault, home=home)).splitlines() if "görünmüyor" in ln]
+
+    _start(vault, proj)
+    assert lines() == []  # Claude shows all; Codex was never opened
+    hidden = sum(total - shown for total, shown in _counts(_start(vault, proj, "codex")).values())
+    assert hidden > 0
+    assert len(lines()) == 1
+    assert re.fullmatch(rf"Codex'te kuralların {hidden}'\w+ oturum başında görünmüyor \(Film\)", lines()[0])
+
+    _put(vault, "Companion/Kurallar.md", "- Kısa.")
+    _put(vault, "Projeler/Film/Kurallar.md", "- Kısa.")
+    _start(vault, proj, "codex")
+    assert lines() == []
+
+    state = next((tmp_path / "state").rglob(hooks.HIDDEN_RULES))
+    state.write_text('{"codex": 3, "claude": {"Film": "x"}}', encoding="utf-8")
+    assert lines() == []
+    monkeypatch.setattr(hooks, "HIDDEN_RULES", "yok/\0")  # a failing write must not cost the session its context
+    _put(vault, "Companion/Kurallar.md", "\n".join(GENERAL * 9))
+    assert "## Genel Kurallar" in _start(vault, proj, "codex")

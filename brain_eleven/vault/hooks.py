@@ -27,7 +27,7 @@ from brain_eleven.runtime.capture_safety import contains_any_secret
 from brain_eleven.runtime.secret_check import contains_secret
 from brain_eleven.runtime.path_safety import replace_with_retry
 
-from .compact import STALE_TOPIC_DAYS, _split_sections, closed_topic_count, companion_compact, open_topic_counts
+from .compact import STALE_TOPIC_DAYS, _split_sections, has_closed_topic, companion_compact, open_topic_counts
 from .frontmatter import decode_note_bytes, parse_note, read_note_text, soz_suffix
 from .index import HOOK_SYNC_INTERVAL_S, build_match_excerpt, index_db_path, search_notes, sync_vault, sync_vault_if_needed
 from .paths import is_safe_vault_file, is_v2_vault, state_dir_for_vault, validate_vault_root
@@ -95,10 +95,9 @@ MAX_SUBAGENT_CHARS = 2500
 CODEX_MAX_CONTEXT_TOKENS = 2200
 CODEX_MAX_CONTEXT_BYTES = (CODEX_MAX_CONTEXT_TOKENS - 1) * 3
 LAST_HOOK_BY_CLIENT = "last-hook-by-client.json"
+HIDDEN_RULES = "hidden-rules.json"  # client -> project -> rules left out of its last session start
 # B3: room for a standard card essence (Kontrol Listesi + Kaçınılacaklar) per hook (estimates)
 SESSION_STANDARD_CHARS = 2000
-GENERAL_RULES_CHARS = 1500
-PROJECT_RULES_CHARS = 1000
 SUBAGENT_STANDARD_CHARS = 1200
 PROMPT_STANDARD_CHARS = 1200
 MAX_SKILL_CHARS = 800
@@ -910,7 +909,7 @@ def _project_companion_paths(project: str | None) -> tuple[str, str, str, str]:
     return ("Companion/Last-Session.md", "Last-Session", "Companion/Threads.md", "Threads")
 
 
-def _auto_compact_if_oversized(vault_root: Path, rel_path: str, archive_stem: str, *, write: bool = True) -> str | None:
+def _auto_compact_if_oversized(vault_root: Path, rel_path: str, archive_stem: str) -> str | None:
     """Compact an oversized handoff/threads note on SessionStart (fail-open, verbatim archive).
 
     Returns a warning when open topics alone keep Threads.md over the limit.
@@ -922,7 +921,7 @@ def _auto_compact_if_oversized(vault_root: Path, rel_path: str, archive_stem: st
         is_threads = rel_path.endswith("/Threads.md")
         # Open topics stay, so the file can be oversized at every start: skip the compaction (it also redraws
         # all project maps) when nothing in it is closed.
-        if write and (not is_threads or closed_topic_count(note["body"])):
+        if not is_threads or has_closed_topic(note["body"]):
             companion_compact(
                 vault_root,
                 max_chars=_AUTO_COMPACT_MAX_CHARS,
@@ -1015,20 +1014,30 @@ def _correction_reminder(vault_root: Path, project: str | None, session_id: str)
     return line[:_REMINDER_MAX_CHARS]
 
 
+def _record_hidden_rules(vault_root: Path, client: str, project: str, hidden: int) -> None:
+    """Keep how many rules this start left out, for ``doctor`` (fail-open; written only when it changed)."""
+    try:
+        path = state_dir_for_vault(vault_root) / HIDDEN_RULES
+        data = _read_json(path, {})
+        data = data if isinstance(data, dict) else {}
+        projects = data.get(client) if isinstance(data.get(client), dict) else {}
+        if projects.get(project, 0) != hidden:
+            _atomic_write_json(path, {**data, client: {**projects, project: hidden}})
+    except Exception:
+        pass
+
+
 def _build_session_start_response(
-    vault_root: Path, payload: dict[str, Any], *, client: str = "claude", track_corrections: bool = True,
-    preview: str | None = None,
+    vault_root: Path, payload: dict[str, Any], *, client: str = "claude", track_corrections: bool = True
 ) -> dict[str, Any]:
-    """With *preview* (a project folder, "" = none) nothing is written: no index, vault, state or reminder change."""
-    if preview is None:
-        try:
-            sync_vault(vault_root)
-        except Exception:
-            pass
+    try:
+        sync_vault(vault_root)
+    except Exception:
+        pass
 
     cwd = payload.get("cwd") if isinstance(payload.get("cwd"), str) else None
     session_id = str(payload.get("session_id") or "default")
-    project = resolve_project_label(vault_root, cwd) if preview is None else preview or None
+    project = resolve_project_label(vault_root, cwd)
     state_path, sess = _load_session_state(vault_root, client, session_id, project)
 
     if payload.get("source") == "compact":
@@ -1068,19 +1077,19 @@ def _build_session_start_response(
 
     # 3. Companion/Kurallar.md
     rules = _read_public_note(vault_root, "Companion/Kurallar.md")
-    candidates += _note_section(rules, "Genel Kurallar", GENERAL_RULES_CHARS, rules_fitter, GENERAL_RULES)
+    candidates += _note_section(rules, "Genel Kurallar", 1500, rules_fitter, GENERAL_RULES)
 
     # 4. Projeler/<project>/Kurallar.md
     clean_proj = _safe_project_name(project)
     if clean_proj:
         proj_rules = _read_public_note(vault_root, f"Projeler/{clean_proj}/Kurallar.md")
-        candidates += _note_section(proj_rules, f"Proje Kuralları ({clean_proj})", PROJECT_RULES_CHARS, rules_fitter, PROJECT_RULES)
+        candidates += _note_section(proj_rules, f"Proje Kuralları ({clean_proj})", 1000, rules_fitter, PROJECT_RULES)
 
     # 5. Per-project or global Last-Session.md (auto-compact if oversized, newest sections first) + PreCompact fallback card
     # B23: an unrecognized git repository gets its own handoff card, threads and fallback card.
     companion_proj = clean_proj or _repo_name_hint(vault_root, cwd)
     handoff_rel, handoff_stem, proj_threads_rel, proj_threads_stem = _project_companion_paths(companion_proj)
-    _auto_compact_if_oversized(vault_root, handoff_rel, handoff_stem, write=preview is None)
+    _auto_compact_if_oversized(vault_root, handoff_rel, handoff_stem)
     last_sess = _read_public_note(vault_root, handoff_rel)
     last_sess_real = bool(last_sess and _has_real_markdown_content(last_sess["body"]))
     # B37: lets a parallel session of the same project be recognised at Stop.
@@ -1160,15 +1169,15 @@ def _build_session_start_response(
     # 6. Per-project Threads.md (when project resolved) + global Companion/Threads.md
     threads_warnings: list[str | None] = []
     if companion_proj:
-        threads_warnings.append(_auto_compact_if_oversized(vault_root, proj_threads_rel, proj_threads_stem, write=preview is None))
+        threads_warnings.append(_auto_compact_if_oversized(vault_root, proj_threads_rel, proj_threads_stem))
         proj_threads = _read_public_note(vault_root, proj_threads_rel)
         candidates += _note_section(proj_threads, f"Açık Konular ({companion_proj})", 900, topics_fitter, PROJECT_TOPICS)
 
-        threads_warnings.append(_auto_compact_if_oversized(vault_root, "Companion/Threads.md", "Threads", write=preview is None))
+        threads_warnings.append(_auto_compact_if_oversized(vault_root, "Companion/Threads.md", "Threads"))
         global_threads = _read_public_note(vault_root, "Companion/Threads.md")
         candidates += _note_section(global_threads, "Genel Açık Konular (Threads)", 600, topics_fitter, TOPICS)
     else:
-        threads_warnings.append(_auto_compact_if_oversized(vault_root, "Companion/Threads.md", "Threads", write=preview is None))
+        threads_warnings.append(_auto_compact_if_oversized(vault_root, "Companion/Threads.md", "Threads"))
         threads = _read_public_note(vault_root, "Companion/Threads.md")
         candidates += _note_section(threads, "Açık Konular (Threads)", 1200, topics_fitter, TOPICS)
 
@@ -1203,13 +1212,13 @@ def _build_session_start_response(
     try:
         from .mining import session_start_mining_reminder
 
-        mine_msg = session_start_mining_reminder(vault_root) if preview is None else None
+        mine_msg = session_start_mining_reminder(vault_root)
     except Exception:
         mine_msg = None
     try:
         from .dream import session_start_dream_reminder
 
-        dream_msg = session_start_dream_reminder(vault_root, project=clean_proj or "") if preview is None else None
+        dream_msg = session_start_dream_reminder(vault_root, project=clean_proj or "")
     except Exception:
         dream_msg = None
     # B8: both reminders on the same day share one line.
@@ -1226,34 +1235,14 @@ def _build_session_start_response(
     kept_sections = [text for text in texts if text]
 
     sess["injected"] = injected
-    if preview is None:
-        _atomic_write_json(state_path, sess)
+    _atomic_write_json(state_path, sess)
+    if track_corrections:
+        _record_hidden_rules(vault_root, client, project or "", sum(getattr(text, "hidden", 0) for text in texts))
 
     if not kept_sections:
         return {}
     context_text = _cap_for_client("\n\n".join(kept_sections), client, MAX_SESSION_START_CHARS)
     return {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": context_text}}
-
-
-_HIDDEN_RULES_RE = re.compile(r"^\((\d+) kuraldan (\d+)'\w+ gösterildi, tamamı: (.+Kurallar\.md)\)$", re.MULTILINE)
-
-
-def hidden_rule_count(vault_root: Path, client: str) -> int:
-    """Rules a session start leaves out, read from the text the hook itself would give in each project."""
-    hidden: dict[str, int] = {}
-    files = sorted((vault_root / "Projeler").glob("*/Kurallar.md"))
-    general = vault_root / "Companion" / "Kurallar.md"
-    general_fits = not general.is_file() or general.stat().st_size < GENERAL_RULES_CHARS - 100
-    for path in [None, *files]:
-        project = path.parent.name if path else ""
-        # Each run scans the vault; within their caps Claude always gets both files whole (Codex may not: smaller budget).
-        if client != "codex" and general_fits and (not path or path.stat().st_size < PROJECT_RULES_CHARS - 100 - len(project)):
-            continue
-        out = _build_session_start_response(vault_root, {}, client=client, track_corrections=False, preview=project)
-        context = (out.get("hookSpecificOutput") or {}).get("additionalContext", "")
-        for total, shown, rel in _HIDDEN_RULES_RE.findall(context):
-            hidden[rel] = max(hidden.get(rel, 0), int(total) - int(shown))
-    return sum(hidden.values())
 
 
 # Characters searched from each end of a very long prompt (estimate).

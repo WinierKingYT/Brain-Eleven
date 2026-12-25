@@ -84,45 +84,70 @@ def test_plain_checkbox_file_moves_only_ticked_items(vault):
     assert _all(vault) == after
 
 
-@pytest.mark.parametrize(
-    "topic, closed",
-    [
-        ("## T\n**Durum:** kapandı", True),
-        ("## T\n- **Durum**: Bitti (2026-12-01)", True),
-        ("### T\n**Durum:** İptal.", True),
-        ("## Kapananlar\n\n### T\nbitti", True),
-        ("## Kapananlar\n- T", True),
-        ("## T\n**Durum:** iptal edilmedi", False),
-        ("## T\n**Durum:** kapandı | bitti | iptal", False),
-        ("## T\n**Durum:** açık, kapandı sanıldı", False),
-        ("## T\n**Durum:** kapandı\nsonra yeniden\n**Durum:** açık", False),
-        ("## T\n**Durum:** kapandı\n- [ ] ama bu kaldı", False),
-        ("## T\n**Durum:** kapandı\n> - [ ] alıntıda kalan", False),
-        ("## Kapananlar\n\n### T\n- [ ] kaldı", False),
-        ("## T\n```\n**Durum:** kapandı\n```", False),
-        ("## T\nbitti gibi", False),
-        ("## Kapananlar neden taşınıyor T", False),
-        ("- [x] T\n  - [ ] alt iş", False),
-        ("## T\n**Durum:** kapandı\n\n### Alt\n**Durum:** açık", False),
-    ],
-)
+CLOSED = [
+    "## T\n**Durum:** kapandı",
+    "## T\nmetin\n- **Durum**: Bitti. (2026-12-01)",
+    "## T\n**Durum:** İptal 2026-12-01.",
+    "## Kapananlar\n\n### T\nbitti",
+    "## Kapananlar\n- iş AA\n\nserbest BB",
+    "## T\n**Durum:** kapandı\n\n### Alt\nmetin",
+]
+OPEN = [
+    "## T\n**Durum:** iptal edilmedi",
+    "## T\n**Durum:** kapandı ama yeniden bakılacak",
+    "## T\n**Durum:** kapandı, 2 iş kaldı",
+    "## T\n**Durum:** kapandı | bitti | iptal",
+    "## T\n**Durum:** açık, kapandı sanıldı",
+    "## T\n**Durum:** kapandı\n**Durum:** açık",
+    "## T\n**Durum:** bitti\n**Durum:** bitti",
+    "## T\n**Durum:** kapandı\n- [ ] ama bu kaldı",
+    "## T\n**Durum:** kapandı\n> - [ ] alıntıda kalan",
+    "## T\n**Durum:** kapandı\n\n### Alt\n**Durum:** açık",
+    "## T\n### Alt\n**Durum:** kapandı",
+    "## T\n#### Alt\n**Durum:** kapandı",
+    "## T\n- adım\n  - **Durum:** kapandı",
+    "## T\n- adım\n  - alt\n**Durum:** kapandı",
+    "## T\nBanka cevabında **Durum:** kapandı",
+    "## T\n`**Durum:** kapandı`",
+    "## T\n`örnek\n**Durum:** kapandı\nsatırı`",
+    "## T\n> **Durum:** kapandı",
+    "## T\n<!-- örnek:\n**Durum:** kapandı\n-->",
+    "## T\n```\n**Durum:** kapandı\n```",
+    "## T\n- adım\n    ```\n**Durum:** kapandı\n    ```",
+    "## T\n**Durum:** kapandı\n```\nkapanmamış\n\n## T2\nsürüyor",
+    "## Açık işler\n- [x] bitti\n- [ ] sürüyor",
+    "## Açık işler\n- [x] araştırıldı",
+    "## Aktif\n### T\n**Durum:** kapandı",
+    "## Kapananlar\n\n### T\n- [ ] kaldı",
+    "## Kapananlar\n\n### T\n**Durum:** açık",
+    "## Kapananlar neden taşınıyor T",
+    "- [x] T\n  - [ ] alt iş",
+    "- [x] T\nhemen altındaki satır",
+    "```\n- [x] T\n```",
+    "### T\n- [x] adım",
+]
+
+
+@pytest.mark.parametrize("topic, closed", [(t, True) for t in CLOSED] + [(t, False) for t in OPEN])
 def test_what_counts_as_closed(vault, topic, closed):
-    _append(vault, THREADS, topic + "\n\n## Uzun açık konu\n" + "bekliyor " * 400)
+    # The big open topic comes first: an unclosed fence must not hide it.
+    _append(vault, THREADS, topic + "\n\n" if topic[0] in "-`" else "")
+    _append(vault, THREADS, "## Uzun açık konu\n" + "bekliyor " * 400 + "\n\n" + (topic if topic[0] == "#" else ""))
+    before = _body(vault, THREADS)
     res = companion_compact(vault)
-    marker = topic.splitlines()[-1]
-    assert (marker not in _body(vault, THREADS)) == closed == (res["status"] == "COMPACTED")
-    if closed:
-        assert marker in _body(vault, res["archived_files"][0])
-        assert main(["--vault", str(vault), "companion-compact", "--kurtar", "--uygula"]) == 0
-        assert marker not in _body(vault, THREADS)
+    if not closed:
+        assert (res["status"], _body(vault, THREADS)) == ("UNCHANGED", before)
+        return
+    assert topic not in _body(vault, THREADS) and _body(vault, res["archived_files"][0]).endswith(topic + "\n")
+    after = _all(vault)
+    assert main(["--vault", str(vault), "companion-compact", "--kurtar", "--uygula"]) == 0
+    assert _all(vault) == after
 
 
-def test_a_closed_step_leaves_without_its_open_topic(vault):
-    _append(vault, THREADS, f"## {OLD} · Uzun konu\n- adım\n  - **Durum:** kapandı\n- [x] öbür adım\n\n" + "bekliyor " * 400)
+def test_h3_topics_close_one_by_one_when_there_is_no_h2(vault):
+    _append(vault, THREADS, "### A\n**Durum:** kapandı\n\n### B\n" + "bekliyor " * 400)
     companion_compact(vault)
-    body, arch = _body(vault, THREADS), _body(vault, "Arşiv/Threads-2026-10.md")
-    assert f"## {OLD} · Uzun konu" in body and "adım" not in body
-    assert f"## {OLD} · Uzun konu\n\n- adım\n  - **Durum:** kapandı\n\n- [x] öbür adım" in arch
+    assert "### A" not in _body(vault, THREADS) and "### B" in _body(vault, THREADS)
 
 
 def test_archived_decision_is_found_and_open_point_moves_to_threads(vault):
@@ -202,7 +227,7 @@ def test_every_failed_write_step_loses_nothing_and_rerun_adds_no_duplicate(vault
 
 
 def test_closed_topic_survives_a_failed_prune(vault, monkeypatch):
-    closed = [f"## Kapananlar\n\n### {OLD} · A\nayrıntı A", "- [x] ufak iş"]
+    closed = [f"## Kapananlar\n- {OLD} iş AA\n\nserbest BB", "- [x] ufak iş"]
     _append(vault, THREADS, f"{closed[1]}\n\n## Açık konu\n" + "bekliyor " * 400 + "\n\n" + closed[0])
     real = compact_mod.note_edit
 
@@ -217,8 +242,8 @@ def test_closed_topic_survives_a_failed_prune(vault, monkeypatch):
     monkeypatch.setattr(compact_mod, "note_edit", real)
     companion_compact(vault)
     archived = "".join(p.read_text(encoding="utf-8") for p in (vault / "Arşiv").glob("Threads-*.md"))
-    assert archived.count("ayrıntı A") == archived.count("- [x] ufak iş") == 1
-    assert "ayrıntı A" not in _body(vault, THREADS) and "## Kapananlar" in _body(vault, THREADS)
+    assert archived.count("iş AA") == archived.count("serbest BB") == archived.count("- [x] ufak iş") == 1
+    assert "iş AA" not in _body(vault, THREADS)
 
 
 def test_private_card_never_reaches_a_public_note(vault):
@@ -261,12 +286,12 @@ def test_kurtar_lists_then_restores_once(vault, capsys):
         vault,
         "Arşiv/Threads-2026-10.md",
         f"# Threads-2026-10\n\n## {OLD} · Açık konu\nmetin\n- [ ] adım\n\n## {OLD} · Biten\n**Durum:** kapandı\n\n"
-        f"## {OLD} · Zaten var\neski metin\n\n## Kapananlar\n- eski iş\n\n## {OLD} · Sonra kapandı\nmetin",
+        f"## {OLD} · Zaten var\nmetin\n- [ ] adım\n\n## Kapananlar\n- eski iş\n\n## {OLD} · Sonra kapandı\nmetin",
         THREADS,
     )
-    _old_archive(vault, "Arşiv/Threads-2026-11.md", f"# Threads-2026-11\n\n## {OLD} · Sonra kapandı\n**Durum:** bitti", THREADS)
+    _old_archive(vault, "Arşiv/Threads-2026-11.md", f"# Threads-2026-11\n\n## {OLD} · Sonra kapandı\n**Durum:** bitti\nmetin", THREADS)
     _old_archive(vault, "Arşiv/Yok-Threads-2026-10.md", "# Yok\n\n## Kayıp proje\nmetin", "Projeler/Yok/Threads.md")
-    _append(vault, THREADS, f"## {OLD} · Zaten var\nyeni metin\n\n## Kapananlar\n- son")
+    _append(vault, THREADS, f"## {OLD} · Zaten var\nmetin\nsonradan eklenen\n- [x] adım\n\n## Kapananlar\n- son")
     before = _all(vault)
 
     def run(*flags):
@@ -311,3 +336,71 @@ def test_broken_compaction_never_stops_the_session(vault, monkeypatch):
     _append(vault, THREADS, "- [x] a\n- [ ] sürüyor " + "x " * 1600)
     monkeypatch.setattr("brain_eleven.vault.hooks.companion_compact", lambda *a, **k: 1 / 0)
     assert "sürüyor" in _start(vault)
+
+
+def _kurtar(vault, capsys, *flags):
+    assert main(["--vault", str(vault), "companion-compact", "--kurtar", *flags]) == 0
+    return json.loads(capsys.readouterr().out)
+
+
+@pytest.mark.parametrize(
+    "archived, live",
+    [
+        ("## Genel\nKAYIP iş", "## Genel\nbaşka iş"),  # same title, different text
+        ("##\nKAYIP iş", ""),  # empty heading
+        ("- KAYIP iş", "## Konu\nmetin"),
+        ("### KAYIP iş\nmetin", "## Konu\nmetin"),
+        ("## KAYIP iş\n```\nkapanmamış", "## Konu\nmetin"),
+    ],
+)
+def test_kurtar_restores_exactly_once(vault, capsys, archived, live):
+    _old_archive(vault, "Arşiv/Threads-2026-10.md", f"# Threads-2026-10\n\n{archived}", THREADS)
+    if live:
+        _append(vault, THREADS, live)
+    assert (_kurtar(vault, capsys)["found"], _kurtar(vault, capsys, "--uygula")["restored"]) == (1, 1)
+    assert _body(vault, THREADS).count("KAYIP iş") == 1 and live in _body(vault, THREADS)
+    after = _all(vault)
+    assert _kurtar(vault, capsys, "--uygula")["found"] == 0
+    assert _all(vault) == after
+
+
+@pytest.mark.parametrize(
+    "field, lines",
+    [
+        ("**Karar:** Şunlar seçildi:\n  - Postgresql deposu", ["- Şunlar seçildi: (", "  - Postgresql deposu"]),
+        ("**Karar:** Şunlar:\n- A\n\n- Postgresql\n    - alt", ["- Şunlar: (", "  - A", "  - Postgresql", "      - alt"]),
+        ("**Karar:**\n\n- Postgresql\n  - neden\n\n- B", ["- Postgresql (", "  - neden", "- B ("]),
+        ("- **Karar:** Postgresql\n  - **Neden:** hızlı\n- ALMA", ["- Postgresql (", "  - **Neden:** hızlı"]),
+        ("**Karar:** Postgresql\n\nALMA düz paragraf\n- ALMA", ["- Postgresql ("]),
+        ("**Karar:** Postgresql\n**Sıradaki:** ALMA\n- ALMA", ["- Postgresql ("]),
+    ],
+)
+def test_the_whole_list_of_a_decision_is_kept(vault, field, lines):
+    _append(vault, CARDS, _cards(f"## {OLD}\n{field}\n\n" + "dolgu " * 200))
+    companion_compact(vault)
+    body = _body(vault, "Companion/Kararlar.md")
+    got = [ln for ln in body.splitlines()[1:] if ln]
+    assert len(got) == len(lines) and all(a.startswith(b) for a, b in zip(got, lines)), body
+    assert "Companion/Kararlar.md" in json.dumps(build_query_context(vault, "postgresql"), ensure_ascii=False)
+
+
+@pytest.mark.parametrize("field", ["**Açık:**\n- [x] YAPILDI\n- [ ] kalan", "- [x] **Açık:** YAPILDI\n- **Açık:** kalan", "**Açık:** Liste\n- [x] YAPILDI\n\n**Açık:** kalan"])
+def test_a_finished_point_is_not_reopened(vault, field):
+    _append(vault, CARDS, _cards(f"## {OLD}\n{field}\n\n" + "dolgu " * 200))
+    companion_compact(vault)
+    assert "YAPILDI" not in _body(vault, THREADS) and _body(vault, THREADS).count("- [ ] kalan (") == 1
+
+
+def test_a_finished_point_with_an_open_step_is_kept(vault):
+    _append(vault, CARDS, _cards(f"## {OLD}\n**Açık:**\n- [x] ana iş\n  - [ ] kalan adım\n\n" + "dolgu " * 200))
+    companion_compact(vault)
+    assert "  - [ ] kalan adım" in _body(vault, THREADS)
+
+
+def test_a_point_closed_before_is_not_reopened(vault):
+    _old_archive(vault, "Arşiv/Threads-2026-10.md", "# T\n\n## Kapananlar\n\n- [x] Disk alınacak", THREADS)
+    _append(vault, THREADS, "- [x] Fiyat sorulacak")
+    _append(vault, CARDS, _cards(f"## {OLD}\n**Açık:** Disk alınacak\n**Açık:** Fiyat sorulacak\n\n" + "dolgu " * 200))
+    before = _body(vault, THREADS)
+    companion_compact(vault)
+    assert _body(vault, THREADS) == before
