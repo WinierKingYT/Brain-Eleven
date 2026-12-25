@@ -459,7 +459,11 @@ def test_g1_six_cards_keeps_newest_and_auto_compacts_verbatim(tmp_path):
 
     # Auto-compacted Projeler/ProjeA/Last-Session.md and byte-for-byte archive
     assert len(note_read(vault, "Projeler/ProjeA/Last-Session.md")["body"]) <= 3000
-    assert len(note_read(vault, "Projeler/ProjeA/Threads.md")["body"]) <= 3000
+    # Open topics are never archived, however large the file is; one line says so instead.
+    threads_a = note_read(vault, "Projeler/ProjeA/Threads.md")["body"]
+    assert all(topic.strip() in threads_a for topic in proj_a_threads)
+    assert not list((vault / "Arşiv").glob("ProjeA-Threads-*.md"))
+    assert ctx_a.count("5 açık konu var") == 1
     arch_a = note_read(vault, "Arşiv/ProjeA-Last-Session-2026-10.md")["body"]
     assert exact_card_1.strip() in arch_a
 

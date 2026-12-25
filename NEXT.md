@@ -20,6 +20,11 @@ geçemez (`tests/test_v2_status_file.py`): biten işin ayrıntısı PR'da ve
 
 ## Şu an (2026-12-24)
 
+- **Sürüm 2.12.7:** otomatik mesajlara not eklenmez; not metninin yaklaşık yarısı onlara gidiyordu.
+- **Sürüm 2.12.6:** kural yazılmadan biten düzeltme aynı oturumda bir kez hatırlatılır (gelişim paketi 6).
+- **Sürüm 2.12.5:** dışarıdan yakalanan metin hook'la verilmez, aramada etiketli görünür (gelişim paketi 5).
+- **Sürüm 2.12.4:** oturum başında kurallar ortadan kesilmez; sığmayanın sayısı ve dosyası yazılır (gelişim paketi 3).
+- **Sürüm 2.12.3:** açık konular arşivde kaybolmaz (30 konuluk kasada 20 yerine 30'u kalır); eski karttaki karar ve açık işler taşınır; `companion-compact --kurtar` eskiden gidenleri geri koyar.
 - **Sürüm 2.12.2:** alakasız mesaja gelen not 63'te 23'ten 12'ye indi (hedef 17); uzun mesajda doğru not kısa hâlinden en çok 2 puan düşük (önce 17-19).
 - **Sürüm 2.12.1:** iş kaydı ipucu kalıcı bilgilerin 31/40'ını yakalar (önce 5/40), yanlış alarm 2/60 (önce 7/60); başkasının yazdığı saklı sette ölçüldü.
 - **Sürüm 2.12.0:** `receipt` karar ya da ders görürse hazır `learn` komutu verir; haritada karar ve dersler üstte; yedek zip içini de tarar. Bekleyen 11 oturumdan 16 geçerli not çıktı. 2.13.0 (anlamca arama) ölçüm verisini bekliyor: gerçek soru 0/20, kullanım günü en az 7 olmalı.

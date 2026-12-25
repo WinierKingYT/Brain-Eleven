@@ -25,7 +25,7 @@ ve yapması gereken adımlar, komutlarıyla.
 | İndeks güncel değil / eksik | Değişen notlar indekslenmemiş | `sync` (gerekirse `sync --force`) |
 | `clients.claude.configured: false` | Hook kurulu değil veya değişmiş | `install` (kullanıcıya hook güven onayını hatırlat) |
 | Kırık `[[bağlantı]]` uyarıları | Hedef not taşınmış/silinmiş | İlgili nottaki bağlantıyı `note-read` + `note-edit` ile güncelle |
-| `Last-Session.md` / `Threads.md` > 3000 kr. | Companion notları büyümüş | `companion-compact` |
+| `Last-Session.md` / `Threads.md` > 3000 kr. | Companion notları büyümüş | `companion-compact` (açık konular kalır; bitenlere önce `**Durum:** kapandı` yaz) |
 | Çakışan/bayat taslak notlar | Aynı konuda çift not veya eski taslak | Birleştir veya eski nota `validity: rejected` ekle |
 
 ## 2. Arama ve Bağlam Testi
