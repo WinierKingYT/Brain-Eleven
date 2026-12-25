@@ -614,16 +614,15 @@ def _quote(path: str) -> str:
 
 
 def _hidden_rule_lines(data: Any) -> list[str]:
-    """One line per client: the project whose last session start left out the most rules."""
+    """One line per client whose last session start left out rules."""
     from .session_fit import with_suffix
 
     where = {"claude": "Claude'da", "codex": "Codex'te", "antigravity": "Antigravity'de"}
     lines = []
-    for client, projects in data.items() if isinstance(data, dict) else ():
-        counts = [(n, name) for name, n in projects.items() if isinstance(n, int)] if isinstance(projects, dict) else []
-        n, name = max(counts, default=(0, ""))
-        if n > 0:
-            lines.append(f"{where.get(client, client)} kuralların {with_suffix(n)} oturum başında görünmüyor ({name or 'projesiz'})")
+    for client, last in data.items() if isinstance(data, dict) else ():
+        project, n = last if isinstance(last, list) and len(last) == 2 else ("", 0)
+        if isinstance(n, int) and n > 0:
+            lines.append(f"{where.get(client, client)} kuralların {with_suffix(n)} oturum başında görünmüyor ({project or 'projesiz'})")
     return lines
 
 

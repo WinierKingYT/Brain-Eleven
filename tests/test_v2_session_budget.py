@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import random
 import re
 import time
 
@@ -169,6 +170,7 @@ def test_rules_file_is_free_text():
         "  - eski tablo",
         "- **kural:** Dalı silme.",
         "1. Numaralı kural. **istisna:** acil iş",
+        "",
         "Commit yazarken:",
         "- Türkçe yaz.",
         "(6 kuralın hepsi gösterildi, gerekçeler: Companion/Kurallar.md)",
@@ -276,6 +278,97 @@ def test_a_wrapped_paragraph_line_stays_with_its_sentence():
     assert text.count("silme,") == text.count("Eleven onaylarsa sil") > 0
 
 
+@pytest.mark.parametrize("lead", ["Şunları asla yapma:\n", "**Yasak**\n\n", "| Araç | Yasak |\n|---|---|\n"])
+def test_a_list_intro_ends_with_its_list(lead):
+    row = "| %s | sil |" if lead[0] == "|" else "- %s sil"
+    text = lead + "\n".join(row % f"Dalı{i}" for i in range(30)) + "\n\nHer işten sonra yedek al."
+    seen = 0
+    for limit in range(60, 400):
+        shown = _rules(text, limit)
+        if "yedek al" in shown and lead.strip() in shown:
+            assert "\n\nHer işten sonra yedek al." in shown
+            seen += 1
+    assert seen
+
+
+def test_a_hand_wrapped_rule_is_never_shown_by_half():
+    text = "Eski notları ve dosyaları sil ama bunu yalnız\nEleven açıkça isterse yap.\n" + "\n".join(f"Kısa yaz {i}." for i in range(30))
+    halves = {("bunu yalnız" in shown, "Eleven açıkça" in shown) for shown in (_rules(text, limit) for limit in range(80, 420))}
+    assert halves == {(False, False), (True, True)}
+
+
+def _random_note(rng: random.Random) -> tuple[str, dict[str, tuple[str, tuple[str, ...], str]]]:
+    """A rules note and what each of its rules must be shown with: id -> (rule, headings, intro)."""
+    blocks: list[str] = []
+    rules: dict[str, tuple[str, tuple[str, ...], str]] = {}
+    heads: list[str] = []
+
+    def rule(shape: str, intro: str = "") -> str:
+        key = f"K{len(rules):03d}"
+        rules[key] = (shape.replace("%", key), tuple(heads), intro)
+        return rules[key][0]
+
+    def heading(level: int) -> None:
+        del heads[level - 1 :]
+        heads.append(f"{'#' * level} Başlık {len(blocks)}")
+        blocks.append(heads[-1])
+
+    before = ""
+    for n in range(rng.randrange(1, 9)):
+        kind = rng.choice(["list", "led list", "table", "led table", "wrapped", "lines"])
+        # A plain list right after a list is the same list, and a paragraph right above a list leads it.
+        if rng.random() < 0.4 or before in ("wrapped", "lines") or (before.endswith("list") and kind == "list"):
+            heading(rng.randrange(1, min(len(heads) + 2, 4)))
+        intro = rng.choice([f"Şunları asla yapma {n}:", f"**Yasak {n}**", f"Eleven onayı olmadan\nyapma {n}"]) if "led" in kind else ""
+        top = intro + rng.choice(["\n", "\n\n"]) if intro else ""
+        count = range(rng.randrange(1, 9))
+        if kind.endswith("table"):
+            header = f"| Araç {n} | Yasak |\n|---|:-:|"
+            under = f"{intro}\n{header}" if intro else header
+            blocks.append(top + header + "\n" + "\n".join(rule("| % | silme |", under) for _ in count))
+        elif kind.endswith("list"):
+            shapes = ["- % sil", "- **kural:** % sil.\n  Ama sor:\n  - iç\n  Yoksa dur.", "- % uzun\nsatır", "- % sil\n  ```\n  # kod\n  ```\n  bitti"]
+            blocks.append(top + "\n".join(rule(rng.choice(shapes), intro) for _ in count))
+        elif kind == "wrapped":
+            blocks.append("\n".join(rule("% işini sil ama bunu yalnız\nEleven isterse yap.") for _ in count))
+        else:
+            blocks.append("\n".join(rule("% işini yap") for _ in count))
+        before = kind
+    return "\n\n".join(blocks), rules
+
+
+def test_random_notes_show_whole_rules_under_their_own_headings():
+    rng = random.Random(11)
+    for _ in range(150):
+        note, rules = _random_note(rng)
+        intros = {intro for _, _, intro in rules.values() if intro}
+        for limit in range(60, len(note), 7):
+            shown = _rules(note, limit)
+            assert len(shown) <= limit
+            if not shown or shown == f"## Genel Kurallar\n{note}" or "kesilerek" in shown:
+                assert "kesilerek" not in shown or len(rules) == 1
+                continue
+            *body, count = shown.split("\n")[1:]
+            left, heads, intro, seen = "\n".join(body), [], "", 0
+            while left:  # read it the way an agent does: a blank line ends what an intro leads
+                key = re.search(r"K\d{3}", left)
+                rule = rules[key.group()][0] if key else ""
+                lead = next((x for x in sorted(intros, key=len, reverse=True) if left.startswith(x + "\n")), "")
+                if left[0] == "\n":
+                    piece, intro = "", ""
+                elif left[0] == "#":
+                    piece, intro = left.split("\n")[0], ""
+                    heads = [*heads[: piece.index(" ") - 1], piece]
+                elif lead:
+                    piece = intro = lead
+                else:
+                    assert rule and left.startswith(rule), (note, limit, left)
+                    piece, seen = rule, seen + 1
+                    assert (tuple(heads), intro) == rules[key.group()][1:], (note, limit, shown)
+                left = left[len(piece) + 1 :]
+            assert count.startswith(f"({len(rules)} kuraldan {seen}'"), (note, limit, shown)
+
+
 def test_unclosed_comments_do_not_slow_the_start():
     started = time.perf_counter()
     _rules("<!-- a\n" * 20_000, 1500)
@@ -320,7 +413,7 @@ def test_doctor_names_the_client_and_project_that_miss_rules(tmp_path, monkeypat
     assert lines() == []
 
     state = next((tmp_path / "state").rglob(hooks.HIDDEN_RULES))
-    state.write_text('{"codex": 3, "claude": {"Film": "x"}}', encoding="utf-8")
+    state.write_text('{"codex": 3, "claude": ["Film", "x"]}', encoding="utf-8")
     assert lines() == []
     monkeypatch.setattr(hooks, "HIDDEN_RULES", "yok/\0")  # a failing write must not cost the session its context
     _put(vault, "Companion/Kurallar.md", "\n".join(GENERAL * 9))

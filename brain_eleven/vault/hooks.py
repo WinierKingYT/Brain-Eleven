@@ -125,7 +125,7 @@ MAX_SUBAGENT_CHARS = 2500
 CODEX_MAX_CONTEXT_TOKENS = 2200
 CODEX_MAX_CONTEXT_BYTES = (CODEX_MAX_CONTEXT_TOKENS - 1) * 3
 LAST_HOOK_BY_CLIENT = "last-hook-by-client.json"
-HIDDEN_RULES = "hidden-rules.json"  # client -> project -> rules left out of its last session start
+HIDDEN_RULES = "hidden-rules.json"  # client -> [project, rules left out] of its last session start
 # B3: room for a standard card essence (Kontrol Listesi + Kaçınılacaklar) per hook (estimates)
 SESSION_STANDARD_CHARS = 2000
 SUBAGENT_STANDARD_CHARS = 1200
@@ -1045,14 +1045,13 @@ def _correction_reminder(vault_root: Path, project: str | None, session_id: str)
 
 
 def _record_hidden_rules(vault_root: Path, client: str, project: str, hidden: int) -> None:
-    """Keep how many rules this start left out, for ``doctor`` (fail-open; written only when it changed)."""
+    """Keep how many rules the client's last start left out, for ``doctor`` (fail-open; written only when it changed)."""
     try:
         path = state_dir_for_vault(vault_root) / HIDDEN_RULES
         data = _read_json(path, {})
         data = data if isinstance(data, dict) else {}
-        projects = data.get(client) if isinstance(data.get(client), dict) else {}
-        if projects.get(project, 0) != hidden:
-            _atomic_write_json(path, {**data, client: {**projects, project: hidden}})
+        if data.get(client) != [project, hidden]:
+            _atomic_write_json(path, {**data, client: [project, hidden]})
     except Exception:
         pass
 

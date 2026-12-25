@@ -14,10 +14,11 @@ from .compact import _fence_flags, _line_key, _split_sections, _units
 
 Measure = Callable[[str], int]
 Fitter = Callable[..., str]
-Head = tuple[int, int, str]  # level, line number, text
+Head = tuple[int, int, str]  # level (_INTRO for the line leading one list or table), line number, text
 Item = tuple[str, tuple[Head, ...]]  # text, headings above it
 
 GENERAL_RULES, PROJECT_RULES, HANDOFF, PROJECT_TOPICS, TOPICS, CORE = range(1, 7)  # spare room goes in this order
+_INTRO = 9
 _RULES_FLOOR = 300  # (tahmin) kept free for each rules section: the count line and about one rule
 _TOPIC_PART_CHARS = 160
 
@@ -33,7 +34,8 @@ _REASON_RE = re.compile(
     r"(?=\*\*[^*]{1,40}(?::\*\*|\*\*:)|$)",
     re.IGNORECASE,
 )
-_ENDED_RE = re.compile(r"[.!?][\"'”’)*_`]*[ \t]*$")
+_SETEXT_RE = re.compile(r"(?:=+|-{2,})$")
+_ENDED_RE = re.compile(r"[.!?…][\"'”’)*_`]*[ \t]*$")
 _NEXT_STEP_RE = re.compile(
     r"(?:^[ \t>]*(?:[-*+][ \t]+)?|\*\*)(?:sonraki|sıradaki)(?:[ \t]+ad[ıi]m\w*)?[ \t]*\**[ \t]*:[ \t]*\**"
     r"[ \t]*(?:\n[ \t]*[-*+][ \t]+)?(\S.*)",
@@ -93,77 +95,128 @@ def _indent(line: str) -> int:
     return len(line) - len(line.lstrip())
 
 
-def _rules(text: str) -> list[Item]:
-    """Every rule of a free-text note with the lines it depends on: headings, the paragraph above a list, a table's header.
+def _leads(item: str) -> bool:
+    """Whether a list item ends in a line about the items after it: "- Asla:" or "Bunları yapma" right under an item."""
+    before, _, last = item.rpartition("\n")
+    if not before or _indent(last):
+        return last.rstrip(" *").endswith(":")
+    return _is_label(last) or bool(_ENDED_RE.search(before)) and not _ENDED_RE.search(last)
 
-    A rule is a list item with what is under it, a table row, or a line of a paragraph (a wrapped line stays with its
-    first half). A heading with nothing under it is a rule too.
+
+def _sentences(para: list[str], whole: bool) -> list[str]:
+    """Rules of a paragraph: its sentences by line; its lines when none ends like a sentence; all of it when in doubt."""
+    if whole or any(map(_is_label, para)):
+        return ["\n".join(para)]
+    ended = any(map(_ENDED_RE.search, para))
+    out: list[str] = []
+    for line in para:
+        if ended:
+            starts = bool(out and _ENDED_RE.search(out[-1])) and not _REASON_RE.match(line)
+        else:
+            starts = bool(out) and out[-1][-1] != "," and not line.lstrip()[0].islower()
+        if starts or not out:
+            out.append(line)
+        else:
+            out[-1] += "\n" + line
+    return out
+
+
+def _rules(text: str) -> list[Item]:
+    """Every rule of a free-text note with what gives it its meaning: its headings and the line leading its list or table.
+
+    A rule is a list item with what is under it, a table row, or a sentence of a paragraph. In doubt lines are joined.
+    A heading with nothing under it is a rule too.
     """
     lines = [ln.rstrip() for ln in _BLOCK_COMMENT_RE.sub("", text).splitlines()]
-    out: list[tuple[int, str, tuple[Head, ...]]] = []
+    out: list[Item] = []
     heads: list[Head] = []
-    every_head: list[tuple[Head, tuple[Head, ...]]] = []
+    intro: tuple[Head, ...] = ()  # leads only the open list or table
+    para: list[str] = []
     indent = -1  # of the open list item; -1 = none
-    para = 0  # rules read from the paragraph just above, which become the heading of a list below them
-    gap = table = False
+    table = 0  # 1 = its header is read, 2 = its rows
+    whole = gap = unused = False  # whole: the paragraph cannot be split; unused: nothing is under the last heading
+
+    def add(rule: str) -> None:
+        nonlocal unused
+        out.append((rule, (*heads, *intro)))
+        unused = False
+
+    def end_paragraph() -> None:
+        nonlocal intro, whole
+        intro = ()
+        for rule in _sentences(para, whole) if para else []:
+            add(rule)
+        para.clear()
+        whole = False
 
     def add_head(level: int, no: int, head: str) -> None:
-        heads[:] = [h for h in heads if h[0] < level]
-        every_head.append(((level, no, head), tuple(heads)))
-        heads.append((level, no, head))
+        nonlocal intro, unused
+        if unused and heads[-1][0] >= level:
+            out.append((heads[-1][2], tuple(heads[:-1])))
+        heads[:] = [h for h in heads if h[0] < level] + [(level, no, head)]
+        intro, unused = (), True
 
-    def glue(more: str) -> None:
-        out[-1] = (out[-1][0], f"{out[-1][1]}\n{more}", out[-1][2])
+    def lead(no: int, *more: str) -> None:
+        nonlocal intro
+        intro = ((_INTRO, no, "\n".join([*(h[2] for h in intro), *more])),)
 
     for k, (line, fenced) in enumerate(zip(lines, _fence_flags(lines)[0])):
-        below = next((ln for ln in lines[k + 1 : k + 3] if ln), "")
-        bullet = _BULLET_RE.match(line)
-        if fenced and out and out[-1][2] == tuple(heads):
-            glue(line)
-        elif not fenced and (not line or _RULER_RE.match(line)):
-            gap, table = True, False
+        if not line and not fenced:
+            gap = True
             continue
-        elif not fenced and (head := _HEAD_RE.match(line)):
-            add_head(len(head.group(1)), k, line)
-            indent, para, table = -1, 0, False
+        below = lines[k + 1] if k + 1 < len(lines) else ""
+        bullet = None if fenced else _BULLET_RE.match(line)
+        head = None if fenced else _HEAD_RE.match(line)
+        ruler = not fenced and _RULER_RE.match(line)
+        if table and (gap or bullet or fenced):
+            table, intro = 0, ()
+        header = not fenced and not table and "|" in line and "|" in below and _TABLE_RULE_RE.match(below)
+        if indent >= 0 and (fenced or _indent(line) > indent or not (gap or bullet or head or ruler or header)):
+            out[-1] = (out[-1][0] + ("\n\n" if gap else "\n") + line, out[-1][1])
+        elif fenced:
+            para.append(line)
+            whole = True
+        elif para and not gap and _SETEXT_RE.match(line):
+            add_head(1 if line[0] == "=" else 2, k, "\n".join([*para, line]))
+            para.clear()
+        elif head or ruler:
+            end_paragraph()
+            if head:
+                add_head(len(head.group(1)), k, line)
+            else:
+                lead(k, line)  # keeps the list below apart from the one above
+            indent, table = -1, 0
         elif table:
             if not _TABLE_RULE_RE.match(line):
-                out.append((k, line, tuple(heads)))
-        elif indent >= 0 and (_indent(line) > indent or not (bullet or gap)):
-            glue("\n" + line if gap else line)
-        elif bullet or ("|" in line and "|" in below and _TABLE_RULE_RE.match(below)):
-            last = out[-1][1].rpartition("\n")[2] if indent >= 0 else ""
+                if table == 1:
+                    lead(k, out.pop()[0])
+                table = 2
+                add(line)
+        elif bullet or header:
             if para:
-                add_head(8, k, "\n".join(rule for _, rule, _ in out[-para:]))
-                del out[-para:]
-            elif last and not _indent(last) and not _BULLET_RE.match(last) and _is_label(last):
-                add_head(7, k, last)  # "Şunları yapma:" right under an item is about the items below it
-            indent, para, table = _indent(line) if bullet else -1, 0, not bullet
-            if table:
-                add_head(9, k, f"{line}\n{below}")
-            elif line.endswith(":") and _indent(below) <= indent:
-                add_head(7, k, line)
-                indent = -1
-            else:
-                out.append((k, line, tuple(heads)))
+                intro = ()
+                lead(k, *para)
+                para.clear()
+                whole = False
+            elif indent >= 0 and header:
+                intro = ()
+            elif indent >= 0 and _leads(out[-1][0]):
+                lead(k, out.pop()[0])
+            indent, table = (_indent(line), 0) if bullet else (-1, 1)
+            add(line if bullet else f"{line}\n{below}")
         else:
-            before = lines[k - 1] if para and not gap else ""
+            if para and gap and _is_label(para[-1]):
+                para.append("")
+                whole = True
+            elif gap:
+                end_paragraph()
+            para.append(line)
             indent = -1
-            if _is_label(line):
-                add_head(7, k, line)
-                para = 0
-            elif before and (before[-1] == "," or before[-1] not in ".!?;" and line.lstrip()[:1].islower()):
-                glue(line)
-            else:
-                out.append((k, line, tuple(heads)))
-                para = para + 1 if before else 1
         gap = False
-    used: set[Head] = {h for _, _, above in out for h in above}
-    for h, above in reversed(every_head):
-        if h not in used:
-            out.append((h[1], h[2], above))
-            used.update(above)
-    return [(rule, above) for _, rule, above in sorted(out, key=lambda r: r[0])]
+    end_paragraph()
+    if unused:
+        out.append((heads[-1][2], tuple(heads[:-1])))
+    return out
 
 
 def _without_reason(rule: str) -> str:
@@ -186,8 +239,13 @@ def _without_reason(rule: str) -> str:
 
 def _with_heads(items: Iterable[Item]) -> list[str]:
     lines: list[str] = []
-    drawn: set[tuple[int, int, str]] = set()
+    drawn: set[Head] = set()
+    intro: list[Head] = []
     for text, above in items:
+        now = [h for h in above if h[0] == _INTRO]
+        if lines and now != intro:
+            lines.append("")  # the line that led the list above does not lead what follows
+        intro = now
         lines.extend(h[2] for h in above if h not in drawn)
         drawn.update(above)
         lines.append(text)
@@ -203,7 +261,8 @@ def _cut_at_sentence(text: str, limit: int, measure: Measure) -> str:
 def _pick(title: str, items: list[Item], order: Iterable[int], limit: int, measure: Measure, what: str, rel: str) -> str:
     """As many items as fit, tried in *order* and drawn in list order, then the count line.
 
-    A rule that does not fit is passed over; other items stop there. When nothing fits the first one is cut.
+    A rule that does not fit is passed over, and cut only when it is the whole note. Other items stop at the first that
+    does not fit, and show its start while there is room.
     """
     def note(shown: int, how: str = "") -> str:
         return f"({len(items)} {what} {with_suffix(shown)} {how}gösterildi, tamamı: {rel})"
@@ -215,7 +274,7 @@ def _pick(title: str, items: list[Item], order: Iterable[int], limit: int, measu
     missed: list[int] = []
     for i in order:
         text, above = items[i]
-        cost = measure(text) + 1 + sum(measure(h[2]) + 1 for h in set(above) - drawn)
+        cost = measure(text) + 1 + sum(measure(h[2]) + (3 if h[0] == _INTRO else 1) for h in set(above) - drawn)
         if cost <= room:
             room -= cost
             picked[i] = items[i]
@@ -226,12 +285,10 @@ def _pick(title: str, items: list[Item], order: Iterable[int], limit: int, measu
                 break
     shown = len(picked)
     count = note(shown)
-    # A note of long lines would lose most of its text: there the next line is cut as well.
-    if missed and room > 40 and (not picked or (what == "satırdan" and room > limit // 4)):
+    if missed and room > 40 and (len(items) == 1 if rules else not picked or room > limit // 4):
         text = "\n".join(_with_heads([items[missed[0]]]))
-        cut = (_cut_at_sentence if rules else _fit_measured)(text, room - 11, measure)
-        picked[missed[0]] = (cut, ())
-        if not shown and len(cut) > len(text) - len(items[missed[0]][0]):  # else only its headings are there
+        picked[missed[0]] = ((_cut_at_sentence if rules else _fit_measured)(text, room - 11, measure), ())
+        if not shown:
             shown, count = 1, note(1, "kesilerek ")
     fitted = Fitted("\n".join([f"## {title}", *_with_heads(picked[i] for i in sorted(picked)), count]))
     fitted.hidden = len(items) - shown if rules else 0
