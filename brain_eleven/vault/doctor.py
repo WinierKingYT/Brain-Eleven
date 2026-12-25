@@ -12,8 +12,10 @@ from datetime import datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path
+import shutil
 import sqlite3
 import sys
+import tempfile
 from typing import Any
 import unicodedata
 
@@ -628,6 +630,90 @@ def doctor(
 
 
 _SUMMARY_MAX_STEPS = 5
+
+_MESSAGE_CANDIDATES = 8
+_OUTCOME_TR = {
+    "repeat": "bu oturumda zaten verilmişti",
+    "full": "yer kalmadı (bir mesajda en çok 3 not, 3500 karakter)",
+    "empty": "verilecek metni yok",
+    "secret": "adı şifreye benziyor, verilmedi",
+    "rejected": "geçersiz sayılmış (validity: rejected)",
+    "untrusted": "dış kaynak, doğrulanmadı (untrusted)",
+    "replaced": "yerine yenisi yazılmış",
+    "folder": "Arşiv, Günlük ve eşanlamlı notları mesajda aranmaz",
+    "project": "başka proje",
+}
+
+
+def _candidate_line(cand: dict[str, Any]) -> str:
+    from .hooks import _is_secret_line
+
+    outcome = cand["outcome"]
+    if outcome == "private":
+        return "gizli not"
+    score, limit = cand.get("gate") or (None, None)
+    if outcome == "given":
+        text = "verildi" + (" (standart kartı)" if "standard" in cand else "")
+        if score is not None:
+            text += f" (eşik puanı {score:.3f}, gereken {limit:.2f})"
+    elif outcome != "gate":
+        text = _OUTCOME_TR[outcome]
+    elif score is None:
+        text = "eşikte elendi: mesajda eşiğin sayacağı kelime yok"
+    elif score >= limit:
+        text = f"eşikte elendi: puan {score:.3f}, gereken {limit:.2f}, ama yalnız bir kelime eşleşti (en az 2 gerekir)"
+    else:
+        text = f"eşikte elendi: puan {score:.3f}, gereken {limit:.2f}"
+    name = "[redacted]" if _is_secret_line(cand["rel_path"]) else cand["rel_path"]
+    found = f" [arama puanı {cand['score']:.2f}]" if "score" in cand else ""
+    return f"{name}: {text}{found}"
+
+
+def explain_message(vault: str | Path, message: str, *, project: str | None = None) -> str:
+    """Turkish lines saying which notes the message hook gives for *message*, and why not the others.
+
+    Runs the hook's own selection on a temporary copy of the state folder, so an index refresh stays in the copy.
+    """
+    from .hooks import _load_session_state, prompt_candidates, prompt_search, resolve_project_label, searchable_prompt
+
+    vault_root = validate_vault_root(vault)
+    prompt, words = searchable_prompt(message)
+    if len(words) < 2:
+        return "Not aranmadı: mesajda en az iki anlamlı kelime olmalı."
+    project = project or resolve_project_label(vault_root, os.getcwd())
+    session_id = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
+    injected = dict(_load_session_state(vault_root, "claude", session_id, project)[1]["injected"]) if session_id else {}
+    state = state_dir_for_vault(vault_root)
+    previous = os.environ.get("BRAIN_ELEVEN_STATE_DIR")
+    with tempfile.TemporaryDirectory(prefix="brain-eleven-", ignore_cleanup_errors=True) as tmp:
+        os.environ["BRAIN_ELEVEN_STATE_DIR"] = tmp
+        try:
+            copy = state_dir_for_vault(vault_root)
+            copy.mkdir(parents=True)
+            for path in state.iterdir() if state.is_dir() else ():
+                if path.is_file() and not path.name.endswith((".jsonl", "-shm")):
+                    shutil.copy2(path, copy)
+            # Unfinished writes stay out: recovering them would change the vault.
+            if any((state / "intents").glob("*.json")):
+                (copy / "index-stale.marker").touch()
+            rows = list(prompt_candidates(vault_root, prompt, words, project, injected))
+            dropped = prompt_search(vault_root, prompt, project, only_dropped=True)
+        finally:
+            if previous is None:
+                del os.environ["BRAIN_ELEVEN_STATE_DIR"]
+            else:
+                os.environ["BRAIN_ELEVEN_STATE_DIR"] = previous
+    rows += [{"rel_path": hit["rel_path"], "score": hit["score"], "outcome": hit["dropped"]} for hit in dropped]
+    # Given notes first, so the cut to eight never hides one.
+    rows.sort(key=lambda c: (c["outcome"] != "given", -c.get("score", 0.0) if c["outcome"] != "given" else 0.0))
+    lines = [
+        f"Proje: {project or 'yok'}. Oturum: "
+        + ("bu oturum." if session_id else "bilinmiyor, daha önce verilen notlar hesaba katılmadı.")
+    ]
+    lines += [f"{n}. {_candidate_line(cand)}" for n, cand in enumerate(rows[:_MESSAGE_CANDIDATES], 1)]
+    if not rows:
+        lines.append("Aday yok: arama bu kelimelerle not bulamadı.")
+    return "\n".join(lines)
 
 
 def _quote(path: str) -> str:

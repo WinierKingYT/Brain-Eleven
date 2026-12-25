@@ -32,6 +32,7 @@ ve yapması gereken adımlar, komutlarıyla.
 
 - `context "<soru>" --project "<Proje>"` ile aramanın doğru notları bulduğunu
   doğrula.
+- Bir not mesajda gelmediyse `doctor --mesaj "<mesaj>" --project "<Proje>"`: adayları ve gelmeme nedenini söyler, hiçbir şey yazmaz.
 - `recall-probe` ile oturum başı ve istem anı bağlam kapsamını ölç.
 - `measure` ile kasa boyutlarını ve son hook gecikmesini gör.
 
