@@ -117,7 +117,7 @@ def _build_contract_payload() -> dict[str, object]:
                 "flags": ["--job", "--next", "--file", "--client", "--last", "--budget", "--json"],
             },
             {"name": "sync", "flags": ["--force"]},
-            {"name": "doctor", "flags": ["--home", "--fix", "--fix-tags", "--ozet"]},
+            {"name": "doctor", "flags": ["--home", "--fix", "--fix-tags", "--ozet", "--mesaj", "--project"]},
             {"name": "dream", "args": ["<prepare|apply>", "[<plan.json>]"], "flags": ["--project", "--days", "--budget"]},
             {"name": "rapor", "flags": ["--days", "--ozet"]},
             {
@@ -415,6 +415,8 @@ def main(argv: list[str] | None = None) -> int:
     doc_cmd.add_argument("--fix", action="store_true", help="regenerate project Harita.md map notes")
     doc_cmd.add_argument("--fix-tags", action="store_true", help="canonicalize existing note tags via Bilgi/Etiketler.md")
     doc_cmd.add_argument("--ozet", action="store_true", help="short Turkish summary with next steps instead of JSON")
+    doc_cmd.add_argument("--mesaj", default=None, help="show which notes the message hook would give for this text and why not the others; writes nothing")
+    doc_cmd.add_argument("--project", default="", help="project for --mesaj (default: from the current folder)")
 
     tags_cmd = sub.add_parser("tags", help="list canonical tags and unknown tag counts")
     tags_cmd.add_argument("--json", action="store_true")
@@ -994,6 +996,12 @@ def main(argv: list[str] | None = None) -> int:
                 from .runtime.install import uninstall
 
                 result = uninstall(vault, home=args.home)
+            elif args.command == "doctor" and args.mesaj is not None:
+                from .vault.doctor import explain_message
+
+                _require_vault(vault)
+                print(explain_message(vault, args.mesaj, project=args.project or None))
+                return 0
             elif args.command == "doctor":
                 from .vault import doctor
 
