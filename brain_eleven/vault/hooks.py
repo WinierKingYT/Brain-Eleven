@@ -1363,6 +1363,17 @@ def passes_prompt_gate(
     return sum(g > 0 for g in found) >= HOOK_MIN_MATCHED and score >= HOOK_MIN_GATE_SCORE
 
 
+# Reports the harness sends as a prompt: the agent asked for them and their words match notes by chance.
+# In real use they took about half of the note text given on messages.
+_NOT_TYPED = (
+    "<task-notification>",
+    "another claude session sent a message:",
+    "[system notification - not user input]",
+    "stop hook feedback:",
+    "this session is being continued from a previous conversation",
+)
+
+
 def handle_user_prompt(
     vault: str | Path, payload: dict[str, Any], *, client: str = "claude", track_corrections: bool = True
 ) -> dict[str, Any]:
@@ -1395,6 +1406,8 @@ def handle_user_prompt(
     except Exception:
         pass
     if not isinstance(prompt, str) or not prompt.strip():
+        return {}
+    if prompt.lstrip()[:60].casefold().startswith(_NOT_TYPED):
         return {}
     if len(prompt) > 2 * PROMPT_EDGE_CHARS:
         # A pasted log or file: the request itself is at the start or the end.

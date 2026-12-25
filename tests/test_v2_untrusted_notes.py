@@ -260,3 +260,13 @@ def test_compact_does_not_carry_outside_text_into_a_trusted_note(vault):
         companion_compact(vault, project="p")
         assert (vault / "Projeler/p/Kararlar.md").exists() is carried
         assert ((vault / rel).read_bytes() != before) is carried
+
+
+def test_recover_leaves_an_archive_of_outside_text_alone(vault):
+    from brain_eleven.vault.compact import recover_threads
+
+    topic = "# Arşiv\n\n## 2026-10-02 · Dış konu\nDışarıdan gelen metin.\n"
+    for trust, found in (("untrusted", 0), ("trusted", 1)):
+        _write(vault, "Arşiv/Threads-2026-10.md", f"---\ntype: archive\nsource: Companion/Threads.md\ntrust: {trust}\n---\n{topic}")
+        sync_vault(vault)
+        assert recover_threads(vault)["found"] == found

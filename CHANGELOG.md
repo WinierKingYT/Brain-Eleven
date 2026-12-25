@@ -17,6 +17,17 @@ Paket kayıtlarına (PyPI vb.) yayın yapılmaz.
 
 ## [Yayınlanmadı]
 
+## [2.12.7] - 2026-12-25
+
+Kimsenin yazmadığı mesajlara not eklenmez.
+
+### Düzeltildi
+- Görev bildirimi, başka oturumun mesajı, sistem bildirimi, Stop uyarısı ve özetten devam mesajı artık not çekmez. Gerçek kullanımda mesajlara eklenen not metninin yaklaşık yarısı bunlara gidiyordu.
+- `companion-compact --kurtar`, dış kaynaklı işaretli arşivi atlar.
+
+### Bilinen sınırlar
+- Başka bir oturum yeni bir iş gönderirse o mesaja not eklenmez; ajan `context` ile arayabilir.
+
 ## [2.12.6] - 2026-12-25
 
 Düzeltme, oturum bitmeden de hatırlatılır.
