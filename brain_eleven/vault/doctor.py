@@ -259,6 +259,16 @@ def _data_sufficiency_safe(vault_root: Path, index_ok: bool) -> dict[str, Any]:
         return {}
 
 
+def _hidden_rules_safe(vault_root: Path, client: str) -> int:
+    """Rules cut from session starts; Codex has the smallest budget, so it speaks for all clients (fail-open)."""
+    try:
+        from .hooks import hidden_rule_count
+
+        return hidden_rule_count(vault_root, client)
+    except Exception:
+        return 0
+
+
 def _backup_lines_safe(vault_root: Any) -> list[str]:
     try:
         from brain_eleven.runtime.backup import ozet_satirlari
@@ -597,6 +607,7 @@ def doctor(
         "standard_usage": _standard_usage_safe(vault_root),
         "data_sufficiency": _data_sufficiency_safe(vault_root, index_ok),
         "backup": _backup_lines_safe(vault_root),
+        "rules_hidden": _hidden_rules_safe(vault_root, "codex" if codex_health else "claude") if index_ok else 0,
     }
     if maps_regenerated is not None:
         result["maps_regenerated"] = maps_regenerated
@@ -691,6 +702,11 @@ def format_doctor_summary(result: dict[str, Any]) -> str:
     lines.append(f"Vektör arama: {vec}")
     if data.get("line"):
         lines.append(f"Ölçüm verisi: {data['line']}")
+
+    if result.get("rules_hidden"):
+        from .session_fit import with_suffix
+
+        lines.append(f"Kuralların {with_suffix(result['rules_hidden'])} oturum başında görünmüyor")
 
     for card in result.get("root_cards") or []:
         lines.append(

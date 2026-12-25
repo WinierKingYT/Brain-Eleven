@@ -31,6 +31,24 @@ from .compact import STALE_TOPIC_DAYS, _split_sections, closed_topic_count, comp
 from .frontmatter import decode_note_bytes, parse_note, read_note_text, soz_suffix
 from .index import HOOK_SYNC_INTERVAL_S, build_match_excerpt, index_db_path, search_notes, sync_vault, sync_vault_if_needed
 from .paths import is_safe_vault_file, is_v2_vault, state_dir_for_vault, validate_vault_root
+from .session_fit import (
+    CORE,
+    GENERAL_RULES,
+    HANDOFF,
+    PROJECT_RULES,
+    PROJECT_TOPICS,
+    TOPICS,
+    Fitter,
+    Section,
+    _fit_measured,
+    _fit_text,
+    _utf8_len,
+    allocate,
+    handoff_fitter,
+    rules_fitter,
+    text_fitter,
+    topics_fitter,
+)
 from .search_text import meaningful_tokens, normalize_turkish, token_matches, tokenize
 from .temporal import TemporalSpan, note_date, parse_temporal, strip_temporal_tokens
 from .standard_usage import record_usage, rule_file_slug, standard_slug_from_rel
@@ -79,6 +97,8 @@ CODEX_MAX_CONTEXT_BYTES = (CODEX_MAX_CONTEXT_TOKENS - 1) * 3
 LAST_HOOK_BY_CLIENT = "last-hook-by-client.json"
 # B3: room for a standard card essence (Kontrol Listesi + Kaçınılacaklar) per hook (estimates)
 SESSION_STANDARD_CHARS = 2000
+GENERAL_RULES_CHARS = 1500
+PROJECT_RULES_CHARS = 1000
 SUBAGENT_STANDARD_CHARS = 1200
 PROMPT_STANDARD_CHARS = 1200
 MAX_SKILL_CHARS = 800
@@ -117,38 +137,6 @@ def _scrub_text(text: str) -> str:
 
 def _is_secret_line(text: str) -> bool:
     return bool(contains_secret(text) or contains_any_secret(text))
-
-
-def _fit_text(text: str, limit: int) -> str:
-    if limit <= 0:
-        return ""
-    if len(text) <= limit:
-        return text
-    if limit <= 2:
-        return text[:limit]
-    marker = "\n…"
-    cut = text.rfind("\n", 0, max(0, limit - len(marker)))
-    if cut <= 0 or cut < limit // 4:
-        return text[: max(0, limit - 1)].rstrip() + "…"
-    return text[:cut].rstrip() + marker
-
-
-def _utf8_len(text: str) -> int:
-    return len(text.encode("utf-8"))
-
-
-def _fit_measured(text: str, limit: int, measure: Callable[[str], int]) -> str:
-    """Like ``_fit_text`` but for any length measure (chars or UTF-8 bytes)."""
-    if limit <= 0:
-        return ""
-    if measure(text) <= limit:
-        return text
-    n = min(len(text), limit)
-    fitted = _fit_text(text, n)
-    while n > 0 and measure(fitted) > limit:
-        n = max(0, min(n - 1, int(n * limit / max(1, measure(fitted))) - 1))
-        fitted = _fit_text(text, n)
-    return fitted
 
 
 def _context_budget(client: str, max_chars: int) -> tuple[int, Callable[[str], int]]:
@@ -922,7 +910,7 @@ def _project_companion_paths(project: str | None) -> tuple[str, str, str, str]:
     return ("Companion/Last-Session.md", "Last-Session", "Companion/Threads.md", "Threads")
 
 
-def _auto_compact_if_oversized(vault_root: Path, rel_path: str, archive_stem: str) -> str | None:
+def _auto_compact_if_oversized(vault_root: Path, rel_path: str, archive_stem: str, *, write: bool = True) -> str | None:
     """Compact an oversized handoff/threads note on SessionStart (fail-open, verbatim archive).
 
     Returns a warning when open topics alone keep Threads.md over the limit.
@@ -934,7 +922,7 @@ def _auto_compact_if_oversized(vault_root: Path, rel_path: str, archive_stem: st
         is_threads = rel_path.endswith("/Threads.md")
         # Open topics stay, so the file can be oversized at every start: skip the compaction (it also redraws
         # all project maps) when nothing in it is closed.
-        if not is_threads or closed_topic_count(note["body"]):
+        if write and (not is_threads or closed_topic_count(note["body"])):
             companion_compact(
                 vault_root,
                 max_chars=_AUTO_COMPACT_MAX_CHARS,
@@ -959,57 +947,13 @@ def _build_section(title: str, content: str, cap: int, note_ref: tuple[str, str]
     return _fit_text(block, cap), note_ref
 
 
-def _build_tail_section(
-    title: str,
-    content: str,
-    cap: int,
-    note_ref: tuple[str, str] | None = None,
-) -> tuple[str, tuple[str, str] | None] | None:
-    """Build a section keeping newest ``## `` / ``### `` sections (or tail lines) first."""
-    cleaned = _scrub_text(content)
-    if not cleaned:
-        return None
-    header = f"## {title}\n"
-    avail = cap - len(header)
-    if avail <= 20:
-        return None
-
-    _, sections = _split_sections(cleaned)
-    if sections:
-        chosen: list[str] = []
-        used = 0
-        for sec in reversed(sections):
-            sep = 2 if chosen else 0
-            if used + sep + len(sec) <= avail:
-                chosen.append(sec)
-                used += sep + len(sec)
-            else:
-                if not chosen:
-                    chosen.append(_fit_text(sec, avail))
-                break
-        body_text = "\n\n".join(chosen)
-        return _fit_text(header + body_text, cap), note_ref
-
-    full = header + cleaned
-    if len(full) <= cap:
-        return full, note_ref
-
-    kept_lines: list[str] = []
-    used = 0
-    for ln in reversed(cleaned.splitlines()):
-        stripped = ln.rstrip()
-        if not stripped:
-            continue
-        sep = 1 if kept_lines else 0
-        if used + sep + len(stripped) <= avail:
-            kept_lines.append(stripped)
-            used += sep + len(stripped)
-        else:
-            if not kept_lines:
-                kept_lines.append(_fit_text(stripped, avail))
-            break
-    body_text = "\n".join(reversed(kept_lines))
-    return _fit_text(header + body_text, cap), note_ref
+def _note_section(note: dict[str, Any] | None, title: str, cap: int, fitter: Callable[[str, str, str], Fitter], rank: int = 0) -> list[Section]:
+    """The note as a section of at most *cap* characters, or nothing when it is missing or empty."""
+    cleaned = _scrub_text(note["body"]) if note and _has_real_markdown_content(note["body"]) else ""
+    if not note or not cleaned:
+        return []
+    fit = fitter(title, note["rel_path"], cleaned)
+    return [Section(fit(cap, len), {note["rel_path"]: note["sha256"]}, fit, rank)]
 
 
 def handle_session_start(
@@ -1072,16 +1016,19 @@ def _correction_reminder(vault_root: Path, project: str | None, session_id: str)
 
 
 def _build_session_start_response(
-    vault_root: Path, payload: dict[str, Any], *, client: str = "claude", track_corrections: bool = True
+    vault_root: Path, payload: dict[str, Any], *, client: str = "claude", track_corrections: bool = True,
+    preview: str | None = None,
 ) -> dict[str, Any]:
-    try:
-        sync_vault(vault_root)
-    except Exception:
-        pass
+    """With *preview* (a project folder, "" = none) nothing is written: no index, vault, state or reminder change."""
+    if preview is None:
+        try:
+            sync_vault(vault_root)
+        except Exception:
+            pass
 
     cwd = payload.get("cwd") if isinstance(payload.get("cwd"), str) else None
     session_id = str(payload.get("session_id") or "default")
-    project = resolve_project_label(vault_root, cwd)
+    project = resolve_project_label(vault_root, cwd) if preview is None else preview or None
     state_path, sess = _load_session_state(vault_root, client, session_id, project)
 
     if payload.get("source") == "compact":
@@ -1089,18 +1036,18 @@ def _build_session_start_response(
     if not sess.get("baseline_receipts"):
         sess["baseline_receipts"] = _current_receipt_names(vault_root)
 
-    candidates: list[tuple[str, dict[str, str]]] = []
+    candidates: list[Section] = []
 
     # 1. Model karnesi
     karne_text, karne_injected = _collect_model_cards(vault_root, project, max_chars=800)
     if karne_text:
-        candidates.append((karne_text, karne_injected))
+        candidates.append(Section(karne_text, karne_injected))
 
     if track_corrections:
         try:
             reminder_line = _correction_reminder(vault_root, project, session_id)
             if reminder_line:
-                candidates.append((reminder_line, {}))
+                candidates.append(Section(reminder_line, {}))
         except Exception:
             pass
 
@@ -1113,37 +1060,27 @@ def _build_session_start_response(
         vault_root, std_proj, _find_project_main_note(vault_root, std_proj), max_chars=SESSION_STANDARD_CHARS
     )
     if std_block:
-        candidates.append((std_block, std_refs))
+        candidates.append(Section(std_block, std_refs))
 
     # 2. Companion/Core.md
     core = _read_public_note(vault_root, "Companion/Core.md")
-    if core and _has_real_markdown_content(core["body"]):
-        sec = _build_section("Core (Sahip Profili)", core["body"], 1200)
-        if sec:
-            candidates.append((sec[0], {core["rel_path"]: core["sha256"]}))
+    candidates += _note_section(core, "Core (Sahip Profili)", 1200, text_fitter, CORE)
 
     # 3. Companion/Kurallar.md
     rules = _read_public_note(vault_root, "Companion/Kurallar.md")
-    if rules and _has_real_markdown_content(rules["body"]):
-        sec = _build_section("Genel Kurallar", rules["body"], 1500)
-        if sec:
-            candidates.append((sec[0], {rules["rel_path"]: rules["sha256"]}))
+    candidates += _note_section(rules, "Genel Kurallar", GENERAL_RULES_CHARS, rules_fitter, GENERAL_RULES)
 
     # 4. Projeler/<project>/Kurallar.md
     clean_proj = _safe_project_name(project)
     if clean_proj:
         proj_rules = _read_public_note(vault_root, f"Projeler/{clean_proj}/Kurallar.md")
-        if proj_rules and _has_real_markdown_content(proj_rules["body"]):
-            sec = _build_section(f"Proje Kuralları ({clean_proj})", proj_rules["body"], 1000)
-            if sec:
-                candidates.append((sec[0], {proj_rules["rel_path"]: proj_rules["sha256"]}))
+        candidates += _note_section(proj_rules, f"Proje Kuralları ({clean_proj})", PROJECT_RULES_CHARS, rules_fitter, PROJECT_RULES)
 
     # 5. Per-project or global Last-Session.md (auto-compact if oversized, newest sections first) + PreCompact fallback card
-    clean_proj = _safe_project_name(project)
     # B23: an unrecognized git repository gets its own handoff card, threads and fallback card.
     companion_proj = clean_proj or _repo_name_hint(vault_root, cwd)
     handoff_rel, handoff_stem, proj_threads_rel, proj_threads_stem = _project_companion_paths(companion_proj)
-    _auto_compact_if_oversized(vault_root, handoff_rel, handoff_stem)
+    _auto_compact_if_oversized(vault_root, handoff_rel, handoff_stem, write=preview is None)
     last_sess = _read_public_note(vault_root, handoff_rel)
     last_sess_real = bool(last_sess and _has_real_markdown_content(last_sess["body"]))
     # B37: lets a parallel session of the same project be recognised at Stop.
@@ -1153,9 +1090,7 @@ def _build_session_start_response(
         sess["handoff_sha_at_start"] = last_sess["sha256"] if last_sess else None
     if last_sess_real and last_sess is not None:
         handoff_title = f"Son Oturum Devir Kartı ({companion_proj})" if companion_proj else "Son Oturum Devir Kartı"
-        sec = _build_tail_section(handoff_title, last_sess["body"], 1800)
-        if sec:
-            candidates.append((sec[0], {last_sess["rel_path"]: last_sess["sha256"]}))
+        candidates += _note_section(last_sess, handoff_title, 1800, handoff_fitter, HANDOFF)
 
     fb_data = _read_json(_fallback_card_path(vault_root, companion_proj), None)
     own_hash = _session_hash(session_id)
@@ -1186,7 +1121,7 @@ def _build_session_start_response(
                 fb_title = "Otomatik Yedek Kart (Oturum Sonu)" if fb_data.get("source") == "stop" else "Otomatik Yedek Kart (PreCompact)"
                 sec = _build_section(fb_title, "\n".join(fb_lines), 900)
                 if sec:
-                    candidates.append((sec[0], {}))
+                    candidates.append(Section(sec[0], {}))
 
     # B34: other sessions that were active while the reference session (this one when resumed,
     # otherwise the newest) was running; earlier sessions that had already ended are not listed.
@@ -1220,43 +1155,31 @@ def _build_session_start_response(
     if parallel_lines:
         sec = _build_section("Paralel Oturumlar (son 6 saat)", "\n".join(parallel_lines), 600)
         if sec:
-            candidates.append((sec[0], {}))
+            candidates.append(Section(sec[0], {}))
 
     # 6. Per-project Threads.md (when project resolved) + global Companion/Threads.md
     threads_warnings: list[str | None] = []
     if companion_proj:
-        threads_warnings.append(_auto_compact_if_oversized(vault_root, proj_threads_rel, proj_threads_stem))
+        threads_warnings.append(_auto_compact_if_oversized(vault_root, proj_threads_rel, proj_threads_stem, write=preview is None))
         proj_threads = _read_public_note(vault_root, proj_threads_rel)
-        if proj_threads and _has_real_markdown_content(proj_threads["body"]):
-            sec = _build_tail_section(f"Açık Konular ({companion_proj})", proj_threads["body"], 900)
-            if sec:
-                candidates.append((sec[0], {proj_threads["rel_path"]: proj_threads["sha256"]}))
+        candidates += _note_section(proj_threads, f"Açık Konular ({companion_proj})", 900, topics_fitter, PROJECT_TOPICS)
 
-        threads_warnings.append(_auto_compact_if_oversized(vault_root, "Companion/Threads.md", "Threads"))
+        threads_warnings.append(_auto_compact_if_oversized(vault_root, "Companion/Threads.md", "Threads", write=preview is None))
         global_threads = _read_public_note(vault_root, "Companion/Threads.md")
-        if global_threads and _has_real_markdown_content(global_threads["body"]):
-            sec = _build_tail_section("Genel Açık Konular (Threads)", global_threads["body"], 600)
-            if sec:
-                candidates.append((sec[0], {global_threads["rel_path"]: global_threads["sha256"]}))
+        candidates += _note_section(global_threads, "Genel Açık Konular (Threads)", 600, topics_fitter, TOPICS)
     else:
-        threads_warnings.append(_auto_compact_if_oversized(vault_root, "Companion/Threads.md", "Threads"))
+        threads_warnings.append(_auto_compact_if_oversized(vault_root, "Companion/Threads.md", "Threads", write=preview is None))
         threads = _read_public_note(vault_root, "Companion/Threads.md")
-        if threads and _has_real_markdown_content(threads["body"]):
-            sec = _build_tail_section("Açık Konular (Threads)", threads["body"], 1200)
-            if sec:
-                candidates.append((sec[0], {threads["rel_path"]: threads["sha256"]}))
+        candidates += _note_section(threads, "Açık Konular (Threads)", 1200, topics_fitter, TOPICS)
 
     warning = " · ".join(w for w in threads_warnings if w)
     if warning:
         # Near the top, so a full vault cannot cut it off.
-        candidates.insert(threads_warning_at, (f"Açık konular sınırı aşıyor: {warning}. Bitenlerin durumunu kapandı yap.", {}))
+        candidates.insert(threads_warning_at, Section(f"Açık konular sınırı aşıyor: {warning}. Bitenlerin durumunu kapandı yap.", {}))
 
     # 7. Project main note
     proj_note = _find_project_main_note(vault_root, clean_proj)
-    if proj_note and _has_real_markdown_content(proj_note["body"]):
-        sec = _build_section(f"Proje Notu ({clean_proj})", proj_note["body"], 800)
-        if sec:
-            candidates.append((sec[0], {proj_note["rel_path"]: proj_note["sha256"]}))
+    candidates += _note_section(proj_note, f"Proje Notu ({clean_proj})", 800, text_fitter)
 
     # 8. Active tasks
     if clean_proj:
@@ -1270,55 +1193,67 @@ def _build_session_start_response(
             if task_lines:
                 sec = _build_section(f"Aktif Görevler ({clean_proj})", "\n".join(task_lines), 600)
                 if sec:
-                    candidates.append((sec[0], {}))
+                    candidates.append(Section(sec[0], {}))
 
     # 9. Recent 3 receipts
     receipts_block = _recent_receipts_block(vault_root, clean_proj, limit=3, max_chars=800)
     if receipts_block:
-        candidates.append((receipts_block, {}))
+        candidates.append(Section(receipts_block, {}))
 
     try:
         from .mining import session_start_mining_reminder
 
-        mine_msg = session_start_mining_reminder(vault_root)
+        mine_msg = session_start_mining_reminder(vault_root) if preview is None else None
     except Exception:
         mine_msg = None
     try:
         from .dream import session_start_dream_reminder
 
-        dream_msg = session_start_dream_reminder(vault_root, project=clean_proj or "")
+        dream_msg = session_start_dream_reminder(vault_root, project=clean_proj or "") if preview is None else None
     except Exception:
         dream_msg = None
     # B8: both reminders on the same day share one line.
     reminder = " · ".join(m for m in (mine_msg, dream_msg) if m)
     if reminder:
-        candidates.append((reminder, {}))
+        candidates.append(Section(reminder, {}))
 
-    kept_sections: list[str] = []
-    injected = dict(sess.get("injected", {}))
     # B12: Codex counts UTF-8 bytes under its token cap; order (karne, standard essence, Core, ...) is kept.
-    budget, measure = _context_budget(client, MAX_SESSION_START_CHARS)
-    used_chars = 0
-    for block_text, block_refs in candidates:
-        sep = 2 if kept_sections else 0
-        if used_chars + sep + measure(block_text) > budget:
-            remaining = budget - used_chars - sep
-            if remaining < 80:
-                break
-            kept_sections.append(_fit_measured(block_text, remaining, measure))
-            injected.update(block_refs)
-            break
-        kept_sections.append(block_text)
-        used_chars += sep + measure(block_text)
-        injected.update(block_refs)
+    texts = allocate(candidates, *_context_budget(client, MAX_SESSION_START_CHARS))
+    injected = dict(sess.get("injected", {}))
+    for text, candidate in zip(texts, candidates):
+        if text:
+            injected.update(candidate.refs)
+    kept_sections = [text for text in texts if text]
 
     sess["injected"] = injected
-    _atomic_write_json(state_path, sess)
+    if preview is None:
+        _atomic_write_json(state_path, sess)
 
     if not kept_sections:
         return {}
     context_text = _cap_for_client("\n\n".join(kept_sections), client, MAX_SESSION_START_CHARS)
     return {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": context_text}}
+
+
+_HIDDEN_RULES_RE = re.compile(r"^\((\d+) kuraldan (\d+)'\w+ gösterildi, tamamı: (.+Kurallar\.md)\)$", re.MULTILINE)
+
+
+def hidden_rule_count(vault_root: Path, client: str) -> int:
+    """Rules a session start leaves out, read from the text the hook itself would give in each project."""
+    hidden: dict[str, int] = {}
+    files = sorted((vault_root / "Projeler").glob("*/Kurallar.md"))
+    general = vault_root / "Companion" / "Kurallar.md"
+    general_fits = not general.is_file() or general.stat().st_size < GENERAL_RULES_CHARS - 100
+    for path in [None, *files]:
+        project = path.parent.name if path else ""
+        # Each run scans the vault; within their caps Claude always gets both files whole (Codex may not: smaller budget).
+        if client != "codex" and general_fits and (not path or path.stat().st_size < PROJECT_RULES_CHARS - 100 - len(project)):
+            continue
+        out = _build_session_start_response(vault_root, {}, client=client, track_corrections=False, preview=project)
+        context = (out.get("hookSpecificOutput") or {}).get("additionalContext", "")
+        for total, shown, rel in _HIDDEN_RULES_RE.findall(context):
+            hidden[rel] = max(hidden.get(rel, 0), int(total) - int(shown))
+    return sum(hidden.values())
 
 
 # Characters searched from each end of a very long prompt (estimate).
