@@ -264,5 +264,41 @@ def test_trial_of_a_private_standard_stays_out_of_the_daily_note(tmp_path):
     for path in (vault / "Günlük").glob("*.md"):
         path.unlink()
     res = standard_record(vault, "maas-karti", outcome="gizli sonuç")
-    assert res["status"] == "RECORDED" and res["daily_note"] == "skipped"
+    assert res["status"] == "RECORDED" and "daily_note" not in res
     assert not any("maas-karti" in p.read_text(encoding="utf-8") for p in (vault / "Günlük").glob("*.md"))
+
+
+def test_supersede_that_dies_keeps_the_old_item_and_a_retry_retires_no_other(tmp_path, monkeypatch):
+    from brain_eleven.vault import standards
+
+    vault = tmp_path / "kasa"
+    init_vault(vault)
+    standard_init(vault, "Sis Kartı")
+    folder = vault / "Bilgi" / "Standartlar" / "sis-karti"
+    card, trials = folder / "Kart.md", folder / "Denemeler.md"
+    for diff in ("Birinci", "İkinci"):
+        standard_record(vault, "sis-karti", outcome="ok", diff_note=diff)
+    real = standards.note_edit
+    dies = {"before": False}
+
+    def edit(root, rel, **kw):
+        if rel.endswith("Kart.md") and dies["before"]:
+            raise RuntimeError("öldü")
+        res = real(root, rel, **kw)
+        if rel.endswith("Kart.md"):
+            raise RuntimeError("öldü")
+        return res
+
+    def items(path, heading):
+        return [ln for ln in standards._section_lines(path.read_text(encoding="utf-8"), heading) if ln.startswith("- ")]
+
+    monkeypatch.setattr(standards, "note_edit", edit)
+    for before in (True, False):  # dies before, then right after the card is written
+        dies["before"] = before
+        with pytest.raises(RuntimeError):
+            standard_record(vault, "sis-karti", outcome="ok", diff_note="Yeni", supersedes=1)
+        assert len(items(trials, "Eskiyen Farklar")) == 1 and "Birinci" in items(trials, "Eskiyen Farklar")[0]
+    monkeypatch.setattr(standards, "note_edit", real)
+    standard_record(vault, "sis-karti", outcome="ok", diff_note="Yeni", supersedes=1)
+    assert [ln.split(" · ")[2] for ln in items(card, "Öğrenilen Farklar")] == ["İkinci", "Yeni"]
+    assert len(items(trials, "Eskiyen Farklar")) == 1

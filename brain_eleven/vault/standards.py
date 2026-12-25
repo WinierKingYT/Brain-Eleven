@@ -328,6 +328,12 @@ def _section_bounds(lines: list[str], heading: str) -> tuple[int, int] | None:
     return (start, len(lines)) if start is not None else None
 
 
+def _section_lines(body: str, heading: str) -> list[str]:
+    lines = (body or "").splitlines()
+    bounds = _section_bounds(lines, heading)
+    return lines[slice(*bounds)] if bounds else []
+
+
 def insert_section_lines(body: str, heading: str, new_lines: list[str]) -> str:
     """Add lines at the end of a ``## heading`` section (created at the end of the note when missing)."""
     lines = (body or "").rstrip("\n").split("\n") if (body or "").strip() else []
@@ -511,8 +517,14 @@ def standard_record(
     card_info = note_read(vault_root, card_rel)
     card_project = str(card_info["frontmatter"].get("project") or "")
 
-    if supersedes is not None:
-        remove_section_item(card_info["body"], LEARNED_SECTION, supersedes)  # a wrong number stops here, before anything is written
+    # An earlier run that died after the card was written: the number now points to another item.
+    replaced = supersedes is not None and (
+        any(ln.split(" · ", 2)[2:] == [clean_diff] for ln in _section_lines(card_info["body"], LEARNED_SECTION))
+        and any(ln.endswith(f" · yerine: {clean_diff}") for ln in _section_lines(note_read(vault_root, trials_rel)["body"], RETIRED_SECTION))
+    )
+    superseded = ""
+    if supersedes is not None and not replaced:
+        _, superseded = remove_section_item(card_info["body"], LEARNED_SECTION, supersedes)  # a wrong number stops here, before anything is written
 
     now = _local_now()
     entry_lines = [f"## {now.strftime('%Y-%m-%d %H:%M')} · {mode}", "", f"- **Sonuç:** {clean_outcome}"]
@@ -536,15 +548,22 @@ def standard_record(
                 raise
 
     card_updated = False
-    superseded = ""
-    if clean_diff:
+    if clean_diff and not replaced:
         stamp = now.strftime("%Y-%m-%d")
+        if superseded:
+            # Denemeler.md first: when the card's write fails the old item is still there.
+            first, *details = superseded.splitlines()
+            old_text = re.sub(r"^\s*[-*]\s+", "", first).strip()
+            tail = f"{old_text} · yerine: {clean_diff}"
+            trials = _section_lines(note_read(vault_root, trials_rel)["body"], RETIRED_SECTION)
+            if not any(ln.endswith(f" · {tail}") for ln in trials):
+                _edit_trials_section(vault_root, trials_rel, RETIRED_SECTION, [f"- {stamp} · {tail}", *details])
         diff_line = f"- {stamp} · {clean_source} · {clean_diff}"
         for attempt in range(5):
             card_cur = note_read(vault_root, card_rel)
             body = card_cur["body"]
-            if supersedes is not None:
-                body, superseded = remove_section_item(body, LEARNED_SECTION, supersedes)
+            if superseded:
+                body = _remove_item_text(body, LEARNED_SECTION, superseded)
             body = insert_section_lines(body, LEARNED_SECTION, [diff_line])
             try:
                 note_edit(vault_root, card_rel, expected_hash=card_cur["sha256"], body=body)
@@ -553,19 +572,10 @@ def standard_record(
             except NoteConflictError:
                 if attempt == 4:
                     raise
-        if superseded:
-            first, *details = superseded.splitlines()
-            old_text = re.sub(r"^\s*[-*]\s+", "", first).strip()
-            _edit_trials_section(
-                vault_root,
-                trials_rel,
-                RETIRED_SECTION,
-                [f"- {stamp} · {old_text} · yerine: {clean_diff}", *details],
-            )
 
     from .records import log_daily_activity
 
-    daily_status = "skipped"
+    daily_status = "ok"
     if not is_private(card_info["frontmatter"].get("visibility")):  # the daily note is public
         daily_status = log_daily_activity(
             vault_root,
