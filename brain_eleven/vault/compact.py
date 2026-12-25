@@ -181,9 +181,12 @@ def _is_closed(lines: list[str], hidden: list[bool], is_section: bool) -> bool:
         return bool(_TICKED_RE.match(lines[0]))
     if _CLOSED_HEADING_RE.fullmatch(folded[0]):
         return any(ln.strip() for ln in lines[1:])
-    if len(statuses) != 1:
+    # Topics below it (an archive puts them under each other) say "kapandı" for themselves; checked above.
+    below = next((k for k, ln in enumerate(lines[1:], 1) if not hidden[k] and re.match(r" {0,3}###\s", ln)), len(lines))
+    own = [k for k in statuses if k < below]
+    if len(own) != 1:
         return False
-    at = statuses[0]
+    at = own[0]
     nested = any(_HEADING_RE.match(ln) or (ln[:1].isspace() and _LIST_RE.match(ln)) for ln in lines[1:at])
     return not (hidden[at] or lines[at][:1].isspace() or nested or lines[at - 1].lstrip().startswith(">"))
 

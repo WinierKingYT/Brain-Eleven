@@ -428,3 +428,9 @@ def test_own_text_of_an_umbrella_stays_and_counts():
 def test_an_indented_heading_starts_its_own_topic():
     units = compact_mod._units("## T\n**Durum:** kapandı\n\n  ## T2\nsürüyor\n")
     assert [u.closed for u in units] == [True, False]
+
+
+def test_closed_topics_archived_under_each_other_are_not_restored(vault):
+    _append(vault, THREADS, f"## 2026-10-01 · XX\n**Durum:** kapandı\n{'dolgu ' * 600}\n\n## Aktif\n### 2026-10-02 · AA\n**Durum:** kapandı\n\n### BB\nsürüyor")
+    assert companion_compact(vault)["moved_sections"] == 2
+    assert compact_mod.recover_threads(vault)["found"] == 0
