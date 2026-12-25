@@ -12,6 +12,7 @@ from brain_eleven.runtime.mcp_server import BrainMcpServer
 from brain_eleven.vault import (
     build_context_pack,
     build_query_context,
+    companion_compact,
     dispatch_hook,
     doctor,
     generate_project_map,
@@ -247,3 +248,15 @@ def test_captures_do_not_make_a_subject_common(vault):
     sync_vault(vault)
     assert term_spread(vault, ["zurafa"]) == before
     assert "Zurafa-Bakimi" in _hook(vault, "UserPromptSubmit", prompt="zürafa bakım takvimi")
+
+
+def test_compact_does_not_carry_outside_text_into_a_trusted_note(vault):
+    rel = "Projeler/p/Last-Session.md"
+    cards = "".join(f"## 2026-01-0{n} · p\n- **Karar:** dış karar {n}\n{'x ' * 600}\n\n" for n in range(1, 8))
+    for trust, carried in (("untrusted", False), ("trusted", True)):
+        _write(vault, rel, f"---\ntype: handoff\nproject: p\ntrust: {trust}\n---\n# p\n\n{cards}")
+        sync_vault(vault)
+        before = (vault / rel).read_bytes()
+        companion_compact(vault, project="p")
+        assert (vault / "Projeler/p/Kararlar.md").exists() is carried
+        assert ((vault / rel).read_bytes() != before) is carried

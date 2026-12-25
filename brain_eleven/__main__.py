@@ -376,9 +376,11 @@ def main(argv: list[str] | None = None) -> int:
     yakala_cmd.add_argument("--not", dest="note", default=None)
     yakala_cmd.add_argument("--hepsi", action="store_true")
 
-    compact_cmd = sub.add_parser("companion-compact", help="archive oldest sections of Companion notes verbatim")
+    compact_cmd = sub.add_parser("companion-compact", help="archive old handoff cards and closed topics of Companion notes verbatim")
     compact_cmd.add_argument("--max-chars", type=int, default=3000)
     compact_cmd.add_argument("--keep-sections", type=int, default=2)
+    compact_cmd.add_argument("--kurtar", action="store_true", help="list open topics that older versions archived from Threads.md")
+    compact_cmd.add_argument("--uygula", action="store_true", help="with --kurtar: put them back into Threads.md")
 
     proj_cmd = sub.add_parser("project", help="enroll, list, archive, restore or move project folders for v2 context matching")
     proj_cmd.add_argument("action", choices=["add", "liste", "arsivle", "geri-al", "tasi"])
@@ -871,9 +873,14 @@ def main(argv: list[str] | None = None) -> int:
 
                 result = vault_yakala(vault, args.action, args.value, note=args.note, include_all=args.hepsi)
             elif args.command == "companion-compact":
-                from .vault import companion_compact
+                from .vault.compact import companion_compact, recover_threads
 
-                result = companion_compact(vault, max_chars=args.max_chars, keep_sections=args.keep_sections)
+                if args.uygula and not args.kurtar:
+                    raise ValueError("--uygula yalnız --kurtar ile kullanılır")
+                if args.kurtar:
+                    result = recover_threads(vault, apply=args.uygula)
+                else:
+                    result = companion_compact(vault, max_chars=args.max_chars, keep_sections=args.keep_sections)
             elif args.command == "project" and args.action != "add":
                 from .projects.registry import ProjectRegistry, normalize_registry_root
 
