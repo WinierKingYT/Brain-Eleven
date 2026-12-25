@@ -393,3 +393,20 @@ def test_b1_standard_gate_runs_on_copies_without_touching_fixture(capsys):
     txt = capsys.readouterr().out
     assert "[standard] (not gated)" in txt
     assert "session_start" in txt
+
+
+def test_uzun_not_set_shape_and_cli_text(monkeypatch, capsys):
+    data = json.loads(retrieval_eval.DEFAULT_UZUN_NOT.read_text(encoding="utf-8"))
+    notes = {n["path"]: n for n in data["notes"]}
+    assert len(notes) >= 25 and len(data["cases"]) >= 40
+    assert all(c["answer"] in notes[c["target"]]["body"] and c["split"] == notes[c["target"]]["split"] for c in data["cases"])
+
+    # The holdout part is measured by hand once per change, so the tests run dev only.
+    real = retrieval_eval.evaluate_uzun_not_cases
+    monkeypatch.setattr(retrieval_eval, "evaluate_uzun_not_cases", lambda vault: real(vault, splits=("dev",)))
+    assert main(["eval-retrieval", "--set", "uzun_not", "--json"]) == 0
+    out = json.loads(capsys.readouterr().out)
+    dev = out["sets"]["uzun_not"]["by_split"]["dev"]
+    assert dev["answer_in_hook"] >= 0.40 and dev["answer_in_excerpt"] >= 0.63  # line-based excerpts: 0.27 and 0.41
+    assert dev["chars_max"] <= 3500
+    assert "[dev] answer in hook=" in retrieval_eval.format_retrieval_eval_text(out)

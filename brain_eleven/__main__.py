@@ -458,10 +458,11 @@ def main(argv: list[str] | None = None) -> int:
             "  hard    : same doors + gated=false + by_category breakdown (paraphrase, language_switch, typo_ascii, concept, update, temporal, abstain, multi_note; never gated)\n"
             "  no_answer: noise_rate (messages that got a note / all) for hook and context, with by_split and by_category (never gated)\n"
             "  long: hook hit@3 and noise for the same questions wrapped in small talk (gated by the test suite)\n"
+            "  uzun_not: is the answer sentence of a long note in the hook text and in that note's excerpt, by_split (dev gated by the test suite)\n"
             "  standard: SessionStart/SubagentStart/UserPromptSubmit standard-card delivery on empty and full vault copies (content_hits, false_injections, std_chars/tokens; never gated)"
         ),
     )
-    eval_cmd.add_argument("--set", dest="case_set", choices=["fixture", "hard", "vault", "both", "standard", "no_answer", "long"], default="fixture")
+    eval_cmd.add_argument("--set", dest="case_set", choices=["fixture", "hard", "vault", "both", "standard", "no_answer", "long", "uzun_not"], default="fixture")
     eval_cmd.add_argument("--json", action="store_true")
     eval_cmd.add_argument("--save", action="store_true")
     eval_cmd.add_argument("--compare", default=None)

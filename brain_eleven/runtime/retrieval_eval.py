@@ -9,7 +9,9 @@ import json
 import math
 from pathlib import Path
 import re
+import shutil
 import statistics
+import tempfile
 import time
 from typing import Any
 import uuid
@@ -23,13 +25,15 @@ from brain_eleven.vault.index import (
     _connect,
     _norm_rel_fold,
     _resolve_link,
+    build_match_excerpt,
     build_query_context,
     index_db_path,
     sync_vault,
 )
 from brain_eleven.vault.context_pack import build_context_pack
 from brain_eleven.vault.paths import state_dir_for_vault, validate_vault_root
-from brain_eleven.vault.search_text import normalize_turkish
+from brain_eleven.vault.search_text import meaningful_tokens, normalize_turkish
+from brain_eleven.vault.synonyms import expand_query_tokens
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_FIXTURE_VAULT = REPO_ROOT / "evals" / "retrieval" / "fixture_vault"
@@ -37,6 +41,7 @@ DEFAULT_FIXTURE_CASES = REPO_ROOT / "evals" / "retrieval" / "fixture_cases.json"
 DEFAULT_HARD_CASES = REPO_ROOT / "evals" / "retrieval" / "fixture_hard_cases.json"
 DEFAULT_NO_ANSWER_CASES = REPO_ROOT / "evals" / "retrieval" / "fixture_no_answer_cases.json"
 DEFAULT_LONG_FRAMES = REPO_ROOT / "evals" / "retrieval" / "fixture_long_frames.json"
+DEFAULT_UZUN_NOT = REPO_ROOT / "evals" / "retrieval" / "fixture_uzun_not.json"
 DEFAULT_BASELINE_PATH = REPO_ROOT / "evals" / "retrieval" / "baseline.json"
 OWNER_EXAM_REL_PATH = "Bilgi/Sınav/Hafıza-Sınavı.md"
 
@@ -613,6 +618,41 @@ def evaluate_long_cases(vault: str | Path, *, splits: tuple[str, ...] = ("dev", 
     return out
 
 
+def evaluate_uzun_not_cases(vault: str | Path, *, splits: tuple[str, ...] = ("dev", "holdout")) -> dict[str, Any]:
+    """Is the answer sentence of a long note in the hook text, and in that note's own excerpt? Runs on a temp vault copy."""
+    data = json.loads(DEFAULT_UZUN_NOT.read_text(encoding="utf-8-sig"))
+    bodies = {n["path"]: n["body"] for n in data["notes"]}
+    out: dict[str, Any] = {"vault": str(vault), "by_split": {}}
+    with tempfile.TemporaryDirectory(prefix="b11-uzun-not-") as tmp:
+        vault_root = Path(tmp) / "kasa"
+        shutil.copytree(vault, vault_root)
+        try:
+            for rel_path, body in bodies.items():
+                (vault_root / rel_path).parent.mkdir(parents=True, exist_ok=True)
+                (vault_root / rel_path).write_text(body, encoding="utf-8")
+            sync_vault(vault_root)
+            for split in splits:
+                rows = []
+                for case in (c for c in data["cases"] if c["split"] == split):
+                    question = case["question"]
+                    _, returned, text = _run_door("hook", vault_root, question, None, split, len(rows), vault_root, [])
+                    tokens = [t for t, _, _ in expand_query_tokens(list(dict.fromkeys(meaningful_tokens(question))), vault=vault_root)[0]]
+                    excerpt = build_match_excerpt(bodies[case["target"]], tokens, max_chars=700)
+                    rows.append((case["target"] in returned, case["answer"] in text, case["answer"] in excerpt, len(text)))
+                n = len(rows)
+                out["by_split"][split] = {
+                    "cases_total": n,
+                    "note_in_hook": round(sum(r[0] for r in rows) / n, 4),
+                    "answer_in_hook": round(sum(r[1] for r in rows) / n, 4),
+                    "answer_in_excerpt": round(sum(r[2] for r in rows) / n, 4),
+                    "chars_mean": round(sum(r[3] for r in rows) / n, 1),
+                    "chars_max": max(r[3] for r in rows),
+                }
+        finally:
+            shutil.rmtree(state_dir_for_vault(vault_root), ignore_errors=True)
+    return out
+
+
 def check_retrieval_gate(
     eval_result: dict[str, Any],
     baseline_path: Path | None = None,
@@ -658,9 +698,9 @@ def run_retrieval_eval(
     embed_config: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Run G18 retrieval exam on ``fixture``, ``hard``, ``vault``, or ``both`` sets."""
-    if case_set not in {"fixture", "hard", "vault", "both", "standard", "no_answer", "long"}:
+    if case_set not in {"fixture", "hard", "vault", "both", "standard", "no_answer", "long", "uzun_not"}:
         raise ValueError(
-            "eval-retrieval --set must be 'fixture', 'hard', 'vault', 'both', 'standard', 'no_answer', or 'long'"
+            "eval-retrieval --set must be 'fixture', 'hard', 'vault', 'both', 'standard', 'no_answer', 'long', or 'uzun_not'"
         )
     if compare is not None and compare != "last":
         raise ValueError("eval-retrieval --compare currently supports only 'last'")
@@ -724,6 +764,10 @@ def run_retrieval_eval(
 
     if case_set == "long":
         sets_out["long"] = evaluate_long_cases(f_vault)
+        state_target = f_vault
+
+    if case_set == "uzun_not":
+        sets_out["uzun_not"] = evaluate_uzun_not_cases(f_vault)
         state_target = f_vault
 
     if case_set == "standard":
@@ -843,6 +887,14 @@ def format_retrieval_eval_text(result: dict[str, Any]) -> str:
             lines.append(f"\n[long] {sdata.get('vault')}")
             for sp, rows in sdata["by_split"].items():
                 lines.extend(f"  [{sp}] {fid:5s}: hook hit@3={r['hit_at_3']} noise={r['noise_rate']}" for fid, r in rows.items())
+            continue
+        if sname == "uzun_not":
+            lines.append(f"\n[uzun_not] {sdata.get('vault')}")
+            lines.extend(
+                f"  [{sp}] answer in hook={r['answer_in_hook']} in excerpt={r['answer_in_excerpt']} "
+                f"note={r['note_in_hook']} chars(mean/max)={r['chars_mean']}/{r['chars_max']}"
+                for sp, r in sdata["by_split"].items()
+            )
             continue
         tag = " (not gated)" if sname == "hard" else ""
         lines.append(f"\n[{sname}]{tag} {sdata.get('vault')}")
