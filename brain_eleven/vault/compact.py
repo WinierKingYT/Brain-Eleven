@@ -8,7 +8,8 @@ a handoff file: only closed topics leave it, however large it is.
 
 from __future__ import annotations
 
-from datetime import date, datetime
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta
 from pathlib import Path
 import re
 from typing import Any, Callable
@@ -32,23 +33,24 @@ COMPACT_TARGETS: tuple[tuple[str, str], ...] = (
     ("Companion/Threads.md", "Threads"),
 )
 _YM_RE = re.compile(r"\b(20\d{2}-\d{2})\b")
-_FENCE_OPEN_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
+_FENCE_OPEN_RE = re.compile(r"^\s*(`{3,}|~{3,})(.*)$")  # indented too: a fence inside a list item
 
 STALE_TOPIC_DAYS = 14
-_DAY_RE = re.compile(r"\b20\d{2}-\d{2}-\d{2}\b")
-_HEADING_RE = re.compile(r"^(#{1,3})[ \t]+(.*)$")
-_LIST_RE = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+")
-_BOX_RE = re.compile(r"^[\s>]*(?:[-*+]|\d+[.)])\s+\[(.)\](?:\s|$)")
-_LABEL_RE = re.compile(r"^\s*(?:(?:[-*+]|\d+[.)])\s+(?:\[.\]\s+)?)?\*\*([^*:]+?)\s*(?::\s*\*\*|\*\*\s*:)\s*(.*)$")
-_STATUS_RE = re.compile(r"\*\*\s*Durum\s*(?::\s*\*\*|\*\*\s*:)\s*(.*)$", re.IGNORECASE)
-# The word must stand alone: "iptal edilmedi" or "kapandı mı" does not close a topic.
-_CLOSED_VALUE_RE = re.compile(r"(?:kapandi|bitti|iptal)\s*(?:$|[.(:;\u00b7\u2014\u2013-]|,?\s*\d)")
+_DAY = r"20\d{2}-\d{2}-\d{2}"
+_DAY_RE = re.compile(rf"\b{_DAY}\b")
+_HEADING_RE = re.compile(r"^(#{1,6})(?:[ \t]+(.*))?$")
+_LIST = r"(?:[-*+]|\d+[.)])\s+"
+_LIST_RE = re.compile(rf"^\s*{_LIST}")
+_TICKED_RE = re.compile(rf"^\s*{_LIST}\[[xX]\](?:\s|$)")
+_OPEN_BOX_RE = re.compile(rf"\[\s*\]|^[\s>]*{_LIST}\[[^xX]\]")
+_LABEL_RE = re.compile(rf"^(\s*)({_LIST}(?:\[.\]\s+)?)?\*\*([^*:]+?)\s*(?::\s*\*\*|\*\*\s*:)\s*(.*)$")
+# Both read text folded by normalize_turkish.
+_STATUS_RE = re.compile(r"\bdurumu?\s*\**\s*:")
+_CLOSED_RE = re.compile(rf"^\s*(?:- )?\*\*durum(?::\*\*|\*\*:)\s*(?:kapandi|bitti|iptal)\.?(?:\s*\(?{_DAY}\)?)?\.?\s*$")
 _SOZ_LINE_RE = re.compile(r"^(\s*)(?:[-*+]\s+)?(?:\*\*)?s[oö]z(?:\*\*)?\s*:\s*(?:\*\*)?\s*(.+?)\s*$", re.IGNORECASE)
-# Not part of a list item although it follows one without a blank line.
-_ITEM_END_RE = re.compile(r"^(?:#|\*\*|<!--|---)")
-_CARRIED_SUFFIX_RE = re.compile(r" \((?:20\d{2}-\d{2}-\d{2}, )?\[\[Arşiv/[^\]]*\|arşiv\]\]\)$")
+_CARRIED_SUFFIX_RE = re.compile(rf" \((?:{_DAY}, )?\[\[Arşiv/[^\]]*\|arşiv\]\]\)$")
 _THREADS_ARCHIVE_RE = re.compile(r"^(?:(.+)-)?Threads-20\d{2}-\d{2}(?:-gizli)?$")
-_CLOSED_HEADING = "## Kapananlar"
+_OPEN_HEADING = "## Açık kalanlar"
 
 
 def _fence_flags(lines: list[str]) -> tuple[list[bool], str]:
@@ -64,7 +66,6 @@ def _fence_flags(lines: list[str]) -> tuple[list[bool], str]:
             if (
                 len(stripped) >= fence_len
                 and set(stripped) == {fence_char}
-                and (len(line) - len(line.lstrip(" "))) <= 3
             ):
                 in_fence = False
             continue
@@ -128,230 +129,193 @@ def _section_month(section: str, fallback_ym: str) -> str:
     return match.group(1) if match else fallback_ym
 
 
-def _unfenced(text: str) -> list[str]:
-    lines = text.splitlines()
-    return [ln for ln, fenced in zip(lines, _fence_flags(lines)[0]) if not fenced]
+def _hidden(lines: list[str]) -> tuple[list[bool], str]:
+    """Like ``_fence_flags``, with HTML comments hidden as well."""
+    flags, closer = _fence_flags(lines)
+    in_comment = False
+    for k, line in enumerate(lines):
+        if flags[k]:
+            continue
+        flags[k] = in_comment or line.lstrip().startswith("<!--")
+        if in_comment or "<!--" in line:
+            in_comment = "-->" not in line.rpartition("<!--")[2]
+    return flags, closer or ("-->" if in_comment else "")
 
 
 def _line_key(line: str) -> str:
     """What a heading or list line says, without its marker, checkbox and our own archive link."""
-    text = re.sub(r"^\s*(?:#{1,6}\s+|(?:[-*+]|\d+[.)])\s+(?:\[.\]\s+)?)?", "", line)
+    text = re.sub(rf"^\s*(?:#+(?:\s+|$)|{_LIST}(?:\[.\]\s+)?)?", "", line)
     return " ".join(_CARRIED_SUFFIX_RE.sub("", text.rstrip()).split())
 
 
-def _keys(text: str) -> set[str]:
-    return {_line_key(ln) for ln in _unfenced(text)} - {""}
+def _line_keys(text: str) -> list[str]:
+    return [key for key in map(_line_key, text.splitlines()) if key]
 
 
-def _is_closed_heading(text: str) -> bool:
-    return " ".join(re.findall(r"[a-z]+", normalize_turkish(text))) == "kapananlar"
+@dataclass
+class _Unit:
+    """One topic of a Threads.md: a section, or a top-level list item where there is no section."""
+
+    start: int
+    end: int
+    text: str
+    is_section: bool
+    closed: bool
 
 
-def _last_status(lines: list[str]) -> bool | None:
-    """True when the last ``**Durum:**`` says closed, False when it says anything else, None without one."""
-    status = None
-    for line in lines:
-        match = _STATUS_RE.search(line)
-        if match:
-            status = bool(_CLOSED_VALUE_RE.match(normalize_turkish(match.group(1)).strip(" *_`")))
-    return status
-
-
-def _has_open_box(lines: list[str]) -> bool:
-    return any(m.group(1) not in "xX" for m in map(_BOX_RE.match, lines) if m)
-
-
-def _item_state(text: str) -> bool | None:
-    """List item: False = open (an unticked box anywhere in it), True = closed, None = it does not say."""
-    lines = _unfenced(text)
-    if _has_open_box(lines):
+def _is_closed(lines: list[str], hidden: list[bool], is_section: bool) -> bool:
+    """Only an explicit, unambiguous mark closes a topic: keeping a closed one is free, losing an open one is not."""
+    folded = [normalize_turkish(ln) for ln in lines]
+    statuses = [k for k, ln in enumerate(folded) if _STATUS_RE.search(ln)]
+    if (
+        any(_OPEN_BOX_RE.search(ln) for ln in lines)
+        or any(not _CLOSED_RE.match(folded[k]) for k in statuses)
+        # A heading swallowed by a fence or comment may be another topic after a forgotten end mark.
+        or any(hid and re.match(r"\s*##", ln) for ln, hid in zip(lines, hidden))
+        or any(not hid and ln.count("`") % 2 for ln, hid in zip(lines, hidden))
+        or _hidden(lines)[1]
+    ):
         return False
-    status = _last_status(lines)
-    return status if status is not None else (True if _BOX_RE.match(lines[0]) else None)
+    if not is_section:
+        return bool(_TICKED_RE.match(lines[0]))
+    if re.fullmatch(r"##\s+kapananlar[\s:#]*", folded[0]):
+        return any(ln.strip() for ln in lines[1:])
+    if len(statuses) != 1:
+        return False
+    at = statuses[0]
+    nested = any(_HEADING_RE.match(ln) or (ln[:1].isspace() and _LIST_RE.match(ln)) for ln in lines[1:at])
+    return not (hidden[at] or lines[at][:1].isspace() or nested or lines[at - 1].lstrip().startswith(">"))
 
 
-def _list_items(lines: list[str], flags: list[bool], start: int, end: int) -> list[tuple[int, int]]:
-    """Top-level list items with their continuation lines, as line ranges."""
-    items: list[tuple[int, int]] = []
-    indent = -1  # of the item being read; -1 = none
-    for k in range(start, end):
-        line = lines[k]
-        if not flags[k] and not line.strip():
-            continue
-        width = len(line) - len(line.lstrip())
-        if not flags[k] and _LIST_RE.match(line) and (indent < 0 or width <= indent):
-            status_line = _STATUS_RE.match(_LIST_RE.sub("", line))  # "- **Durum:** ..." speaks for the section
-            indent = -1 if status_line else width
-            if not status_line:
-                items.append((k, k + 1))
-        elif indent >= 0:
-            if flags[k]:
-                inside = width > indent or flags[k - 1]
-            else:
-                inside = width > indent or bool(lines[k - 1].strip() and not _ITEM_END_RE.match(line))
-            if inside:
-                items[-1] = (items[-1][0], k + 1)
-            else:
-                indent = -1
-    return items
-
-
-def _scan_threads(body: str) -> tuple[list[tuple[int, int, str]], list[str], list[str]]:
-    """Read a Threads.md body: ``(closed, open topics, open blocks)``.
-
-    *closed* holds ``(first line, end line, heading to archive it under)``. *open topics* has one text per open
-    topic (its heading line first, so its date is found). *open blocks* are the same topics as whole texts to put back.
-    """
+def _units(body: str) -> list[_Unit]:
+    """Split a Threads.md body into topics; text that is neither in a section nor in a list is left out."""
     lines = body.splitlines()
-    flags, _ = _fence_flags(lines)
-    segs: list[dict[str, Any]] = [{"level": 0, "start": 0, "head": ""}]
+    hidden, _ = _hidden(lines)
+    found: list[tuple[int, int, bool]] = []
+    level = 0  # of the section being read; 0 = in none
+    in_item = False
     for k, line in enumerate(lines):
-        match = None if flags[k] else _HEADING_RE.match(line)
-        if match:
-            segs.append({"level": len(match.group(1)), "start": k, "head": match.group(2)})
-    parent: dict[str, Any] | None = None
-    for pos, seg in enumerate(segs):
-        start, end = seg["start"], segs[pos + 1]["start"] if pos + 1 < len(segs) else len(lines)
-        seg["end"], seg["children"], seg["parent"] = end, [], None
-        seg["content"] = start + (1 if seg["level"] else 0)
-        if seg["level"] == 3 and parent is not None:
-            seg["parent"] = parent
-            parent["children"].append(seg)
-        elif seg["level"] < 3:
-            parent = seg if seg["level"] == 2 else None
-        seg["items"] = [
-            (a, b, _item_state("\n".join(lines[a:b]))) for a, b in _list_items(lines, flags, seg["content"], end)
-        ]
-        seg["blocked"] = any(state is False for _, _, state in seg["items"]) or _has_open_box(
-            [ln for ln, fenced in zip(lines[start:end], flags[start:end]) if not fenced]
-        )
-        in_items = {k for a, b, _ in seg["items"] for k in range(a, b)}
-        own = [lines[k] for k in range(seg["content"], end) if not flags[k] and k not in in_items]
-        seg["own"] = _last_status(own) if seg["level"] >= 2 else None
-        seg["kap"] = seg["level"] >= 2 and _is_closed_heading(seg["head"])
-
-    closed: list[tuple[int, int, str]] = []
-    topics: list[str] = []
-    blocks: list[str] = []
-
-    def text(a: int, b: int) -> str:
-        return "\n".join(lines[a:b]).strip("\n")
-
-    def close(a: int, b: int, heading: str) -> None:
-        while a < b and not lines[a].strip():
-            a += 1
-        while b > a and not lines[b - 1].strip():
-            b -= 1
-        if a < b:
-            closed.append((a, b, heading))
-
-    done: set[int] = set()
-    for seg in segs:
-        if seg["start"] in done and seg["level"]:
-            continue
-        head = lines[seg["start"]] if seg["level"] else ""
-        up = seg["parent"]
-        kids = seg["children"]
-        if seg["kap"] or seg["level"] < 2:
-            # A container: every item is its own topic.
-            at = seg["content"]
-            for a, b, state in seg["items"]:
-                if seg["kap"] and not seg["blocked"]:
-                    close(at, a, head)
-                at = b
-                if state or (state is None and seg["kap"]):
-                    close(a, b, head or _CLOSED_HEADING)
-                else:
-                    topics.append(f"{head}\n{text(a, b)}" if seg["kap"] else text(a, b))
-                    blocks.append(text(a, b))
-            if seg["kap"] and not seg["blocked"]:
-                close(at, seg["end"], head)
-            continue
-        is_closed = seg["own"] is True and not seg["blocked"]
-        if is_closed and all(kid["own"] is not False and not kid["blocked"] for kid in kids):
-            close(seg["start"], kids[-1]["end"] if kids else seg["end"], "")
-            done.update(kid["start"] for kid in kids)
-            continue
-        if up is not None and up["kap"] and seg["own"] is None and not seg["blocked"]:
-            close(seg["start"], seg["end"], lines[up["start"]])
-            continue
-        if seg["own"] is None:
-            for a, b, state in seg["items"]:
-                if state:
-                    close(a, b, head)
-        if seg["blocked"]:
-            topics.extend([f"{head}\n{text(a, b)}" for a, b, state in seg["items"] if state is False] or [head])
-        elif not kids:
-            topics.append(text(seg["start"], seg["end"]))
-        has_text = any(ln.strip() for ln in lines[seg["content"] : seg["end"]])
-        if up is None or not up.get("whole"):
-            if has_text or not kids:
-                seg["whole"] = True  # its subsections come back with it
-                blocks.append(text(seg["start"], kids[-1]["end"] if kids else seg["end"]))
-    return closed, topics, blocks
+        heading = None if hidden[k] else _HEADING_RE.match(line)
+        depth = len(heading.group(1)) if heading else 0
+        if depth == 1:
+            level, in_item = 0, False
+        elif depth and (not level or depth <= level):
+            level = depth
+            found.append((k, k + 1, True))
+        elif level or (in_item and line.strip() and line[0].isspace()):
+            found[-1] = (found[-1][0], k + 1, found[-1][2])
+        elif line.strip() and not line[0].isspace():
+            in_item = not hidden[k] and bool(_LIST_RE.match(line))
+            if in_item:
+                found.append((k, k + 1, False))
+    units = []
+    for a, b, is_section in found:
+        # An unindented line right under a list item may still belong to it.
+        glued = not is_section and b < len(lines) and lines[b].strip() and not re.match(rf"#|{_LIST}", lines[b])
+        closed = not glued and _is_closed(lines[a:b], hidden[a:b], is_section)
+        units.append(_Unit(a, b, "\n".join(lines[a:b]).strip("\n"), is_section, closed))
+    return units
 
 
-def closed_topic_count(body: str) -> int:
-    return len(_scan_threads(body)[0])
+def has_closed_topic(body: str) -> bool:
+    return any(unit.closed for unit in _units(body))
 
 
 def open_topic_counts(body: str, file_day: date) -> tuple[int, int]:
-    """``(open topics, those not updated for STALE_TOPIC_DAYS)``; a topic without a date counts from *file_day*."""
-    today = date.today()
-    topics = _scan_threads(body)[1]
-    stale = 0
-    for topic in topics:
-        days = []
-        for raw in _DAY_RE.findall(topic):
-            try:
-                day = date.fromisoformat(raw)
-            except ValueError:
+    """``(open topics, those not updated for STALE_TOPIC_DAYS)``; a topic without a date counts from *file_day*.
+
+    An open section counts once, or once per unticked box or subsection in it.
+    """
+    today = date.today().isoformat()
+    limit = (date.today() - timedelta(days=STALE_TOPIC_DAYS)).isoformat()
+
+    def last_day(text: str) -> str:
+        return max((day for day in _DAY_RE.findall(text) if day <= today), default="")
+
+    count = stale = 0
+    for unit in _units(body):
+        if unit.closed:
+            continue
+        lines = unit.text.splitlines()
+        points = [ln for ln in lines if _OPEN_BOX_RE.search(ln)] or [ln for ln in lines[1:] if ln.startswith("###")]
+        for point in (points if unit.is_section and points else [unit.text]):
+            count += 1
+            stale += (last_day(point) or last_day(unit.text) or file_day.isoformat()) <= limit
+    return count, stale
+
+
+def _labelled(card: str, label: str) -> list[list[str]]:
+    """The card's ``**<label>:**`` fields, each as its text line and the list lines under it.
+
+    A field runs to the next field, heading or plain paragraph. A bare label gives one entry per list item.
+    """
+    lines = [ln.expandtabs(4) for ln in card.splitlines()]
+    hidden, _ = _hidden(lines)
+    out: list[list[str]] = []
+    for k, line in enumerate(lines):
+        field = None if hidden[k] else _LABEL_RE.match(line)
+        if not field or normalize_turkish(field.group(3)) != label:
+            continue
+        own, bullet = len(field.group(1)), field.group(2)
+        block = [field.group(4).strip()]
+        gap = False
+        for n in range(k + 1, len(lines)):
+            text = lines[n]
+            if hidden[n] or not text.strip():
+                gap = True
                 continue
-            if day <= today:
-                days.append(day)
-        stale += (today - max(days, default=file_day)).days >= STALE_TOPIC_DAYS
-    return len(topics), stale
-
-
-def _labelled(card: str, label: str) -> list[str]:
-    """Texts of the card's ``**<label>:**`` lines; a bare label takes the list under it."""
-    out: list[str] = []
-    mode = ""  # "bare": label without text yet, "text": after its text, "list": in the list under a bare label
-    lines = card.splitlines()
-    flags, _ = _fence_flags(lines)
-    for line, fenced in zip(lines, flags):
-        match = None if fenced else _LABEL_RE.match(line)
-        if match:
-            mode = ""
-            if normalize_turkish(match.group(1)).strip() == label:
-                mode = "text" if match.group(2).strip() else "bare"
-                if mode == "text":
-                    out.append(match.group(2).strip())
-        elif fenced or line.startswith("#") or _SOZ_LINE_RE.match(line):
-            mode = ""
-        elif not line.strip():
-            mode = mode if mode == "bare" else ""
-        elif _LIST_RE.match(line):
-            mode = "list" if mode in ("bare", "list") else ""
-            if mode:
-                out.append(re.sub(r"^\[.\]\s+", "", _LIST_RE.sub("", line)).strip())
-        elif mode == "bare":
-            out.append(line.strip())
-            mode = "text"
-        elif mode:
-            out[-1] += " " + line.strip()
-    return [t for t in out if normalize_turkish(t).strip(" .-\u2014\u2013") not in ("", "yok")]
+            if _SOZ_LINE_RE.match(text):
+                continue
+            width = len(text) - len(text.lstrip())
+            other = _LABEL_RE.match(text)
+            is_item = bool(_LIST_RE.match(text))
+            if _HEADING_RE.match(text) or (is_item and bullet and width <= own):
+                break
+            if other and width <= own and (not is_item or normalize_turkish(other.group(3)) in ("karar", "acik")):
+                break
+            if is_item:
+                block.append(text.rstrip())
+            elif gap and width <= own and any(block):
+                break
+            else:
+                block[-1] = f"{block[-1]} {text.strip()}".rstrip() if block[-1] else text.strip()
+            gap = False
+        items = block[1:]
+        still_open = any(map(_OPEN_BOX_RE.search, items))
+        if label == "acik" and not still_open and (_TICKED_RE.match(line) or (block[0] and items and all(map(_TICKED_RE.match, items)))):
+            continue
+        base = min((len(ln) - len(ln.lstrip()) for ln in items), default=0)
+        if block[0]:
+            out.append([block[0], *("  " + ln[base:] for ln in items)])
+            continue
+        entries: list[list[str]] = []
+        for ln in items:
+            if entries and ln[base].isspace():
+                entries[-1].append(ln[base:])
+            else:
+                entries.append([ln[base:]])
+        out.extend(
+            [_line_key(entry[0]), *entry[1:]]
+            for entry in entries
+            if label != "acik" or not _TICKED_RE.match(entry[0]) or any(map(_OPEN_BOX_RE.search, entry))
+        )
+    return [e for e in out if len(e) > 1 or normalize_turkish(e[0]).strip(" .-\u2014\u2013") not in ("", "yok")]
 
 
 def _card_soz(card: str, frontmatter: dict[str, Any]) -> str:
     """The card's own ``soz`` line, else the note's. Several lines or an indented one name no single owner: empty."""
-    found = [m for m in map(_SOZ_LINE_RE.match, _unfenced(card)) if m]
+    lines = card.splitlines()
+    found = [m for ln, hid in zip(lines, _hidden(lines)[0]) if not hid and (m := _SOZ_LINE_RE.match(ln))]
     if not found:
         return note_soz(frontmatter)
     value = found[0].group(2).strip(" *_`.").lower()
     if len(found) > 1 or found[0].group(1):
         return ""
     return next((key for key, name in SOZ_LABELS.items() if value in (key, name.lower())), "")
+
+
+def _norm_section(chunk: str) -> str:
+    return "\n".join(ln.rstrip() for ln in chunk.replace("\r\n", "\n").strip().splitlines())
 
 
 def _is_private(frontmatter: dict[str, Any]) -> bool:
@@ -391,9 +355,9 @@ def _append_note(
             if not added:
                 return rel, False
             lines = body.splitlines()
-            marker = _fence_flags(lines)[1]
+            marker = _hidden(lines)[1]
             if marker:
-                body += "\n" + marker  # an unclosed code block would swallow the new lines
+                body += "\n" + marker  # an unclosed code block or comment would swallow the new lines
             tight = lines and not marker and _LIST_RE.match(lines[-1]) and _LIST_RE.match(added)
             note_edit(
                 vault_root,
@@ -408,40 +372,17 @@ def _append_note(
     raise RuntimeError(f"Could not write {rel} due to concurrent edits")
 
 
-def _in_archive(body: str, text: str, heading: str) -> bool:
-    """Whether *body* already holds exactly *text* as a whole section, or as an item under *heading*."""
-    lines = [ln.rstrip() for ln in body.splitlines()]
-    flags, _ = _fence_flags(lines)
-    block = [ln.rstrip() for ln in text.splitlines()]
-    above = ""
-    for k, line in enumerate(lines):
-        if flags[k]:
-            continue
-        if lines[k : k + len(block)] == block and heading.rstrip() in ("", above):
-            rest = next((ln for ln in lines[k + len(block) :] if ln), "#")
-            if rest.startswith("#") or (heading and _LIST_RE.match(rest) and rest[0] not in " \t"):
-                return True
-        if _HEADING_RE.match(line):
-            above = line
-    return False
+def _in_archive(body: str, chunk: str) -> bool:
+    """Whether *body* already holds exactly *chunk* as a whole section."""
+    rests = f"\n{_norm_section(body)}\n".split(f"\n{_norm_section(chunk)}\n")[1:]
+    return any(not rest.strip() or rest.lstrip("\n").startswith("#") for rest in rests)
 
 
-def _archive(
-    vault_root: Path, archive_rel: str, source_rel: str, ym: str, chunks: list[tuple[str, str]], *, private: bool
-) -> str:
-    """Append verbatim ``(heading, text)`` chunks that *archive_rel* does not hold yet; the path written."""
+def _archive(vault_root: Path, archive_rel: str, source_rel: str, ym: str, chunks: list[str], *, private: bool) -> str:
+    """Append verbatim sections that *archive_rel* does not hold yet; the path written."""
 
     def build(body: str, _fm: dict[str, Any]) -> str:
-        added = ""
-        last = ""
-        for heading, text in chunks:
-            if _in_archive(f"{body}\n\n{added}", text, heading):
-                continue
-            if heading and heading != last:
-                added += f"{heading}\n\n"
-            last = heading
-            added += f"{text}\n\n"
-        return added.rstrip()
+        return "\n\n".join(dict.fromkeys(c.strip() for c in chunks if not _in_archive(body, c)))
 
     fm = {"title": f"Arşiv {Path(archive_rel).stem}", "type": "archive", "source": source_rel, "month": ym}
     return _append_note(vault_root, archive_rel, fm, build, private=private)[0]
@@ -454,24 +395,35 @@ def _sibling_frontmatter(rel: str, title: str, note_type: str) -> dict[str, Any]
     return {**fm, "project": project} if project else fm
 
 
-def _append_to_threads(vault_root: Path, rel: str, build: Callable[[set[str], dict[str, Any]], str], *, private: bool) -> bool:
-    """Append open topics, never under a closed heading, where they would count as closed again."""
+def _append_to_threads(
+    vault_root: Path, rel: str, build: Callable[[str, dict[str, Any]], str], *, private: bool
+) -> bool:
+    """Append open topics; list items never join another topic's section, whose closing would take them along."""
 
     def guarded(body: str, fm: dict[str, Any]) -> str:
-        added = build(_keys(body), fm)
-        if added and not added.startswith("#"):
-            lines = body.splitlines()
-            heads = [ln for ln in _unfenced(body) if _HEADING_RE.match(ln)]
-            ends_closed = any(
-                b >= len(lines) and (_HEADING_RE.match(lines[a]) or (heading in heads and _is_closed_heading(heading)))
-                for a, b, heading in _scan_threads(body)[0]
-            )
-            if ends_closed or _is_closed_heading("".join(heads[-1:])):
-                added = f"## Açık kalanlar\n\n{added}"
+        added = build(body, fm)
+        last = _units(body)[-1:]
+        if added and not added.startswith("#") and last and last[0].is_section and not last[0].text.startswith(_OPEN_HEADING):
+            added = f"{_OPEN_HEADING}\n\n{added}"
         return added
 
     fm = _sibling_frontmatter(rel, "Açık Konular", "threads")
     return _append_note(vault_root, rel, fm, guarded, private=private)[1]
+
+
+def _threads_archives(vault_root: Path) -> list[tuple[str, str | None, bool, list[_Unit]]]:
+    """``(archive, the live Threads.md it came from or None, private, topics)`` for every Threads archive."""
+    out = []
+    folder = vault_root / "Arşiv"
+    for path in sorted(folder.glob("*Threads*.md")) if folder.is_dir() else []:
+        if not is_safe_vault_file(vault_root, path):
+            continue
+        note = note_read(vault_root, f"Arşiv/{path.name}")
+        fm = note["frontmatter"]
+        if str(fm.get("validity") or "").strip().lower() == "rejected":
+            continue
+        out.append((note["path"], _archive_target(vault_root, path.stem, str(fm.get("source") or "")), _is_private(fm), _units(note["body"])))
+    return out
 
 
 def _carry_lines(
@@ -479,31 +431,39 @@ def _carry_lines(
 ) -> None:
     """Copy the archived cards' decisions to ``Kararlar.md`` and open points to ``Threads.md`` beside the source."""
     folder = source_rel.rsplit("/", 1)[0]
-    found: dict[str, list[tuple[str, str, str]]] = {"karar": [], "acik": []}
+    found: dict[str, list[tuple[list[str], str, str]]] = {"karar": [], "acik": []}
     for card, archive_rel in cards:
         day = _DAY_RE.search(card.splitlines()[0])
         where = f" ({day.group(0) + ', ' if day else ''}[[{archive_rel.removesuffix('.md')}|arşiv]])"
         soz = _card_soz(card, frontmatter)
         for label, rows in found.items():
-            rows.extend((text, soz, where) for text in _labelled(card, label))
+            rows.extend((entry, soz, where) for entry in _labelled(card, label))
 
-    def render(rows: list[tuple[str, str, str]], mark: str, have: set[str], fm: dict[str, Any]) -> str:
-        out = []
-        for text, soz, where in rows:
+    def render(rows: list[tuple[list[str], str, str]], mark: str, known: str, fm: dict[str, Any]) -> str:
+        def key(entry: list[str]) -> str:
+            return "\n" + "\n".join(_line_keys("\n".join(entry))) + "\n"
+
+        out: list[str] = []
+        have = key([known])
+        for (text, *under), soz, where in rows:
             label = soz_section_line(note_soz(fm), soz).removeprefix("- ")
-            line = f"{mark}{text}{' · ' + label if label else ''}"
-            if _line_key(line) not in have:
-                have.add(_line_key(line))
-                out.append(line + where)
+            line = f"{text} · {label}" if label else text
+            # A decision with another owner is a new line; an open point is the same one whoever said it.
+            if key([line, *under]) in have or (mark != "- " and key([text, *under]) in have):
+                continue
+            have += key([line, *under])
+            out += [mark + line + where, *under]
         return "\n".join(out)
 
     if found["karar"]:
         rel = f"{folder}/Kararlar.md"
         fm = _sibling_frontmatter(rel, "Kararlar", "decision")
-        _append_note(vault_root, rel, fm, lambda body, cur: render(found["karar"], "- ", _keys(body), cur), private=private)
+        _append_note(vault_root, rel, fm, lambda body, cur: render(found["karar"], "- ", body, cur), private=private)
     if found["acik"]:
+        rel = f"{folder}/Threads.md"
+        closed = "\n".join(u.text for _, target, _, units in _threads_archives(vault_root) if target == rel for u in units if u.closed)
         _append_to_threads(
-            vault_root, f"{folder}/Threads.md", lambda have, cur: render(found["acik"], "- [ ] ", have, cur), private=private
+            vault_root, rel, lambda body, cur: render(found["acik"], "- [ ] ", f"{body}\n{closed}", cur), private=private
         )
 
 
@@ -569,19 +529,25 @@ def companion_compact(
 
             is_threads = rel_path.rsplit("/", 1)[-1].casefold() == "threads.md"
             private = _is_private(current["frontmatter"])
-            moved: list[tuple[str, str]] = []  # (heading to archive it under, text)
+            moved: list[str] = []
             if is_threads:
                 lines = body.replace("\r\n", "\n").splitlines()
-                closed, topics, _ = _scan_threads("\n".join(lines))
-                moved = [(heading, "\n".join(lines[a:b])) for a, b, heading in closed]
-                gone = {k for a, b, _ in closed for k in range(a, b)}
+                units = _units("\n".join(lines))
+                closed = [u for u in units if u.closed]
+                moved = [u.text for u in closed if u.is_section]
+                items: dict[str, list[str]] = {}
+                for u in closed:
+                    if not u.is_section:
+                        items.setdefault(_section_month(u.text, fallback_ym), []).append(u.text)
+                moved += ["## Kapananlar\n\n" + "\n".join(texts) for texts in items.values()]
+                gone = {k for u in closed for k in range(u.start, u.end)}
                 new_body = "\n".join(ln for k, ln in enumerate(lines) if k not in gone) + "\n"
-                kept = len(topics)
+                kept = open_topic_counts(new_body, date.today())[0]
             else:
                 preamble, sections = _split_sections(body)
                 remaining = list(sections)
                 while len(remaining) > keep_sections and len(_join_body(preamble, remaining)) > max_chars:
-                    moved.append(("", remaining.pop(0)))
+                    moved.append(remaining.pop(0))
                 new_body = _join_body(preamble, remaining)
                 kept = len(remaining)
             if is_threads and len(new_body) > max_chars and kept:
@@ -593,10 +559,10 @@ def companion_compact(
 
             # Archive first, then decisions and open points, the live file last: a crash in between
             # leaves text in two places, never in none.
-            by_month: dict[str, list[tuple[str, str]]] = {}
-            for heading, text in moved:
-                ym = _section_month(text, _section_month(heading, fallback_ym))
-                by_month.setdefault(ym, []).append((heading, text))
+            by_month: dict[str, list[str]] = {}
+            for chunk in moved:
+                first = chunk.removeprefix("## Kapananlar").lstrip()  # its own date is on the first topic
+                by_month.setdefault(_section_month(first, fallback_ym), []).append(chunk)
 
             created_archives: list[str] = []
             cards: list[tuple[str, str]] = []
@@ -609,7 +575,7 @@ def companion_compact(
                         vault_root, f"Arşiv/{archive_stem}-{ym}.md", rel_path, ym, chunks, private=private
                     )
                     created_archives.append(arch_rel)
-                    cards.extend((text, arch_rel) for _, text in chunks)
+                    cards.extend((chunk, arch_rel) for chunk in chunks)
                 if not is_threads and str(current["frontmatter"].get("validity") or "").strip().lower() != "rejected":
                     _carry_lines(vault_root, rel_path, current["frontmatter"], cards, private=private)
                 note_edit(vault_root, rel_path, expected_hash=current["sha256"], body=new_body)
@@ -684,55 +650,43 @@ def _archive_target(vault_root: Path, stem: str, source: str) -> str | None:
 def recover_threads(vault: str | Path, *, apply: bool = False) -> dict[str, Any]:
     """List open topics that earlier versions archived from Threads.md; with *apply*, append them back."""
     vault_root = validate_vault_root(vault)
+    archives = _threads_archives(vault_root)
     found: dict[tuple[str, bool], list[tuple[str, str]]] = {}
-    closed_keys: dict[str, set[str]] = {}
-    unplaced: list[str] = []
-    archive_dir = vault_root / "Arşiv"
-    for path in sorted(archive_dir.glob("*Threads*.md")) if archive_dir.is_dir() else []:
-        rel = f"Arşiv/{path.name}"
-        if not is_safe_vault_file(vault_root, path):
-            continue
-        note = note_read(vault_root, rel)
-        fm = note["frontmatter"]
-        if str(fm.get("validity") or "").strip().lower() == "rejected":
-            continue
-        body = note["body"].replace("\r\n", "\n")
-        closed, _, blocks = _scan_threads(body)
-        target = _archive_target(vault_root, path.stem, str(fm.get("source") or ""))
-        if target is None:
-            if blocks:
-                unplaced.append(rel)
-            continue
-        lines = body.splitlines()
-        for a, b, _ in closed:
-            closed_keys.setdefault(target, set()).update(_keys("\n".join(lines[a:b])))
-        found.setdefault((target, _is_private(fm)), []).extend((block, rel) for block in blocks)
+    for rel, target, private, units in archives:
+        rows = [(u.text, rel) for u in units if not u.closed and _line_keys(u.text)]
+        if target and rows:
+            found.setdefault((target, private), []).extend(rows)
 
     topics: list[dict[str, Any]] = []
     present: list[dict[str, Any]] = []
     skipped: list[dict[str, str]] = []
     restored = 0
     for (target, private), rows in found.items():
+        closed = [set(_line_keys(u.text)) for _, t, _, units in archives if t == target for u in units if u.closed]
 
-        def missing(have: set[str]) -> list[tuple[str, str]]:
-            known = have | closed_keys.get(target, set())
-            return list({text: (text, rel) for text, rel in rows if _line_key(text.splitlines()[0]) not in known}.values())
+        def missing(body: str) -> dict[str, None]:
+            # Present = every line of it stands in one topic, which may have grown or been closed since.
+            known = closed + [set(_line_keys(u.text)) for u in _units(body)]
+            return dict.fromkeys(text for text, _ in rows if not any(have.issuperset(_line_keys(text)) for have in known))
 
-        def build(have: set[str], _fm: dict[str, Any]) -> str:
-            # "###" becomes "##": under another heading the topic would share that heading's fate.
-            return "\n\n".join(re.sub(r"^###(?=\s)", "##", text) for text, _ in sorted(missing(have), key=lambda r: r[0][0] == "#"))
+        def build(body: str, _fm: dict[str, Any]) -> str:
+            out = []
+            for text in sorted(missing(body), key=lambda t: t.startswith("#")):
+                closer = _hidden(text.splitlines())[1]
+                # Deeper headings become "##", or the topic would belong to the section above it.
+                out.append(re.sub(r"^###+(?=\s|$)", "##", text) + (f"\n{closer}" if closer else ""))
+            return "\n\n".join(out)
 
-        live = [target, target.removesuffix(".md") + "-gizli.md"] if private else [target]
-        have: set[str] = set()
-        for rel in live:
+        body = ""
+        for rel in [target, target.removesuffix(".md") + "-gizli.md"][: 2 if private else 1]:
             try:
-                have |= _keys(note_read(vault_root, rel)["body"])
+                body += note_read(vault_root, rel)["body"] + "\n"
             except NoteNotFoundError:
                 pass
-        todo = missing(have)
+        todo = missing(body)
         for text, rel in rows:
-            row = {"title": "(gizli)" if private else _line_key(text.splitlines()[0]), "archive": rel, "target": target}
-            (topics if any(text == t for t, _ in todo) else present).append(row)
+            row = {"title": "(gizli)" if private else _line_keys(text)[0], "archive": rel, "target": target}
+            (topics if text in todo else present).append(row)
         if apply and todo:
             try:
                 if _append_to_threads(vault_root, target, build, private=private):
@@ -746,6 +700,7 @@ def recover_threads(vault: str | Path, *, apply: bool = False) -> dict[str, Any]
         "topics": topics,
         "already_present": present,
     }
+    unplaced = [rel for rel, target, _, units in archives if target is None and any(not u.closed for u in units)]
     if unplaced:
         out["unplaced"] = unplaced  # the project folder is gone; nothing is written for these
     if skipped:

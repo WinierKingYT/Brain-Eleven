@@ -27,7 +27,7 @@ from brain_eleven.runtime.capture_safety import contains_any_secret
 from brain_eleven.runtime.secret_check import contains_secret
 from brain_eleven.runtime.path_safety import replace_with_retry
 
-from .compact import STALE_TOPIC_DAYS, _split_sections, closed_topic_count, companion_compact, open_topic_counts
+from .compact import STALE_TOPIC_DAYS, _split_sections, has_closed_topic, companion_compact, open_topic_counts
 from .frontmatter import decode_note_bytes, parse_note, read_note_text, soz_suffix
 from .index import HOOK_SYNC_INTERVAL_S, build_match_excerpt, index_db_path, search_notes, sync_vault, sync_vault_if_needed
 from .paths import is_safe_vault_file, is_v2_vault, state_dir_for_vault, validate_vault_root
@@ -934,7 +934,7 @@ def _auto_compact_if_oversized(vault_root: Path, rel_path: str, archive_stem: st
         is_threads = rel_path.endswith("/Threads.md")
         # Open topics stay, so the file can be oversized at every start: skip the compaction (it also redraws
         # all project maps) when nothing in it is closed.
-        if not is_threads or closed_topic_count(note["body"]):
+        if not is_threads or has_closed_topic(note["body"]):
             companion_compact(
                 vault_root,
                 max_chars=_AUTO_COMPACT_MAX_CHARS,
