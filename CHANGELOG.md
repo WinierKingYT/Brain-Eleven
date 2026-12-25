@@ -17,6 +17,22 @@ Paket kayıtlarına (PyPI vb.) yayın yapılmaz.
 
 ## [Yayınlanmadı]
 
+## [2.12.9] - 2026-12-25
+
+Uzun notta doğru bölüm gelir.
+
+### Düzeltildi
+- Uzun nottan verilen alıntı, soruya en çok uyan cümlelerden kurulur ve kalan yer o bölümün devamıyla dolar. Eskiden notun başı ya da ilgisiz bir bölüm gelebiliyordu.
+- Not, alıntının tek bir parçası soruya uyuyorsa verilir; ayrı bölümlerden toplanan sözcükler artık yetmez.
+- Alt ajan raporları (`<agent-message`) hook'a farklı biçimde geldiği için 2.12.7'deki sessizlik onlarda çalışmıyordu.
+
+### Eklendi
+- `eval-retrieval --set uzun_not`: uzun notlarla ölçüm.
+
+### Bilinen sınırlar
+- Kasada çok uzun not varsa ilgisiz mesaja gelen not 66 mesajda 1-2 artabilir.
+- Çok uzun (200 KB) notta alıntı 50-230 ms daha uzun sürer.
+
 ## [2.12.8] - 2026-12-25
 
 "Bu not neden gelmedi?" sorusuna cevap.
