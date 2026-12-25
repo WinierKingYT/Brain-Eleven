@@ -270,3 +270,5 @@ def test_questions_that_differ_in_a_number_are_both_kept(tmp_path: Path, monkeyp
     assert ask_question(vault, "Sürüm 3.1 yayınlansın mı?")["status"] == "ASKED"
     assert ask_question(vault, "Sürüm 3.2 yayınlansın mı?")["status"] == "ASKED"
     assert ask_question(vault, "Sürüm 3.1 yayınlansın mı")["status"] == "DUPLICATE_OPEN"
+    assert ask_question(vault, "Sürüm 1.12 ile 3 birleşsin mi?")["status"] == "ASKED"
+    assert ask_question(vault, "Sürüm 1.3 ile 12 birleşsin mi?")["status"] == "ASKED"

@@ -277,8 +277,8 @@ def resolve_project_label(vault: str | Path, cwd: str | None) -> str | None:
 def _is_namesake(vault_root: Path, folder: Path, project: str) -> bool:
     """True when *project* is enrolled at another, still existing folder with the same name as *folder*.
 
-    Two clients' ``site`` folders are two projects. An enrolled folder that is gone (moved) or lies inside
-    *folder* does not count.
+    Two clients' ``site`` folders are two projects. An enrolled folder that is gone or empty (moved), lies
+    inside *folder*, or is a clone of the same repository does not count.
     """
     reg_path = state_dir_for_vault(vault_root) / "project-registry.json"
     if not reg_path.is_file():
@@ -292,12 +292,29 @@ def _is_namesake(vault_root: Path, folder: Path, project: str) -> bool:
                 and _loose_project_key(str(item.get("project_label") or "")) == _loose_project_key(project)
                 and _loose_project_key(root.name) == _loose_project_key(folder.name)
                 and here not in (root, *root.parents)
+                and folder.is_dir()  # a path of another machine (/mnt/c/...) tells nothing
                 and root.is_dir()
+                and any(root.iterdir())
+                and not os.path.samefile(root, folder)
+                and not (_origin_url(root) and _origin_url(root) == _origin_url(folder))
             ):
                 return True
     except (OSError, ValueError, RuntimeError):
         pass
     return False
+
+
+def _origin_url(folder: Path) -> str:
+    """The ``origin`` address of the repository at *folder* (only to compare), or an empty string."""
+    loc = _git_location(str(folder))
+    if loc is None or loc[0] != folder:
+        return ""
+    try:
+        config = (loc[1] / ".git" / "config").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+    found = re.search(r'\[remote "origin"\][^\[]*?\burl\s*=\s*(\S+)', config)
+    return found[1].rstrip("/").removesuffix(".git") if found else ""
 
 
 _PROJECT_ANCESTOR_LEVELS = 6

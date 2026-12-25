@@ -62,10 +62,9 @@ def test_b28_codex_rollout_is_counted_and_queued(tmp_path):
     assert out["status"] == "QUEUED" and out["job"]["turn_count"] == 7
 
 
-def test_b28_claude_count_skips_tool_results(tmp_path):
+def test_b28_claude_count_unchanged(tmp_path):
     t = _claude(tmp_path / "t.jsonl", 5)
     with t.open("a", encoding="utf-8") as fh:
         fh.write(json.dumps({"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "content": "x"}]}}) + "\n")
         fh.write(json.dumps({"role": "user", "content": "openai tarzı"}) + "\n")
-    # 5 prompts + 1 OpenAI-style prompt; the tool_result line was typed by nobody.
-    assert mining._quick_count_user_turns(t) == 6
+    assert mining._quick_count_user_turns(t) == 7

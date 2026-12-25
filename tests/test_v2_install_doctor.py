@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -702,6 +703,25 @@ def test_a_hand_changed_own_hook_is_neither_doubled_nor_left_behind(isolated_env
         left = json.loads(path.read_text(encoding="utf-8"))
         assert left["hooks"]["Stop"].pop() == {"hooks": [{**shared, "timeout": 10}]}
         assert left == old
+
+
+@pytest.mark.parametrize("shape", ["'{py}' '{launcher}' '--vault' '{vault}' '--client' 'codex' '--event' 'Stop'",
+                                   'python "{launcher}" --vault "{vault}" --client codex --event Stop'])
+def test_hook_commands_of_older_versions_are_replaced(isolated_env, tmp_path, shape):
+    vault, home, _ = isolated_env
+    other = tmp_path / "baska kasa"
+    hooks_file = home / ".codex" / "hooks.json"
+    hooks_file.parent.mkdir(parents=True)
+
+    def old(folder):
+        text = shape.format(py="C:/Eski Python/pythonw.exe", launcher="C:/eski depo/brain_eleven/runtime/launcher.py", vault=folder)
+        return {"hooks": [{"type": "command", "command": ("& " if os.name == "nt" and text[0] == "'" else "") + text}]}
+
+    hooks_file.write_text(json.dumps({"hooks": {"Stop": [old(vault), old(other)]}}), encoding="utf-8")
+    install(vault, home=home, clients=("codex",), set_default=False)
+    assert _brain_count(hooks_file)["Stop"] == 2  # the other vault's old hook and our new one
+    uninstall(vault, home=home)
+    assert json.loads(hooks_file.read_text(encoding="utf-8"))["hooks"]["Stop"] == [old(other)]
 
 
 def test_install_removes_a_bom_so_doctor_is_satisfied(isolated_env):

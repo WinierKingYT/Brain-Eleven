@@ -175,7 +175,7 @@ def _find_duplicate_open_question(question_text: str, existing_items: list[dict[
         ex_norm = normalize_turkish(ex_q)
         if not ex_norm:
             continue
-        if sorted(re.findall(r"\d+", q_norm)) != sorted(re.findall(r"\d+", ex_norm)):
+        if sorted(re.findall(r"\d+(?:\.\d+)*", q_norm)) != sorted(re.findall(r"\d+(?:\.\d+)*", ex_norm)):
             continue  # "3.1 yayınlansın mı" and "3.2 yayınlansın mı" are two questions
         if q_norm == ex_norm or SequenceMatcher(None, q_norm, ex_norm).ratio() >= 0.78:
             return item

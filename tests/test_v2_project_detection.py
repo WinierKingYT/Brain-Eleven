@@ -106,6 +106,7 @@ def test_a_namesake_of_an_enrolled_folder_is_another_project(tmp_path):
     ours = tmp_path / "musteriA" / "site"
     theirs = tmp_path / "musteriB" / "site"
     ours.mkdir(parents=True)
+    (ours / "a.txt").write_text("a", encoding="utf-8")
     (theirs / ".git").mkdir(parents=True)
     registry = ProjectRegistry(state_dir_for_vault(vault) / "project-registry.json")
     entry = registry.register(ours, project_label="site")
@@ -123,3 +124,24 @@ def test_a_namesake_of_an_enrolled_folder_is_another_project(tmp_path):
     assert resolve_project_label(vault, str(theirs)) == "site"
     registry.relocate(entry["project_id"], tmp_path / "artik-yok" / "site")
     assert resolve_project_label(vault, str(theirs)) == "site"
+
+
+@pytest.mark.parametrize("why", ["same_origin", "not_on_this_disk", "left_empty", "same_folder"])
+def test_a_namesake_that_is_the_same_project_keeps_its_name(tmp_path, monkeypatch, why):
+    from brain_eleven.projects.registry import ProjectRegistry
+
+    vault = _vault(tmp_path, "site")
+    ours = tmp_path / "is" / "site"
+    second = tmp_path / "yedek" / "site"
+    for folder, url in ((ours, "https://ornek.test/a/site.git"), (second, "https://ornek.test/a/site")):
+        (folder / ".git").mkdir(parents=True)
+        if why == "same_origin":
+            (folder / ".git" / "config").write_text(f'[core]\n\tbare = false\n[remote "origin"]\n\turl = {url}\n', encoding="utf-8")
+    ProjectRegistry(state_dir_for_vault(vault) / "project-registry.json").register(ours, project_label="site")
+    if why == "not_on_this_disk":
+        second = tmp_path / "mnt" / "c" / "site"
+    elif why == "left_empty":
+        (ours / ".git").rmdir()
+    elif why == "same_folder":
+        monkeypatch.setattr("os.path.samefile", lambda a, b: True)  # \\\\localhost\\C$\\... and C:\\...
+    assert resolve_project_label(vault, str(second / "src")) == "site"

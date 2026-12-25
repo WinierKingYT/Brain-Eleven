@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -266,8 +267,9 @@ def _own_hook_argv(handler: Any) -> list[str] | None:
     if isinstance(handler.get("args"), list):
         argv = [command, *map(str, handler["args"])]
     elif os.name == "nt":
-        match = re.match(r"(.+?\.exe) (.+?launcher\.py) (--vault) (.+) (--client) (\w+) --event ", command.replace('"', ""), re.I)
-        argv = list(match.groups()) if match else []
+        # Older versions wrote PowerShell's form: & 'python' 'launcher.py' '--vault' ...
+        parts = re.findall(r""""([^"]*)"|'((?:[^']|'')*)'|(\S+)""", command.removeprefix("& "))
+        argv = [double or single.replace("''", "'") or plain for double, single, plain in parts]
     else:
         try:
             argv = shlex.split(command)
@@ -292,7 +294,7 @@ def _is_own_hook(handler: Any, vault: str | Path, client: str) -> bool:
 def hook_can_run(entries: Any, vault: str | Path, client: str) -> bool:
     """True when an event's *entries* hold our hook for *vault* and its Python and launcher are still on disk."""
     return any(
-        _is_own_hook(handler, vault, client) and all(Path(p).is_file() for p in (_own_hook_argv(handler) or [])[:2])
+        _is_own_hook(handler, vault, client) and all(shutil.which(p) or Path(p).is_file() for p in (_own_hook_argv(handler) or [])[:2])
         for entry in (entries if isinstance(entries, list) else [])
         if isinstance(entry, dict) and isinstance(entry.get("hooks"), list)
         for handler in entry["hooks"]
