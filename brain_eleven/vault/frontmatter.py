@@ -30,12 +30,19 @@ _UTF16_BOMS = (b"\xff\xfe", b"\xfe\xff")
 def decode_note_bytes(raw: bytes) -> str:
     """Decode a vault note without raising: UTF-16 when it starts with a UTF-16 BOM, else UTF-8 (BOM optional).
 
-    Bytes that are not valid in that encoding become U+FFFD, so one note saved by another editor
-    (Windows Notepad "Unicode", Turkish ANSI cp1254) cannot stop a listing, the index or a hook.
+    Text whose non-ASCII bytes are mostly not UTF-8 is read as Turkish ANSI (cp1254). Other invalid bytes become
+    U+FFFD, so one note saved by another editor cannot stop a listing, the index or a hook.
     """
     if raw[:2] in _UTF16_BOMS:
         return raw.decode("utf-16", errors="replace")
-    return raw.decode("utf-8-sig", errors="replace")
+    text = raw.decode("utf-8-sig", errors="replace")
+    bad = text.count("\ufffd")
+    if bad and b"\0" not in raw and 2 * bad > sum(ch > "\x7f" for ch in text):
+        try:
+            return raw.decode("cp1254")
+        except UnicodeDecodeError:
+            pass
+    return text
 
 
 def read_note_text(path: str | Path) -> str:
@@ -194,12 +201,11 @@ def _parse_yaml_block(block: str) -> dict[str, Any]:
     return data
 
 
-def parse_note(text: str) -> tuple[dict[str, Any], str]:
-    """Parse YAML or JSON frontmatter and return ``(frontmatter, body)``."""
-    clean = _strip_bom_and_crlf(text)
+def _find_fences(clean: str) -> tuple[re.Match[str], re.Match[str]] | None:
+    """The opening and closing frontmatter fence of LF text, or None."""
     open_match = _OPEN_FENCE.match(clean)
     if not open_match:
-        return {}, clean
+        return None
 
     is_json_fence = bool(open_match.group(1))
     start_idx = open_match.end()
@@ -222,8 +228,24 @@ def parse_note(text: str) -> tuple[dict[str, Any], str]:
         end_match = candidate
         break
 
-    if not end_match:
+    return (open_match, end_match) if end_match else None
+
+
+def split_note(text: str) -> tuple[str, str]:
+    """``(frontmatter block with both fences, rest)`` of LF text, both verbatim; no block gives ``("", text)``."""
+    fences = _find_fences(text)
+    return (text[: fences[1].end()], text[fences[1].end() :]) if fences else ("", text)
+
+
+def parse_note(text: str) -> tuple[dict[str, Any], str]:
+    """Parse YAML or JSON frontmatter and return ``(frontmatter, body)``."""
+    clean = _strip_bom_and_crlf(text)
+    fences = _find_fences(clean)
+    if not fences:
         return {}, clean
+    open_match, end_match = fences
+    is_json_fence = bool(open_match.group(1))
+    start_idx = open_match.end()
 
     block = clean[start_idx : end_match.start()]
     body = clean[end_match.end() :]
@@ -252,10 +274,10 @@ def _format_scalar(value: Any) -> str:
     text = str(value).replace("\r\n", "\n").replace("\r", " ")
     needs_quote = (
         text == ""
-        or any(ch in text for ch in (":", "#", "[", "]", "{", "}", "\n", '"'))
+        or any(ch in text for ch in (":", "#", "[", "]", "{", "}", "\n", "\t", '"'))
         or text.strip() != text
-        or text.startswith(("'", "|", ">", "&", "*", "!", "%", "@"))
-        or text.lower() in ("true", "false", "null", "~")
+        or text.startswith(("'", "|", ">", "&", "*", "!", "%", "@", "`", "- ", "? ", ","))
+        or text.lower() in ("true", "false", "null", "~", "-", "?")
         or bool(re.fullmatch(r"-?\d+(?:\.\d+)?", text))
     )
     if needs_quote:
@@ -264,27 +286,117 @@ def _format_scalar(value: Any) -> str:
     return text
 
 
+def _render_key(key: str, value: Any) -> list[str]:
+    if isinstance(value, list):
+        return [f"{key}:", *(f"  - {_format_scalar(item)}" for item in value)] if value else [f"{key}: []"]
+    if isinstance(value, dict):
+        return [f"{key}:", *(f"  {sub_k}: {_format_scalar(sub_v)}" for sub_k, sub_v in value.items())]
+    return [f"{key}: {_format_scalar(value)}"]
+
+
+class FrontmatterEditError(ValueError):
+    """Raised when a frontmatter field cannot be changed without touching something else."""
+
+    def __init__(self, key: str, why: str):
+        super().__init__(f"Frontmatter field {key!r} was not changed: {why}. Nothing was written; edit that text with replace_old/replace_new.")
+
+
+_SIMPLE_VALUE = r"""(?:"(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|(?![-?]\s|[\[{&*!|>"'%@`#])(?:(?!:\s|\s#).)*[^\s:])"""
+_SIMPLE_ITEM = re.compile(rf"(\s*)-\s+{_SIMPLE_VALUE}\s*")
+_SIMPLE_FIELD = re.compile(rf"(\s+)[^\s:#\-\"'\[{{&*!][^:\n]*:\s+{_SIMPLE_VALUE}\s*")
+_BLOCK_SCALAR = re.compile(r"[|>][-+0-9]{0,2}")
+
+
+def _same(one: Any, other: Any) -> bool:
+    return type(one) is type(other) and one == other
+
+
+def _key_lines(lines: list[str], key: str) -> tuple[int, int] | None:
+    """The line range of top-level *key*: its own line and the indented or list lines under it."""
+    found = [
+        k for k, ln in enumerate(lines)
+        if ln and not ln[0].isspace() and not ln.startswith("- ") and (m := _YAML_KEY.match(ln)) and m.group(1).strip() == key
+    ]
+    if not found:
+        return None
+    if len(found) > 1:
+        raise FrontmatterEditError(key, "it stands there more than once")
+    end = found[0] + 1
+    for k in range(end, len(lines)):
+        if lines[k].strip() and (lines[k][0].isspace() or lines[k].startswith("- ") or lines[k] == "-"):
+            end = k + 1
+        elif lines[k].strip() and not lines[k].startswith("#"):
+            break
+    return found[0], end
+
+
+def _replaced_key(old: list[str], key: str, value: Any) -> list[str]:
+    """New lines for *key*; an old value holding more than a plain value, list or map is refused."""
+    raw = _YAML_KEY.match(old[0]).group(2)  # type: ignore[union-attr]
+    val = _strip_inline_comment(raw)
+    under = [ln for ln in old[1:] if ln.strip()]
+    if val[:1] in ("&", "*", "!", "{"):
+        raise FrontmatterEditError(key, "its value uses YAML this tool cannot rewrite")
+    if under and not _BLOCK_SCALAR.fullmatch(val):
+        shapes = [[m := pattern.fullmatch(ln), m and m.group(1)] for pattern in (_SIMPLE_ITEM, _SIMPLE_FIELD) for ln in under]
+        items, fields = shapes[: len(under)], shapes[len(under) :]
+        if val or not any(all(m for m, _ in group) and len({indent for _, indent in group}) == 1 for group in (items, fields)):
+            raise FrontmatterEditError(key, "its value holds comments or nested parts that would be lost")
+    new = _render_key(key, value)
+    comment = raw[len(val) :].strip()
+    if comment:
+        new[0] += f"  {comment}"
+    return new
+
+
+def update_frontmatter(text: str, updates: dict[str, Any]) -> str:
+    """Return *text* with only the lines of the changed frontmatter keys replaced; every other character stays.
+
+    A key that already has the given value is left alone, a new key goes to the end of the block. The result is read
+    back: when another field would change or the new value does not come back, FrontmatterEditError is raised.
+    """
+    clean = _strip_bom_and_crlf(text)
+    if "\r" in text.replace("\r\n", ""):
+        text = clean  # lone CR: lines could not be counted
+    old = parse_note(clean)[0]
+    changed = {key: value for key, value in updates.items() if key not in old or not _same(old[key], value)}
+    if not changed:
+        return text
+    first = next(iter(changed))
+    eol = "\r" if text.partition("\n")[0].endswith("\r") else ""
+    fences = _find_fences(clean)
+    if fences is None:
+        block: list[str] = []
+        rest = ["---" + eol, eol, *text.split("\n")]
+        head = ["---" + eol]
+    else:
+        if fences[0].group(1) or clean[fences[0].end() : fences[1].start()].lstrip().startswith("{"):
+            raise FrontmatterEditError(first, "the block is JSON")
+        lines = text.split("\n")
+        close = clean.count("\n", 0, fences[1].start() + 1)
+        head, block, rest = lines[:1], lines[1:close], lines[close:]
+    for key, value in changed.items():
+        plain = [ln.removesuffix("\r") for ln in block]
+        span = _key_lines(plain, key)
+        a, b = span or (len(block), len(block))
+        new = _replaced_key(plain[a:b], key, value) if span else _render_key(key, value)
+        block[a:b] = [ln + eol for ln in new]
+    result = "\n".join([*head, *block, *rest])
+    back = parse_note(result)[0]
+    for key, value in {**old, **changed}.items():
+        if key not in back or not _same(back[key], value):
+            raise FrontmatterEditError(key if key in changed else first, "the result would not read back the same")
+    if len(back) != len({**old, **changed}):
+        raise FrontmatterEditError(first, "the result would not read back the same")
+    return result
+
+
 def render_note(frontmatter: dict[str, Any] | None, body: str) -> str:
     """Render frontmatter + Markdown body with clean YAML properties."""
     clean_body = _strip_bom_and_crlf(body).lstrip("\n")
     if not frontmatter:
         return clean_body.rstrip("\n") + "\n" if clean_body else ""
-    lines = ["---"]
-    for key, value in frontmatter.items():
-        if isinstance(value, list):
-            if not value:
-                lines.append(f"{key}: []")
-            else:
-                lines.append(f"{key}:")
-                for item in value:
-                    lines.append(f"  - {_format_scalar(item)}")
-        elif isinstance(value, dict):
-            lines.append(f"{key}:")
-            for sub_k, sub_v in value.items():
-                lines.append(f"  {sub_k}: {_format_scalar(sub_v)}")
-        else:
-            lines.append(f"{key}: {_format_scalar(value)}")
-    lines.append("---")
+    lines = ["---", *(line for key, value in frontmatter.items() for line in _render_key(key, value)), "---"]
     if clean_body:
         return "\n".join(lines) + "\n\n" + clean_body.rstrip("\n") + "\n"
     return "\n".join(lines) + "\n"
@@ -423,6 +535,20 @@ def soz_suffix(soz: str) -> str:
 
 
 UNTRUSTED_LABEL = "(dış kaynak, doğrulanmadı)"
+
+
+def is_private(visibility: Any) -> bool:
+    """True when a note's ``visibility`` is private: the word, or a list holding it (also as the index stores a list)."""
+    if isinstance(visibility, list):
+        return any(is_private(item) for item in visibility)
+    text = str(visibility or "").strip().lower()
+    return text == "private" or (text.startswith("[") and "'private'" in text)
+
+
+def public_sql(table: str = "") -> str:
+    """The same rule as :func:`is_private`, as a condition on the index that keeps the notes that are not private."""
+    column = f"COALESCE({table}visibility, 'public')"
+    return f"(LOWER({column}) != 'private' AND {column} NOT LIKE '[%''private''%')"
 
 
 def is_untrusted(rel_path: str, frontmatter: Any) -> bool:

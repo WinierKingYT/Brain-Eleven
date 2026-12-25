@@ -10,6 +10,7 @@ import re
 from typing import Any
 import unicodedata
 
+from .frontmatter import FrontmatterEditError, is_private
 from .index import _connect, _ensure_schema, _norm_rel_fold, index_db_path, sync_vault
 from .paths import validate_vault_root
 from .search_text import normalize_turkish
@@ -135,7 +136,7 @@ def list_tags(vault: str | Path) -> dict[str, Any]:
         rel_fold = _norm_rel_fold(row["rel_path"])
         if rel_fold == dict_fold or rel_fold.startswith("arşiv/"):
             continue
-        if row["visibility"] == "private" or row["validity"] == "rejected":
+        if is_private(row["visibility"]) or row["validity"] == "rejected":
             continue
         try:
             raw_list = json.loads(row["tags_json"] or "[]")
@@ -220,7 +221,7 @@ def fix_vault_tags(vault: str | Path) -> dict[str, Any]:
                 frontmatter_updates={"tags": canon_list},
             )
             updated.append({"path": res["path"], "from": orig_list, "to": canon_list})
-        except NoteConflictError:
+        except (NoteConflictError, FrontmatterEditError):
             conflicts.append(rel)
 
     return {

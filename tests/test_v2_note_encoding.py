@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from brain_eleven.vault import dispatch_hook, doctor, init_vault, note_create
+from brain_eleven.vault import dispatch_hook, doctor, init_vault, note_create, note_edit, note_read
 from brain_eleven.vault.frontmatter import decode_note_bytes, parse_note
 from brain_eleven.vault.index import search_notes
 from brain_eleven.vault.paths import state_dir_for_vault
@@ -77,3 +77,15 @@ def test_cp1254_task_and_companion_do_not_break_list_or_doctor(tmp_path):
     companion.write_bytes("# Son oturum\n\nçalışılan iş: gölge\n".encode("cp1254"))
     result = doctor(vault)
     assert result.get("status") in ("READY", "ATTENTION"), result.get("status")
+
+
+def test_edit_of_an_ansi_note_keeps_turkish_letters(tmp_path):
+    vault = _vault(tmp_path)
+    path = vault / "Bilgi" / "Ansi.md"
+    path.write_bytes("# Gölge işi\n\nİğne, şeker\n".encode("cp1254"))
+    note_edit(vault, "Bilgi/Ansi.md", expected_hash=note_read(vault, "Bilgi/Ansi.md")["sha256"], append="ğüşıöç")
+    assert path.read_text(encoding="utf-8") == "# Gölge işi\n\nİğne, şeker\nğüşıöç\n"
+
+
+def test_damaged_utf8_is_not_read_as_ansi():
+    assert decode_note_bytes("şöyle böyle ığdır".encode() + b"\xfe") == "şöyle böyle ığdır\ufffd"

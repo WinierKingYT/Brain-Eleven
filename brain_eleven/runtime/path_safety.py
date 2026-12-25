@@ -13,6 +13,7 @@ from pathlib import Path
 import stat
 import time
 from dataclasses import dataclass
+from typing import Callable
 
 
 class RuntimePathError(OSError):
@@ -32,12 +33,16 @@ def is_transient_replace_error(exc: BaseException) -> bool:
     return isinstance(exc, PermissionError) and getattr(exc, "winerror", None) in _WIN_TRANSIENT_ERRORS
 
 
-def replace_with_retry(src: str | Path, dst: str | Path, *, timeout: float = REPLACE_RETRY_SECONDS) -> None:
-    """``os.replace`` that waits out Windows sharing violations for up to *timeout* seconds."""
+def replace_with_retry(
+    src: str | Path, dst: str | Path, *, timeout: float = REPLACE_RETRY_SECONDS, before: Callable[[], None] | None = None
+) -> None:
+    """``os.replace`` that waits out Windows sharing violations for up to *timeout* seconds; *before* runs ahead of every try."""
     deadline = time.monotonic() + max(0.0, timeout)
     delay = 0.005
     while True:
         try:
+            if before is not None:
+                before()
             os.replace(src, dst)
             return
         except PermissionError as exc:

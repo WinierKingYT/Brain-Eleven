@@ -13,7 +13,7 @@ import pytest
 
 from brain_eleven.runtime import path_safety
 from brain_eleven.runtime.path_safety import is_transient_replace_error, replace_with_retry
-from brain_eleven.vault import init_vault, note_create, note_edit, note_read
+from brain_eleven.vault import TaskRevisionConflictError, init_vault, note_create, note_delete, note_edit, note_history, note_read, note_restore, task_create, task_update
 from brain_eleven.vault import writer
 from brain_eleven.vault.paths import state_dir_for_vault
 
@@ -103,7 +103,7 @@ def test_note_edit_persistent_error_cleans_up(tmp_path, monkeypatch):
     cur = note_read(vault, "Companion/ortak.md")
     _flaky_replace(monkeypatch, failures=10**6, only_suffix="ortak.md")
     real = writer.replace_with_retry
-    monkeypatch.setattr(writer, "replace_with_retry", lambda s, d: real(s, d, timeout=0.05))
+    monkeypatch.setattr(writer, "replace_with_retry", lambda s, d, **kw: real(s, d, timeout=0.05, **kw))
     with pytest.raises(PermissionError):
         note_edit(vault, "Companion/ortak.md", expected_hash=cur["sha256"], append="kaybolmasın")
     monkeypatch.undo()
@@ -184,3 +184,59 @@ def test_waiter_leaves_marker_and_clears_it(tmp_path):
         assert not marker.exists()
     finally:
         holder.wait(timeout=10)
+
+
+@pytest.mark.parametrize("op", ["edit", "delete", "restore", "task"])
+def test_text_saved_by_another_program_during_the_wait_is_kept(tmp_path, monkeypatch, op):
+    vault = tmp_path / "kasa"
+    init_vault(vault)
+    if op == "task":
+        task = task_create(vault, "Kargo takibi")
+        rel = task["path"]
+    else:
+        rel = "Bilgi/Bekleyen.md"
+        note_create(vault, rel, "# Bekleyen\n")
+    if op == "restore":
+        note_edit(vault, rel, expected_hash=note_read(vault, rel)["sha256"], append="ara sürüm")
+    note = note_read(vault, rel)
+    target = vault / rel
+    name = "unlink" if op == "delete" else "replace"
+    real = getattr(os, name)
+    waited = []
+
+    def busy(*args, **kw):
+        if Path(args[-1]) == target and not waited:
+            waited.append(1)
+            target.write_bytes(target.read_bytes() + "Elle yazılan satır\n".encode())
+            raise _win_error()
+        return real(*args, **kw)
+
+    monkeypatch.setattr(os, name, busy)
+    with pytest.raises((writer.NoteConflictError, TaskRevisionConflictError)):
+        if op == "edit":
+            note_edit(vault, rel, expected_hash=note["sha256"], append="ajan")
+        elif op == "delete":
+            note_delete(vault, rel, expected_hash=note["sha256"], reason="deneme")
+        elif op == "task":
+            task_update(vault, task["id"], expected_revision=1, status="done")
+        else:
+            note_restore(vault, rel)
+    assert waited and "Elle yazılan satır" in target.read_text(encoding="utf-8")
+    assert not [v for v in note_history(vault, rel)["versions"] if v["before"] == "delete"]
+    assert not list(target.parent.glob(".b11tmp-*"))
+
+
+def test_note_made_by_another_program_during_create_is_kept(tmp_path, monkeypatch):
+    vault = tmp_path / "kasa"
+    init_vault(vault)
+    target = vault / "Bilgi/Yeni.md"
+    real = writer._write_intent
+
+    def slow(*args):
+        target.write_text("elle", encoding="utf-8")
+        return real(*args)
+
+    monkeypatch.setattr(writer, "_write_intent", slow)
+    with pytest.raises(writer.NoteExistsError):
+        note_create(vault, "Bilgi/Yeni.md", "# Ajan\n")
+    assert target.read_text(encoding="utf-8") == "elle"

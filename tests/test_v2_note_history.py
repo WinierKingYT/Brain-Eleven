@@ -284,7 +284,7 @@ def test_interrupted_history_move_finishes_on_the_next_install(tmp_path, vault, 
 
 
 def test_damaged_copy_is_refused_and_failed_delete_leaves_nothing(vault, monkeypatch):
-    def locked(_path):
+    def locked(_path, _before):
         raise PermissionError("in use")
 
     monkeypatch.setattr(history_mod, "_unlink_with_retry", locked)
@@ -311,7 +311,7 @@ def _set_public(vault):
 
 
 def test_note_removed_by_another_program_during_delete_keeps_its_copy(vault, monkeypatch):
-    def already_gone(path):
+    def already_gone(path, _before):
         path.unlink()
         raise FileNotFoundError(path)
 

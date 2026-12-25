@@ -721,11 +721,9 @@ def main(argv: list[str] | None = None) -> int:
                     raise ValueError("--frontmatter must be a JSON object")
                 content = args.content
                 if args.description or args.yerine or args.dayanir or args.soz:
-                    from .vault.frontmatter import parse_note, relation_links
+                    from .vault.frontmatter import relation_links, update_frontmatter
 
-                    if fm is None:
-                        fm, content = parse_note(content)
-                    fm = dict(fm)
+                    given, fm = fm, dict(fm or {})
                     if args.description:
                         fm["description"] = args.description
                     if relation_links(args.yerine):
@@ -734,6 +732,8 @@ def main(argv: list[str] | None = None) -> int:
                         fm["dayanir"] = relation_links(args.dayanir)
                     if args.soz:
                         fm["soz"] = args.soz
+                    if given is None:
+                        content, fm = update_frontmatter(content, fm), None
                 result = note_create(vault, args.path, content, frontmatter=fm, allow_similar=args.new)
             elif args.command == "note-edit":
                 from .vault import note_edit
