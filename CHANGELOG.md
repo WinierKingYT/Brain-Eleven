@@ -17,6 +17,9 @@ Paket kayıtlarına (PyPI vb.) yayın yapılmaz.
 
 ## [Yayınlanmadı]
 
+### Güvenlik
+- Günlük yedek, içindekiler listesinde görünmeyen dosya taşıyan zip'te ve bz2/LZMA ile sıkıştırılmış zip'te durur, dosyanın adını yazar. Önceden ilki taranmadan geçebiliyor, ikincisi belleği doldurabiliyordu.
+
 ## [2.12.1] - 2026-12-25
 
 İş kaydındaki kalıcı bilgi daha sık fark edilir.
