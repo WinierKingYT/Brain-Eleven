@@ -293,6 +293,7 @@ def test_vector_mark_stays_out_of_context_and_cli(tmp_path, capsys):
         ("[Scheduled task] ", True),  # the user's own words, sent later
         ("<system-reminder>\nnot\n</system-reminder>\n", True),
         ("Şunu gördüm: <task-notification> ", True),
+        ("Stop hook feedback ne demek, ", True),
         ("<task-notification>\n<summary>", False),
         ("\nAnother Claude session sent a message:\n", False),
         ("[SYSTEM NOTIFICATION - NOT USER INPUT]\n", False),
