@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 
 
 # What follows a password label but only points somewhere: a file path (line number optional) or a task id. The whole
@@ -56,9 +57,9 @@ LABEL_PATTERNS = (
     re.compile(r"\b(?:sk|rk|pk)_[A-Za-z0-9_-]{16,}\b"),
     re.compile(_PEM_HEADER),
     re.compile(r"(?i)\b(?:api[_ -]?key|secret|password|passwd|token|credential|aws[_ -]?secret[_ -]?access[_ -]?key)\s*[:=]\s*['\"]?[^\s'\"]{12,}"),
-    # Turkish labels. The value must mix letters and digits, so prose such as "parola: kullanıcıdan alınır" passes.
+    # Turkish labels (U+FFFD: a Turkish ANSI "ş" inside UTF-8 text). The value must mix letters and digits, so prose such as "parola: kullanıcıdan alınır" passes.
     re.compile(
-        r"(?i)(?<![^\W_])(?:[şs]ifre|parola)(?:m|s[iıİ])?[*_]{0,3}\s{0,5}[:=][*_]{0,3}\s{0,5}['\"`]?"
+        r"(?i)(?<![^\W_])(?:[şs\ufffd]ifre|parola)(?:m|s[iıİ]|[mn][iıİ]z)?[*_]{0,3}\s{0,5}[:=][*_]{0,3}\s{0,5}['\"`]?"
         r"(?!https?://|\$\{|argon2|bcrypt|scrypt|pbkdf2|sha-?\d)"
         r"(?=[^\s'\"`]{0,200}\d)(?=[^\s'\"`]{0,200}[^\W\d_])[^\s'\"`]{8,}"
     ),
@@ -69,7 +70,7 @@ LABEL_PATTERNS = (
     ),
     # Markdown table: a cell ending in a password label, then a value cell like the one above.
     re.compile(
-        r"(?i)\|[^|\n]{0,40}?(?<![^\W_])(?:[şs]ifre(?:m|s[iıİ])?|parola(?:m|s[iıİ])?|password|passwd)"
+        r"(?i)\|[^|\n]{0,40}?(?<![^\W_])(?:[şs\ufffd]ifre(?:m|s[iıİ]|[mn][iıİ]z)?|parola(?:m|s[iıİ]|[mn][iıİ]z)?|password|passwd)"
         r"[*_`]{0,3}:?[*_`]{0,3}\s{0,20}\|\s{0,20}" + _PASSWORD_VALUE_START +
         r"(?=[^\s|'\"`]{0,200}\d)(?=[^\s|'\"`]{0,200}[^\W\d_])[^\s|'\"`]{8,}"
     ),
@@ -88,5 +89,6 @@ _SECRET_PATTERNS = KEY_PATTERNS + LABEL_PATTERNS
 
 
 def contains_secret(text: str) -> bool:
+    text = unicodedata.normalize("NFC", text)  # "ş" typed as s + cedilla
     return any(pattern.search(text) is not None for pattern in _SECRET_PATTERNS)
 
