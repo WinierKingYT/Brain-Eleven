@@ -1396,13 +1396,13 @@ def passes_prompt_gate(
 
 
 # Reports the harness sends as a prompt: the agent asked for them and their words match notes by chance.
-# In a week of real use they took 59% of the note text given on messages.
+# In real use they took about half of the note text given on messages.
 _NOT_TYPED = (
-    "<task-notification",
-    "another claude session sent a message",
-    "[system notification",
-    "stop hook feedback",
-    "this session is being continued",
+    "<task-notification>",
+    "another claude session sent a message:",
+    "[system notification - not user input]",
+    "stop hook feedback:",
+    "this session is being continued from a previous conversation",
 )
 
 
