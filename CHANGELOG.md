@@ -17,6 +17,22 @@ Paket kayıtlarına (PyPI vb.) yayın yapılmaz.
 
 ## [Yayınlanmadı]
 
+## [2.12.3] - 2026-12-25
+
+Açık konular ve karttaki kararlar arşivde kaybolmaz.
+
+### Düzeltildi
+- `Threads.md` dolunca eski ama hâlâ açık konular arşive gidiyordu; aktarımdan sonra ajan onları görmüyordu. Artık yalnız kapandığı açıkça yazılan konu taşınır (`**Durum:** kapandı`, `## Kapananlar` altı ya da listede `- [x]`), şüphede konu kalır. 30 açık konuluk kasada önce 20, şimdi 30 konu kalıyor.
+- Eski devir kartı arşive giderken içindeki `**Karar:**` satırları projenin `Kararlar.md` notuna, `**Açık:**` satırları `Threads.md`'ye taşınır; ikisi de aramada bulunur.
+
+### Eklendi
+- `companion-compact --kurtar`: eski sürümlerin arşive attığı açık konuları listeler; `--uygula` ile geri koyar.
+- Açık konular dosya sınırını aşınca oturum başında tek satır uyarı çıkar.
+
+### Bilinen sınırlar
+- Geri konan konunun metni sonradan değiştirilirse `--kurtar` eski hâlini yeniden listeler.
+- Arşivde `## Kapananlar` altına düşmüş eski bir açık konu listeye çıkmaz.
+
 ## [2.12.2] - 2026-12-25
 
 Gereksiz not azaldı, uzun mesaj notunu kaybetmiyor.
