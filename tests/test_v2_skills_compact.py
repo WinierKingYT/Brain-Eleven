@@ -42,7 +42,7 @@ def test_companion_compact_verbatim_archive_and_fenced_headings(tmp_path):
 
     th = note_read(vault, "Companion/Threads.md")
     threads = [
-        "## 2026-11-01 · Eski Konu 1\n" + ("aciklama " * 420),
+        "## 2026-11-01 · Eski Konu 1\n**Durum:** kapandı\n" + ("aciklama " * 420),
         "## 2026-11-10 · Eski Konu 2\n" + ("takipte " * 120),
         "## 2026-12-02 · Güncel Konu\nAktif takip.",
     ]
@@ -210,7 +210,7 @@ def test_stage5_compact_counterexample_fixes(tmp_path):
     th = note_read(vault, "Companion/Threads.md")
     threads = (
         "## Aktif İşler\n\n"
-        "### 2026-11-01 · Konu1\n```inline```\n" + ("uzun " * 600) + "\n\n"
+        "### 2026-11-01 · Konu1\n**Durum:** bitti\n```inline```\n" + ("uzun " * 600) + "\n\n"
         "### 2026-12-01 · Konu2\nOrta.\n\n"
         "### 2026-12-02 · Konu3\nYeni.\n"
     )

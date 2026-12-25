@@ -27,7 +27,7 @@ from brain_eleven.runtime.capture_safety import contains_any_secret
 from brain_eleven.runtime.secret_check import contains_secret
 from brain_eleven.runtime.path_safety import replace_with_retry
 
-from .compact import _split_sections, companion_compact
+from .compact import STALE_TOPIC_DAYS, _split_sections, closed_topic_count, companion_compact, open_topic_counts
 from .frontmatter import decode_note_bytes, parse_note, read_note_text, soz_suffix
 from .index import HOOK_SYNC_INTERVAL_S, build_match_excerpt, index_db_path, search_notes, sync_vault, sync_vault_if_needed
 from .paths import is_safe_vault_file, is_v2_vault, state_dir_for_vault, validate_vault_root
@@ -922,19 +922,33 @@ def _project_companion_paths(project: str | None) -> tuple[str, str, str, str]:
     return ("Companion/Last-Session.md", "Last-Session", "Companion/Threads.md", "Threads")
 
 
-def _auto_compact_if_oversized(vault_root: Path, rel_path: str, archive_stem: str) -> None:
-    """Compact an oversized handoff/threads note on SessionStart (fail-open, verbatim archive)."""
+def _auto_compact_if_oversized(vault_root: Path, rel_path: str, archive_stem: str) -> str | None:
+    """Compact an oversized handoff/threads note on SessionStart (fail-open, verbatim archive).
+
+    Returns a warning when open topics alone keep Threads.md over the limit.
+    """
     try:
         note = _read_public_note(vault_root, rel_path)
-        if note and len(note["body"]) > _AUTO_COMPACT_MAX_CHARS:
+        if not note or len(note["body"]) <= _AUTO_COMPACT_MAX_CHARS:
+            return None
+        is_threads = rel_path.endswith("/Threads.md")
+        # Open topics stay, so the file can be oversized at every start: skip the compaction (it also redraws
+        # all project maps) when nothing in it is closed.
+        if not is_threads or closed_topic_count(note["body"]):
             companion_compact(
                 vault_root,
                 max_chars=_AUTO_COMPACT_MAX_CHARS,
                 keep_sections=2,
                 targets=[(rel_path, archive_stem)],
             )
+            note = _read_public_note(vault_root, rel_path)
+        if is_threads and note and len(note["body"]) > _AUTO_COMPACT_MAX_CHARS:
+            count, stale = open_topic_counts(note["body"], datetime.fromtimestamp(note["mtime_ns"] / 1e9).date())
+            if count:
+                return f"`{rel_path}` içinde {count} açık konu var, {stale} tanesi {STALE_TOPIC_DAYS} gündür güncellenmedi"
     except Exception:
         pass
+    return None
 
 
 def _build_section(title: str, content: str, cap: int, note_ref: tuple[str, str] | None = None) -> tuple[str, tuple[str, str] | None] | None:
@@ -1090,6 +1104,8 @@ def _build_session_start_response(
         except Exception:
             pass
 
+    threads_warning_at = len(candidates)
+
     # 1b. B3: essence of the matching standard (Kontrol Listesi + Kaçınılacaklar), up to
     # SESSION_STANDARD_CHARS, ahead of Core so a full vault cannot crowd it out. Unused room rolls over.
     std_proj = _safe_project_name(project)
@@ -1207,27 +1223,33 @@ def _build_session_start_response(
             candidates.append((sec[0], {}))
 
     # 6. Per-project Threads.md (when project resolved) + global Companion/Threads.md
+    threads_warnings: list[str | None] = []
     if companion_proj:
-        _auto_compact_if_oversized(vault_root, proj_threads_rel, proj_threads_stem)
+        threads_warnings.append(_auto_compact_if_oversized(vault_root, proj_threads_rel, proj_threads_stem))
         proj_threads = _read_public_note(vault_root, proj_threads_rel)
         if proj_threads and _has_real_markdown_content(proj_threads["body"]):
             sec = _build_tail_section(f"Açık Konular ({companion_proj})", proj_threads["body"], 900)
             if sec:
                 candidates.append((sec[0], {proj_threads["rel_path"]: proj_threads["sha256"]}))
 
-        _auto_compact_if_oversized(vault_root, "Companion/Threads.md", "Threads")
+        threads_warnings.append(_auto_compact_if_oversized(vault_root, "Companion/Threads.md", "Threads"))
         global_threads = _read_public_note(vault_root, "Companion/Threads.md")
         if global_threads and _has_real_markdown_content(global_threads["body"]):
             sec = _build_tail_section("Genel Açık Konular (Threads)", global_threads["body"], 600)
             if sec:
                 candidates.append((sec[0], {global_threads["rel_path"]: global_threads["sha256"]}))
     else:
-        _auto_compact_if_oversized(vault_root, "Companion/Threads.md", "Threads")
+        threads_warnings.append(_auto_compact_if_oversized(vault_root, "Companion/Threads.md", "Threads"))
         threads = _read_public_note(vault_root, "Companion/Threads.md")
         if threads and _has_real_markdown_content(threads["body"]):
             sec = _build_tail_section("Açık Konular (Threads)", threads["body"], 1200)
             if sec:
                 candidates.append((sec[0], {threads["rel_path"]: threads["sha256"]}))
+
+    warning = " · ".join(w for w in threads_warnings if w)
+    if warning:
+        # Near the top, so a full vault cannot cut it off.
+        candidates.insert(threads_warning_at, (f"Açık konular sınırı aşıyor: {warning}. Bitenlerin durumunu kapandı yap.", {}))
 
     # 7. Project main note
     proj_note = _find_project_main_note(vault_root, clean_proj)
