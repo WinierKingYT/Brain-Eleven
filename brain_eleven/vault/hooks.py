@@ -1786,7 +1786,7 @@ def _session_wrote_receipt(
 
 
 def handle_stop_or_end(vault: str | Path, event: str, payload: dict[str, Any], *, client: str = "claude") -> dict[str, Any]:
-    """Block Stop once (with reason) or emit a SessionEnd reminder when files changed without receipt."""
+    """Block Stop once (or remind at SessionEnd): files changed without receipt, or a correction left without a rule."""
     if payload.get("stop_hook_active"):
         return {}
     vault_root = validate_vault_root(vault)
@@ -1835,16 +1835,26 @@ def handle_stop_or_end(vault: str | Path, event: str, payload: dict[str, Any], *
         return {}
     started_epoch = float(sess.get("started_epoch") or 0.0)
     baseline = {str(x) for x in sess.get("baseline_receipts", [])}
-    if _session_wrote_receipt(vault_root, project, baseline, started_epoch):
-        return {}
-    if not _git_has_changes(cwd):
-        return {}
+    parts = []
+    no_receipt = not _session_wrote_receipt(vault_root, project, baseline, started_epoch)
+    if no_receipt and _git_has_changes(cwd):
+        handoff_rel, _, _, _ = _project_companion_paths(_safe_project_name(project) or _repo_name_hint(vault_root, cwd))
+        parts.append(
+            "Bu oturumda dosyalar değişti ancak iş sonucu (`receipt`) yazılmadı. "
+            f"Önemli bir iş bittiyse `receipt` ve `{handoff_rel}` notunu güncelle."
+        )
+    try:
+        from .correction_log import unanswered
 
-    handoff_rel, _, _, _ = _project_companion_paths(_safe_project_name(project) or _repo_name_hint(vault_root, cwd))
-    msg = (
-        "Brain-Eleven: Bu oturumda dosyalar değişti ancak iş sonucu (`receipt`) yazılmadı. "
-        f"Önemli bir iş bittiyse `receipt` ve `{handoff_rel}` notunu güncelle."
-    )
+        if unanswered(vault_root, project=_safe_project_name(project) or "", session_id=session_id):
+            parts.append("Eleven bu oturumda seni düzeltti, kural yazılmadı. Kalıcıysa yaz, tek seferlikse geç.")
+            if no_receipt and len(parts) == 1:  # the session is stopped only once: the later receipt has no other reminder
+                parts.append("Önemli bir iş bitince `receipt` de yaz.")
+    except Exception:
+        pass
+    if not parts:
+        return {}
+    msg = "Brain-Eleven: " + " ".join(parts)
     sess["stop_reminded"] = True
     _atomic_write_json(state_path, sess)
     if event == "Stop":
