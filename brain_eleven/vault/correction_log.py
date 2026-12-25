@@ -144,9 +144,10 @@ def rules_print(vault, project):
             with closing(sqlite3.connect(str(db_path), timeout=0.1)) as conn:
                 rows = conn.execute(
                     "SELECT rel_path, sha256 FROM notes"
-                    " WHERE (LOWER(COALESCE(note_type,'')) IN ('decision','karar') OR frontmatter_json LIKE '%eleven-karar%')"
-                    " AND project IN ('', ?) ORDER BY rel_path",
-                    (project or "",),
+                    # Without a project only Eleven's own word counts: compaction writes Companion/Kararlar.md by itself.
+                    " WHERE (project = ? AND project <> '' AND LOWER(COALESCE(note_type,'')) IN ('decision','karar'))"
+                    " OR (project IN ('', ?) AND frontmatter_json LIKE '%eleven-karar%') ORDER BY rel_path",
+                    (project or "", project or ""),
                 ).fetchall()
         except sqlite3.Error:
             return None

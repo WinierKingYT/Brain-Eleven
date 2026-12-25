@@ -374,3 +374,15 @@ def test_kurala_donusen_oturum_sayilir(env):
     handle_user_prompt(vault, _payload(tmp, "hayır öyle değil, grafikleri bundan sonra mavi çiz", session_id="s2"))
     assert correction_log.sessions_last_7_days(vault) == (2, 1)
     assert MSG[:14].encode() not in correction_log._path(vault).read_bytes()
+
+
+def test_otomatik_sikistirma_duzeltmeyi_kapatmaz(env):
+    from brain_eleven.vault.compact import companion_compact
+
+    vault, tmp = env
+    handle_user_prompt(vault, _payload(tmp, MSG, session_id="s1"))
+    cards = "".join(f"## 2026-01-0{n}\n- **Karar:** başka iş {n}\n{'x ' * 600}\n\n" for n in range(1, 8))
+    (vault / "Companion/Last-Session.md").write_text(f"---\ntype: handoff\n---\n# Son\n\n{cards}", encoding="utf-8")
+    companion_compact(vault)
+    assert (vault / "Companion/Kararlar.md").exists()
+    assert "kural yazılmadı" in _stop(vault, tmp, "s1")["reason"]
