@@ -25,10 +25,12 @@ from brain_eleven.runtime.secret_check import contains_secret
 
 from .frontmatter import (
     SOZ_DECISION,
+    UNTRUSTED_LABEL,
     decode_note_bytes,
     extract_links,
     extract_title,
     first_meaningful_sentence,
+    is_untrusted,
     note_description,
     note_soz,
     parse_note,
@@ -968,6 +970,24 @@ IMPLICIT_REPLACE = True
 _IMPLICIT_REPLACE_TYPES = ("decision", "learning")
 
 
+def row_is_untrusted(row: Any) -> bool:
+    """:func:`is_untrusted` for an index row holding ``rel_path`` and ``frontmatter_json``."""
+    raw = row["frontmatter_json"] or ""
+    fm = None
+    if '"trust"' in raw:  # as in _note_scope: most notes need no parsing
+        try:
+            fm = json.loads(raw)
+        except json.JSONDecodeError:
+            pass
+    return is_untrusted(row["rel_path"], fm)
+
+
+def _shown_title(row: Any) -> str:
+    """The title for agent output, labelled when the note is outside text."""
+    title = _safe_meta(row["title"])
+    return f"{' '.join(title.split())} {UNTRUSTED_LABEL}" if row_is_untrusted(row) else title
+
+
 def _row_soz(frontmatter_json: Any) -> str:
     try:
         return note_soz(json.loads(frontmatter_json or "{}"))
@@ -1029,7 +1049,7 @@ def _fm_date(frontmatter_json: Any) -> str:
 # B19: the implicit edges are computed when the index changes and kept in `meta`, so a search reads one row
 # instead of loading and normalizing every decision/learning note. Any note write drops the row; a reader
 # that finds no row computes the edges itself, so a missed refresh only costs time, never correctness.
-_IMPLICIT_CACHE_KEY = "implicit_replace_edges_v2"
+_IMPLICIT_CACHE_KEY = "implicit_replace_edges_v3"
 
 
 def _implicit_replace_edges(conn: sqlite3.Connection) -> list[tuple[str, str]]:
@@ -1081,6 +1101,8 @@ def _compute_implicit_replace_edges(conn: sqlite3.Connection) -> list[tuple[str,
     groups: dict[tuple[str, str, str, str], list[tuple[str, str]]] = {}
     decisions = {str(r["rel_path"]) for r in rows if _row_soz(r["frontmatter_json"]) == SOZ_DECISION}
     for row in rows:
+        if row_is_untrusted(row):
+            continue
         title_key = " ".join(normalize_turkish(str(row["title"] or "")).split())
         if not title_key:
             continue
@@ -1152,7 +1174,7 @@ def replaced_notes_of(
         blocked = set(_split_decision_edges(conn, [(r["src_rel"], r["target_rel"]) for r in found])[1])
         for row in found:
             if (row["src_rel"], row["target_rel"]) not in blocked and _nameable(row):
-                out.setdefault(row["src_rel"], []).append({"rel_path": row["target_rel"], "title": _safe_meta(row["title"])})
+                out.setdefault(row["src_rel"], []).append({"rel_path": row["target_rel"], "title": _shown_title(row)})
         wanted_set = set(wanted)
         implicit = [(src, dst) for src, dst in _implicit_replace_edges(conn) if src in wanted_set]
         for src, dst in sorted(implicit):
@@ -1163,7 +1185,7 @@ def replaced_notes_of(
                 (dst,),
             ).fetchone()
             if _nameable(t_row):
-                out.setdefault(src, []).append({"rel_path": dst, "title": _safe_meta(t_row["title"])})
+                out.setdefault(src, []).append({"rel_path": dst, "title": _shown_title(t_row)})
     return out
 
 
@@ -1178,12 +1200,13 @@ def _replaces_edges(conn: sqlite3.Connection, *, live_only: bool) -> list[tuple[
     )
     try:
         rows = conn.execute(
-            "SELECT DISTINCT l.src_rel, l.target_rel FROM links l JOIN notes n ON n.rel_path = l.src_rel "
+            "SELECT DISTINCT l.src_rel, l.target_rel, n.rel_path, n.frontmatter_json FROM links l JOIN notes n ON n.rel_path = l.src_rel "
             "WHERE l.relation = 'replaces' AND l.target_rel IS NOT NULL" + live
         ).fetchall()
     except sqlite3.Error:
         return []
-    return [(r[0], r[1]) for r in rows]
+    # An outside text may not hide a note of the vault.
+    return [(r[0], r[1]) for r in rows if not (live_only and row_is_untrusted(r))]
 
 
 def _replace_cycles(edges: list[tuple[str, str]]) -> list[list[str]]:
@@ -1294,8 +1317,11 @@ def _filter_row_eligible(
     wanted_tags: set[str],
     tag_dict_data: dict[str, Any] | None,
     replaced: frozenset[str] | set[str] = frozenset(),
+    trusted_only: bool = False,
 ) -> tuple[bool, str]:
     if row["visibility"] == "private" or row["validity"] == "rejected":
+        return False, ""
+    if trusted_only and row_is_untrusted(row):
         return False, ""
     if row["rel_path"] in replaced:
         return False, ""
@@ -1426,6 +1452,7 @@ def search_notes(
     vector_min_sim: float | None = None,
     meta_out: dict[str, Any] | None = None,
     mark_vector_hits: bool = False,
+    trusted_only: bool = False,
 ) -> list[dict[str, Any]]:
     """Search indexed vault notes with Turkish-aware prefix matching, project scoping, and optional hybrid vectors."""
     clean_trace_id = validate_trace_id(trace_id) if trace_id is not None else None
@@ -1573,6 +1600,7 @@ def search_notes(
                 wanted_tags=wanted_tags,
                 tag_dict_data=tag_dict_data,
                 replaced=replaced,
+                trusted_only=trusted_only,
             )
             if not eligible:
                 continue
@@ -1644,6 +1672,7 @@ def search_notes(
                     wanted_tags=wanted_tags,
                     tag_dict_data=tag_dict_data,
                     replaced=replaced,
+                    trusted_only=trusted_only,
                 )
                 if eligible:
                     allowed_meta[row["rel_path"]] = (row, note_project)
@@ -1700,11 +1729,12 @@ def search_notes(
 
     results: list[dict[str, Any]] = []
     for score, row, note_project, body_text in kw_results[:limit]:
-        soz = _row_soz(row["frontmatter_json"])
+        untrusted = row_is_untrusted(row)
+        soz = "" if untrusted else _row_soz(row["frontmatter_json"])
         results.append(
             {
                 "rel_path": row["rel_path"],
-                "title": _safe_meta(row["title"]),
+                "title": _shown_title(row),
                 "score": round(score, 3),
                 "snippet": _make_snippet(body_text, snippet_tokens),
                 "project": _safe_meta(note_project),
@@ -1715,6 +1745,7 @@ def search_notes(
                 "updated_at": row["updated_at"],
                 "body": body_text,
                 **({"soz": soz} if soz else {}),
+                **({"trust": UNTRUSTED_LABEL} if untrusted else {}),
                 **({"vector_hit": True} if mark_vector_hits and row["rel_path"] in vector_hits else {}),
             }
         )
@@ -1850,25 +1881,26 @@ def get_note_links(vault: str | Path, note_path: str | Path) -> dict[str, Any]:
             conn = _connect(db_path)
 
         note_row = conn.execute(
-            "SELECT rel_path, title, project, validity, visibility FROM notes WHERE rel_path = ?",
+            "SELECT rel_path, title, project, validity, visibility, frontmatter_json FROM notes WHERE rel_path = ?",
             (clean_rel,),
         ).fetchone()
         if note_row is None:
             sync_vault(vault_root)
             note_row = conn.execute(
-                "SELECT rel_path, title, project, validity, visibility FROM notes WHERE rel_path = ?",
+                "SELECT rel_path, title, project, validity, visibility, frontmatter_json FROM notes WHERE rel_path = ?",
                 (clean_rel,),
             ).fetchone()
         if note_row is None:
             raise FileNotFoundError(f"Note not found in vault index: {clean_rel}")
 
         out_rows = conn.execute(
-            "SELECT target_raw, target_rel, kind, status, relation FROM links WHERE src_rel = ? ORDER BY target_raw, kind, relation",
+            "SELECT l.target_raw, l.target_rel, l.kind, l.status, l.relation, n.rel_path, n.frontmatter_json FROM links l "
+            "LEFT JOIN notes n ON n.rel_path = l.target_rel WHERE l.src_rel = ? ORDER BY l.target_raw, l.kind, l.relation",
             (clean_rel,),
         ).fetchall()
         back_rows = conn.execute(
             """
-            SELECT l.src_rel, l.target_raw, l.kind, l.relation, n.title, n.project
+            SELECT l.src_rel, l.target_raw, l.kind, l.relation, n.rel_path, n.title, n.project, n.frontmatter_json
             FROM links l
             LEFT JOIN notes n ON n.rel_path = l.src_rel
             WHERE l.target_rel = ?
@@ -1886,6 +1918,7 @@ def get_note_links(vault: str | Path, note_path: str | Path) -> dict[str, Any]:
             "kind": r["kind"],
             "status": r["status"],
             "relation": r["relation"] or "",
+            **({"trust": UNTRUSTED_LABEL} if r["rel_path"] and row_is_untrusted(r) else {}),
         }
         for r in out_rows
     ]
@@ -1895,15 +1928,16 @@ def get_note_links(vault: str | Path, note_path: str | Path) -> dict[str, Any]:
             "target_raw": r["target_raw"],
             "kind": r["kind"],
             "relation": r["relation"] or "",
-            "title": _safe_meta(r["title"] or ""),
+            "title": _shown_title(r) if r["rel_path"] else "",
             "project": _safe_meta(r["project"] or ""),
+            **({"trust": UNTRUSTED_LABEL} if r["rel_path"] and row_is_untrusted(r) else {}),
         }
         for r in back_rows
     ]
     return {
         "status": "OK",
         "note": clean_rel,
-        "title": _safe_meta(note_row["title"]),
+        "title": _shown_title(note_row),
         "outgoing_count": len(outgoing),
         "backlinks_count": len(backlinks),
         "outgoing": outgoing,
@@ -1954,7 +1988,7 @@ def build_query_context(
             with closing(_connect(db_path)) as conn:
                 for mrow in conn.execute(
                     """
-                    SELECT rel_path, sha256, title, note_type, project, topic, trace_id, updated_at, body
+                    SELECT rel_path, sha256, title, note_type, project, topic, trace_id, updated_at, frontmatter_json, body
                     FROM notes
                     WHERE note_type = 'project_map'
                       AND COALESCE(LOWER(visibility), 'public') != 'private'
@@ -1964,7 +1998,7 @@ def build_query_context(
                     if _norm_rel_fold(mrow["rel_path"]) == map_fold:
                         map_hit = {
                             "rel_path": mrow["rel_path"],
-                            "title": _safe_meta(mrow["title"]),
+                            "title": _shown_title(mrow),
                             "score": 10.0,
                             "snippet": _make_snippet(mrow["body"], []),
                             "project": _safe_meta((mrow["project"] or "").strip()),
@@ -2016,7 +2050,7 @@ def build_query_context(
         return True
 
     older_by_hit = (
-        replaced_notes_of(vault, [h["rel_path"] for h in hits], project=project, all_projects=all_projects)
+        replaced_notes_of(vault, [h["rel_path"] for h in hits if not h.get("trust")], project=project, all_projects=all_projects)
         if hits
         else {}
     )
@@ -2075,8 +2109,8 @@ def build_query_context(
                     total_linked += 1
                     t_target = re.sub(r"\.md$", "", t_rel, flags=re.IGNORECASE)
                     src_target = re.sub(r"\.md$", "", src_rel, flags=re.IGNORECASE)
-                    t_title = _safe_meta(row["title"])
-                    t_soz = _row_soz(row["frontmatter_json"])
+                    t_title = _shown_title(row)
+                    t_soz = "" if row_is_untrusted(row) else _row_soz(row["frontmatter_json"])
                     header = f"### [[{t_target}]] ({t_title}) *(via [[{src_target}]])*{soz_suffix(t_soz)}"
                     hit_meta = {
                         "rel_path": t_rel,
@@ -2178,7 +2212,7 @@ def find_similar_notes(
                     continue
                 if not _is_similarity_eligible(cand_rel, row["note_type"]):
                     continue
-                if not _row_in_scope(row, project_norm=project_norm, all_projects=False):
+                if not _row_in_scope(row, project_norm=project_norm, all_projects=False) or row_is_untrusted(row):
                     continue
                 cand_norm = _norm_title_cmp(row["title"])
                 if not cand_norm:
@@ -2230,7 +2264,7 @@ def find_similar_notes(
             continue
         if not _is_similarity_eligible(cand_rel, row["note_type"]):
             continue
-        if not _row_in_scope(row, project_norm=project_norm, all_projects=False):
+        if not _row_in_scope(row, project_norm=project_norm, all_projects=False) or row_is_untrusted(row):
             continue
 
         cand_title = _safe_meta(row["title"])
@@ -2316,8 +2350,8 @@ def note_summaries(vault: str | Path, rel_paths: list[str]) -> dict[str, dict[st
                 desc = note_description(fm if isinstance(fm, dict) else {}) or first_meaningful_sentence(
                     "\n".join(_scrub_secret_lines(row["body"]))
                 )
-                out[row["rel_path"]] = {"title": _safe_meta(row["title"]), "description": _safe_meta(desc)}
-                if note_soz(fm):
+                out[row["rel_path"]] = {"title": _shown_title(row), "description": _safe_meta(desc)}
+                if note_soz(fm) and not row_is_untrusted(row):
                     out[row["rel_path"]]["soz"] = note_soz(fm)
     return out
 
@@ -2357,6 +2391,6 @@ def closest_notes(
                 if norm:
                     best = max(best, SequenceMatcher(None, target, norm).ratio())
             if best > 0.0:
-                scored.append((best, rel, _safe_meta(row["title"])))
+                scored.append((best, rel, _shown_title(row)))
     scored.sort(key=lambda item: (-item[0], item[1]))
     return [{"rel_path": rel, "title": title} for _, rel, title in scored[: max(0, limit)]]

@@ -11,11 +11,13 @@ from typing import Any
 
 from brain_eleven.runtime.secret_check import contains_secret
 
+from .frontmatter import UNTRUSTED_LABEL
 from .index import (
     _connect,
     _ensure_schema,
     _row_in_scope,
     index_db_path,
+    row_is_untrusted,
     sync_vault,
 )
 from .paths import validate_vault_root
@@ -314,6 +316,8 @@ def list_questions(
             item = dict(parsed)
             item["rel_path"] = rel_path
             item["project"] = row_proj
+            if row_is_untrusted(row):
+                item["question"] += f" {UNTRUSTED_LABEL}"
             all_items.append(item)
 
     all_items.sort(key=lambda it: (it["rel_path"], it["line_index"]))

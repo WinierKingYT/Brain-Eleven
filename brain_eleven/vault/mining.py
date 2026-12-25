@@ -18,7 +18,7 @@ from brain_eleven.runtime.secret_check import contains_secret
 from brain_eleven.runtime.token_estimate import ConservativeTokenEstimator
 from brain_eleven.runtime.path_safety import replace_with_retry
 
-from .frontmatter import SOZ_DECISION, note_soz, soz_section_line, validate_soz
+from .frontmatter import SOZ_DECISION, label_untrusted, note_soz, soz_section_line, validate_soz
 from .index import (
     _connect,
     _ensure_schema,
@@ -1084,7 +1084,7 @@ def mine_report(vault: str | Path, *, last: int = 10) -> dict[str, Any]:
         mined_notes.append(
             {
                 "rel_path": rel,
-                "title": str(r["title"] or ""),
+                "title": label_untrusted(str(r["title"] or ""), rel, fm),
                 "project": str(r["project"] or ""),
                 "author": author,
                 "mined_from": mined_from,
@@ -1147,7 +1147,7 @@ def find_stale_mined_notes(
             stale.append(
                 {
                     "rel_path": rel,
-                    "title": str(r["title"] or ""),
+                    "title": label_untrusted(str(r["title"] or ""), rel, fm),
                     "age_days": age_days,
                     "mined_from": mined_from,
                 }

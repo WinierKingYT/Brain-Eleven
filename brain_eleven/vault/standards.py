@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 from typing import Any
 
-from .frontmatter import note_description, parse_note, validate_description
+from .frontmatter import UNTRUSTED_LABEL, is_untrusted, label_untrusted, note_description, parse_note, validate_description
 from .index import sync_vault
 from .paths import is_safe_vault_file, validate_vault_root
 from .search_text import normalize_turkish
@@ -283,23 +283,25 @@ def standard_list(vault: str | Path) -> dict[str, Any]:
         else:
             tag_list = []
         path_list = _rule_paths_from_fm(fm.get("paths"))
+        card_rel = f"Bilgi/Standartlar/{entry.name}/Kart.md"
 
         standards.append(
             {
                 "slug": str(fm.get("standard") or entry.name),
-                "title": str(fm.get("title") or entry.name),
+                "title": label_untrusted(str(fm.get("title") or entry.name), card_rel, fm),
                 "domain": str(fm.get("domain") or ""),
                 "project": str(fm.get("project") or ""),
                 "tags": tag_list,
                 "reference": str(fm.get("reference") or ""),
                 "validity": str(fm.get("validity") or "valid"),
-                "card_path": f"Bilgi/Standartlar/{entry.name}/Kart.md",
+                "card_path": card_rel,
                 "trials_path": f"Bilgi/Standartlar/{entry.name}/Denemeler.md",
                 "trials_count": trial_count,
                 "tools_count": tools_count,
                 "paths": path_list,
                 "description": note_description(fm),
                 "tools": _card_tools(vault_root, entry, card_file),
+                **({"trust": UNTRUSTED_LABEL} if is_untrusted(card_rel, fm) else {}),
             }
         )
 
@@ -674,10 +676,12 @@ def standard_essence(
     fm = note.get("frontmatter") or {}
     full = essence_from_body(note.get("body") or "", std_slug, max_chars=10**9, header=header)
     text = essence_from_body(note.get("body") or "", std_slug, max_chars=max_chars, header=header)
+    if text and is_untrusted(card_rel, fm):
+        full, text = f"{UNTRUSTED_LABEL}\n{full}", f"{UNTRUSTED_LABEL}\n{text}"
     return {
         "status": "OK" if text else "EMPTY",
         "slug": std_slug,
-        "title": str(fm.get("title") or std_slug),
+        "title": label_untrusted(str(fm.get("title") or std_slug), card_rel, fm),
         "card_path": card_rel,
         "sha256": note.get("sha256"),
         "chars": len(text),
@@ -721,7 +725,7 @@ def matching_standards(
         want_tags.add(proj_fold)
     out: list[dict[str, Any]] = []
     for item in items:
-        if str(item.get("validity") or "valid").lower() == "rejected":
+        if str(item.get("validity") or "valid").lower() == "rejected" or item.get("trust"):
             continue
         std_proj = normalize_turkish(str(item.get("project") or ""))
         std_tokens = _fold_set(item.get("tags") or [])

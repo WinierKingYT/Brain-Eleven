@@ -19,7 +19,7 @@ import uuid
 
 from brain_eleven.runtime.path_safety import replace_with_retry
 
-from .frontmatter import decode_note_bytes, extract_title, parse_note
+from .frontmatter import UNTRUSTED_LABEL, decode_note_bytes, extract_title, is_untrusted, label_untrusted, parse_note
 from .index import _norm_rel_fold, get_note_links, sync_vault
 from .paths import is_safe_vault_file, resolve_vault_note, state_dir_for_vault, validate_vault_root
 from .writer import (
@@ -235,6 +235,7 @@ def note_version_read(vault: str | Path, rel_path: str | Path, version: str | No
         "path": clean_rel,
         **_entry(item, _read_meta(folder)),
         "sha256": sha256_bytes(data),
+        **({"trust": UNTRUSTED_LABEL} if is_untrusted(clean_rel, frontmatter) else {}),
         "frontmatter": frontmatter if isinstance(frontmatter, dict) else {},
         "content": content,
     }
@@ -383,7 +384,7 @@ def _log(vault_root: Path, clean_rel: str, data: bytes, action: str, reason: str
         frontmatter, body = parse_note(decode_note_bytes(data))
         if str(frontmatter.get("visibility") or "").strip().lower() == "private":
             return
-        title = extract_title(clean_rel, frontmatter, body)
+        title = label_untrusted(extract_title(clean_rel, frontmatter, body), clean_rel, frontmatter)
         log_daily_activity(
             vault_root,
             rel_path=clean_rel,

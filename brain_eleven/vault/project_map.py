@@ -6,7 +6,7 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any
 
-from .index import _connect, _norm_rel_fold, _safe_meta, index_db_path, sync_vault
+from .index import _connect, _norm_rel_fold, _safe_meta, index_db_path, row_is_untrusted, sync_vault
 from .paths import is_safe_vault_file, validate_vault_root
 from .search_text import normalize_turkish
 from .writer import NoteNotFoundError, note_create, note_edit, note_read
@@ -138,7 +138,7 @@ def generate_project_map(vault: str | Path, project: str) -> dict[str, Any]:
     with closing(_connect(db_path)) as conn:
         all_rows = conn.execute(
             """
-            SELECT rel_path, title, note_type, project, validity, visibility, updated_at
+            SELECT rel_path, title, note_type, project, validity, visibility, frontmatter_json, updated_at
             FROM notes
             WHERE COALESCE(LOWER(visibility), 'public') != 'private'
               AND COALESCE(LOWER(validity), 'valid') != 'rejected'
@@ -152,6 +152,8 @@ def generate_project_map(vault: str | Path, project: str) -> dict[str, Any]:
             rel = row["rel_path"]
             rel_fold = _norm_rel_fold(rel)
             if rel_fold == map_fold or rel_fold.startswith(("arşiv/", "günlük/")):
+                continue
+            if row_is_untrusted(row):  # hooks give the map, so it may not carry an outside title
                 continue
             note_proj = (row["project"] or "").strip()
             in_proj = (note_proj and normalize_turkish(note_proj) == proj_norm) or rel_fold.startswith(proj_prefix)
@@ -276,9 +278,9 @@ def _discover_projects(vault_root: Path) -> list[str]:
     db_path = index_db_path(vault_root)
     if db_path.is_file():
         with closing(_connect(db_path)) as conn:
-            for row in conn.execute("SELECT DISTINCT project FROM notes WHERE project != ''"):
+            for row in conn.execute("SELECT rel_path, project, frontmatter_json FROM notes WHERE project != ''"):
                 pname = str(row["project"] or "").strip()
-                if pname:
+                if pname and not row_is_untrusted(row):
                     by_fold.setdefault(normalize_turkish(pname), pname)
 
     return [by_fold[k] for k in sorted(by_fold)]
