@@ -142,7 +142,8 @@ def rules_print(vault, project):
         try:
             with closing(sqlite3.connect(str(db_path), timeout=0.1)) as conn:
                 rows = conn.execute(
-                    "SELECT rel_path, sha256 FROM notes WHERE LOWER(COALESCE(note_type,'')) IN ('decision','karar')"
+                    "SELECT rel_path, sha256 FROM notes"
+                    " WHERE (LOWER(COALESCE(note_type,'')) IN ('decision','karar') OR frontmatter_json LIKE '%eleven-karar%')"
                     " AND project = ? ORDER BY rel_path",
                     (project,),
                 ).fetchall()
@@ -190,6 +191,9 @@ def record(vault, *, session_id: str, project, kind: str, rule_hash, now=None) -
             if current is not None and prints.get(key) != current:
                 if key in prints:  # the rules changed since the older corrections: those are answered
                     _close(entries, entry["project"])
+                    for e in entries:
+                        if e["project"] == entry["project"]:
+                            e["ruled"] = True
                 prints[key] = current
                 _write_bytes(path.with_name(PRINT_NAME), json.dumps(prints).encode("ascii"))
             entries.append(entry)
@@ -251,6 +255,28 @@ def mark_shown(vault, entry_id: str, *, session_id: str | None = None) -> bool:
             return True
     except Exception:
         return False
+
+
+def unanswered(vault, *, project, session_id: str) -> bool:
+    """True if Eleven corrected something new in this session and no rule or decision note has changed since."""
+    me = _session_hash(session_id)
+    found = any(
+        e["session"] == me and e["project"] == (project or "") and e["kind"] == "yeni" and not e.get("ruled")
+        for e in read_entries(vault)
+    )
+    return found and not rules_changed(vault, project)
+
+
+def sessions_last_7_days(vault, now=None) -> tuple[int, int]:
+    """(sessions with a correction, those of them after which the rule or decision notes changed)."""
+    try:
+        now = _utc(now)
+        recent = [e for e in read_entries(vault) if now - timedelta(days=7) <= _parse_ts(e["ts"]) <= now + _MAX_AHEAD]
+        changed = {p for p in {e["project"] for e in recent} if rules_changed(vault, p)}
+        ruled = {e["session"] for e in recent if e.get("ruled") or e["project"] in changed}
+        return len({e["session"] for e in recent}), len(ruled)
+    except Exception:
+        return 0, 0
 
 
 def count_last_7_days(vault, now=None) -> dict:
