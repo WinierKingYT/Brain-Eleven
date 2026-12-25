@@ -17,6 +17,20 @@ Paket kayıtlarına (PyPI vb.) yayın yapılmaz.
 
 ## [Yayınlanmadı]
 
+## [2.12.8] - 2026-12-25
+
+"Bu not neden gelmedi?" sorusuna cevap.
+
+### Eklendi
+- `doctor --mesaj "<metin>" [--project <ad>]`: o mesaj için ilk 8 adayı ve sonucu yazar: verildi, eşikte elendi (puan ve sınır), bu oturumda zaten verildi, gizli, başka proje, dış kaynak, yer kalmadı. Hiçbir şey yazmaz; gizli notun adını göstermez.
+
+### Düzeltildi
+- Dizin dosyası bozukken açılan bağlantı kapanmıyordu.
+
+### Bilinen sınırlar
+- Arama puanı alt sınırın altında kalan notlar listelenmez.
+- Komut dizinin geçici kopyasında çalışır; süreç zorla kapatılırsa kopya geçici klasörde kalabilir.
+
 ## [2.12.7] - 2026-12-25
 
 Kimsenin yazmadığı mesajlara not eklenmez.
