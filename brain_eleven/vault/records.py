@@ -212,7 +212,7 @@ def write_receipt(
     results_dir = vault_root / "Sonuçlar"
     if results_dir.is_dir() and is_safe_vault_file(vault_root, results_dir):
         if clean_event_id:
-            for existing in results_dir.glob("*.md"):
+            for existing in results_dir.glob("[!.]*.md"):  # not a write that was cut off (.b11tmp-*)
                 if not is_safe_vault_file(vault_root, existing):
                     continue
                 try:
@@ -658,7 +658,7 @@ def vault_recap(
     receipts_dir = vault_root / "Sonuçlar"
     collected: list[tuple[datetime, dict[str, Any]]] = []
     if receipts_dir.is_dir() and is_safe_vault_file(vault_root, receipts_dir):
-        for path in receipts_dir.glob("*.md"):
+        for path in receipts_dir.glob("[!.]*.md"):
             if not is_safe_vault_file(vault_root, path):
                 continue
             try:
@@ -887,7 +887,7 @@ def vault_yakala(
         inbox_dir = vault_root / "Gelen"
         items: list[dict[str, Any]] = []
         if inbox_dir.is_dir() and is_safe_vault_file(vault_root, inbox_dir):
-            for path in sorted(inbox_dir.glob("*.md")):
+            for path in sorted(inbox_dir.glob("[!.]*.md")):
                 if not is_safe_vault_file(vault_root, path):
                     continue
                 try:
@@ -963,7 +963,7 @@ def stale_notes(
     items: list[dict[str, Any]] = []
     skipped: list[dict[str, str]] = []
     if base.is_dir() and is_safe_vault_file(vault_root, base):
-        for f in sorted(base.rglob("*.md")):
+        for f in sorted(base.rglob("[!.]*.md")):
             if not f.is_file() or not is_safe_vault_file(vault_root, f):
                 continue
             try:

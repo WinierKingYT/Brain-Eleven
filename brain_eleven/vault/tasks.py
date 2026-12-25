@@ -122,7 +122,7 @@ def _resolve_task_rel_path(vault: str | Path, task_ref: str) -> str:
 
     tasks_dir = root / "Görevler"
     if tasks_dir.is_dir() and is_safe_vault_file(root, tasks_dir):
-        for path in sorted(tasks_dir.glob("*.md")):
+        for path in sorted(tasks_dir.glob("[!.]*.md")):
             if not is_safe_vault_file(root, path):
                 continue
             try:
@@ -241,7 +241,7 @@ def list_tasks(
         return []
     proj_fold = normalize_turkish(project) if project else ""
     items: list[dict[str, Any]] = []
-    for path in sorted(tasks_dir.glob("*.md")):
+    for path in sorted(tasks_dir.glob("[!.]*.md")):
         if not is_safe_vault_file(root, path):
             continue
         try:

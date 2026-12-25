@@ -432,7 +432,7 @@ def _current_receipt_names(vault_root: Path) -> list[str]:
     if not is_safe_vault_file(vault_root, results_dir) or not results_dir.is_dir():
         return []
     names: list[str] = []
-    for path in sorted(results_dir.glob("*.md")):
+    for path in sorted(results_dir.glob("[!.]*.md")):
         if is_safe_vault_file(vault_root, path) and path.is_file():
             names.append(path.name)
     return names
@@ -510,7 +510,7 @@ def _find_project_main_note(vault_root: Path, project: str | None) -> dict[str, 
         note = _read_public_note(vault_root, rel)
         if note is not None:
             return note
-    for md in sorted(proj_dir.glob("*.md")):
+    for md in sorted(proj_dir.glob("[!.]*.md")):
         if md.name.casefold() in {"kurallar.md", "last-session.md", "threads.md"}:
             continue
         note = _read_public_note(vault_root, f"Projeler/{clean_proj}/{md.name}")
@@ -649,7 +649,7 @@ def _recent_receipts_block(vault_root: Path, project: str | None, *, limit: int 
         return ""
     proj_fold = normalize_turkish(project) if project else ""
     collected: list[tuple[str, str, str]] = []
-    for path in receipts_dir.glob("*.md"):
+    for path in receipts_dir.glob("[!.]*.md"):
         if not is_safe_vault_file(vault_root, path) or not path.is_file():
             continue
         try:
@@ -1833,7 +1833,7 @@ def _session_wrote_receipt(
     if not is_safe_vault_file(vault_root, results_dir) or not results_dir.is_dir():
         return False
     proj_fold = normalize_turkish(project) if project else ""
-    for path in results_dir.glob("*.md"):
+    for path in results_dir.glob("[!.]*.md"):
         if not is_safe_vault_file(vault_root, path) or not path.is_file():
             continue
         if path.name in baseline_names:

@@ -43,7 +43,7 @@ from .frontmatter import (
 from .paths import is_safe_vault_file, resolve_vault_note, state_dir_for_vault, validate_vault_root
 from .search_text import meaningful_tokens, normalize_turkish, token_matches, tokenize
 
-SCHEMA_VERSION = "5"
+SCHEMA_VERSION = "6"
 HOOK_SYNC_INTERVAL_S = 60.0
 LAST_FULL_SYNC_FILENAME = "last_full_sync.json"
 SIMILAR_BODY_SAMPLE_CHARS = 500
