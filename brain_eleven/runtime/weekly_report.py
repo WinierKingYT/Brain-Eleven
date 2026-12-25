@@ -238,7 +238,7 @@ def format_weekly_report(data: dict[str, Any]) -> str:
         lines.append(
             f"- Düzeltmeler (son 7 gün, tahmin): kural vardı ama uyulmadı {corr.get('kural_vardi', 0)}, "
             f"yeni düzeltme {corr.get('yeni', 0)}; düzeltme olan oturum {corr.get('oturum', 0)}, "
-            f"kurala dönüşen {corr.get('kurala_donusen', 0)}"
+            f"sonrasında kural ya da karar yazılan {corr.get('kurala_donusen', 0)}"
         )
     gate = data.get("data_sufficiency") or {}
     if gate.get("line"):

@@ -105,7 +105,8 @@ def _write(path: Path, entries: list) -> None:
 
 
 def _project_key(project) -> str:
-    return hashlib.sha256((project or "").encode("utf-8", "replace")).hexdigest()[:12]
+    # "2|": rules_print covers more notes than in 2.11.0; under the old key every rule would look changed once.
+    return hashlib.sha256(("2|" + (project or "")).encode("utf-8", "replace")).hexdigest()[:12]
 
 
 def _read_prints(vault) -> dict:
@@ -136,7 +137,7 @@ def rules_print(vault, project):
         digest.update(hashlib.sha256(data).digest())
     rows = []
     db_path = state_dir_for_vault(vault) / "index.sqlite"
-    if project and db_path.is_file():
+    if db_path.is_file():
         # shortcut: decisions use the index's own content hash, so one edited outside Brain in the last minute
         # before the correction can read as "changed after it"; hash the files if that ever loses a reminder.
         try:
@@ -144,8 +145,8 @@ def rules_print(vault, project):
                 rows = conn.execute(
                     "SELECT rel_path, sha256 FROM notes"
                     " WHERE (LOWER(COALESCE(note_type,'')) IN ('decision','karar') OR frontmatter_json LIKE '%eleven-karar%')"
-                    " AND project = ? ORDER BY rel_path",
-                    (project,),
+                    " AND project IN ('', ?) ORDER BY rel_path",
+                    (project or "",),
                 ).fetchall()
         except sqlite3.Error:
             return None
@@ -190,10 +191,7 @@ def record(vault, *, session_id: str, project, kind: str, rule_hash, now=None) -
             prints = _read_prints(vault)
             if current is not None and prints.get(key) != current:
                 if key in prints:  # the rules changed since the older corrections: those are answered
-                    _close(entries, entry["project"])
-                    for e in entries:
-                        if e["project"] == entry["project"]:
-                            e["ruled"] = True
+                    _close(entries, entry["project"], ruled=True)
                 prints[key] = current
                 _write_bytes(path.with_name(PRINT_NAME), json.dumps(prints).encode("ascii"))
             entries.append(entry)
@@ -207,10 +205,12 @@ def record(vault, *, session_id: str, project, kind: str, rule_hash, now=None) -
         return False
 
 
-def _close(entries: list, project: str, keep_session: str | None = None) -> None:
+def _close(entries: list, project: str, keep_session: str | None = None, ruled: bool = False) -> None:
     for e in entries:
         if e["project"] == project and e["session"] != keep_session:
             e["shown"] = True
+            if ruled:
+                e["ruled"] = True
 
 
 def pending_reminder(vault, *, project, session_id: str):
@@ -264,7 +264,8 @@ def unanswered(vault, *, project, session_id: str) -> bool:
         e["session"] == me and e["project"] == (project or "") and e["kind"] == "yeni" and not e.get("ruled")
         for e in read_entries(vault)
     )
-    return found and not rules_changed(vault, project)
+    # Equal, not "not changed": when either side cannot be read, stay silent.
+    return found and _read_prints(vault).get(_project_key(project)) == rules_print(vault, project)
 
 
 def sessions_last_7_days(vault, now=None) -> tuple[int, int]:

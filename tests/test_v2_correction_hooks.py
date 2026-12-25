@@ -329,7 +329,7 @@ def test_oturum_bitmeden_bir_kez_hatirlatir(env):
     assert _stop(vault, tmp, "s0") == {}
     handle_user_prompt(vault, _payload(tmp, MSG, session_id="s1"))
     first = _stop(vault, tmp, "s1")
-    assert first["decision"] == "block" and "kural yazılmadı" in first["reason"] and "receipt" not in first["reason"]
+    assert first["decision"] == "block" and "kural yazılmadı" in first["reason"] and "`receipt` de yaz" in first["reason"]
     assert _stop(vault, tmp, "s1") == {} and _stop(vault, tmp, "s1", "SessionEnd") == {}
     assert _stop(vault, tmp, "s2") == {}  # another session's correction
 
@@ -342,8 +342,27 @@ def test_kural_ya_da_eleven_karari_yazildiysa_susar(env):
     _rule(vault)
     assert _stop(vault, tmp, "s1") == {}
     handle_user_prompt(vault, _payload(tmp, MSG, session_id="s2"))
-    write_learning(vault, "Rapor dili", "Raporlar her zaman Türkçe yazılır.", project="A", soz="eleven-karar")
+    write_learning(vault, "Rapor dili", "Raporlar her zaman Türkçe yazılır.", soz="eleven-karar")
     assert _stop(vault, tmp, "s2") == {}
+
+
+def test_okunamayan_kural_dosyasi_yanlis_uyarmaz(env, monkeypatch):
+    vault, tmp = env
+    handle_user_prompt(vault, _payload(tmp, MSG, session_id="s1"))
+    monkeypatch.setattr(correction_log, "rules_print", lambda *a: None)
+    assert _stop(vault, tmp, "s1") == {}
+
+
+def test_eski_surumun_parmak_izi_kural_yazildi_sayilmaz(env):
+    import hashlib
+    import json
+
+    vault, tmp = env
+    handle_user_prompt(vault, _payload(tmp, MSG, session_id="s1"))
+    old = {hashlib.sha256(b"A").hexdigest()[:12]: "0" * 16}
+    correction_log._path(vault).with_name(correction_log.PRINT_NAME).write_text(json.dumps(old))
+    handle_user_prompt(vault, _payload(tmp, MSG, session_id="s2"))
+    assert correction_log.sessions_last_7_days(vault) == (2, 0)
 
 
 def test_kurala_donusen_oturum_sayilir(env):
