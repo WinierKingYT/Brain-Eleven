@@ -93,7 +93,9 @@
     "--home",
     "--fix",
     "--fix-tags",
-    "--ozet"
+    "--ozet",
+    "--mesaj",
+    "--project"
    ]
   },
   "dream": {

@@ -69,8 +69,8 @@ def _connect(db_path: Path) -> sqlite3.Connection:
         conn.execute("PRAGMA journal_mode=WAL")
         conn.execute("PRAGMA busy_timeout=5000")
         conn.execute("PRAGMA synchronous=NORMAL")
-    except sqlite3.Error:
-        conn.close()  # an open handle would keep Windows from replacing a damaged file
+    except BaseException:
+        conn.close()  # a broken index: an open handle would keep Windows from deleting the file
         raise
     return conn
 
@@ -1421,6 +1421,21 @@ def _filter_row_eligible(
     return False, note_project
 
 
+def _drop_reason(row: sqlite3.Row, replaced: set[str]) -> str:
+    """Why :func:`_filter_row_eligible` left the note out of a plain prompt search, checked in its order."""
+    if row["visibility"] == "private":
+        return "private"
+    if row["validity"] == "rejected":
+        return "rejected"
+    if row_is_untrusted(row):
+        return "untrusted"
+    if row["rel_path"] in replaced:
+        return "replaced"
+    if _norm_rel_fold(row["rel_path"]).startswith(("arşiv/", "günlük/")) or str(row["note_type"]).strip().lower() == "synonyms":
+        return "folder"
+    return "project"
+
+
 @functools.lru_cache(maxsize=512)
 def _norm_project_name(name: str) -> str:
     return normalize_turkish(name)
@@ -1513,8 +1528,13 @@ def search_notes(
     meta_out: dict[str, Any] | None = None,
     mark_vector_hits: bool = False,
     trusted_only: bool = False,
+    only_dropped: bool = False,
 ) -> list[dict[str, Any]]:
-    """Search indexed vault notes with Turkish-aware prefix matching, project scoping, and optional hybrid vectors."""
+    """Search indexed vault notes with Turkish-aware prefix matching, project scoping, and optional hybrid vectors.
+
+    *only_dropped* returns the notes the filters leave out, each with a ``dropped`` reason. That includes private
+    notes, so it is for diagnosis only. shortcut: word matches only, no vectors; add them if a miss needs it.
+    """
     clean_trace_id = validate_trace_id(trace_id) if trace_id is not None else None
     if limit <= 0:
         if meta_out is not None:
@@ -1538,7 +1558,7 @@ def search_notes(
     )
 
     embed_cfg = load_embed_config(vault_root)
-    vec_enabled = bool(embed_cfg.get("enabled")) and clean_trace_id is None and bool((query or "").strip())
+    vec_enabled = bool(embed_cfg.get("enabled")) and clean_trace_id is None and bool((query or "").strip()) and not only_dropped
     auto_off_reason = ""
     if vec_enabled and embed_cfg.get("auto"):
         from .embeddings import auto_vector_state
@@ -1662,8 +1682,10 @@ def search_notes(
                 replaced=replaced,
                 trusted_only=trusted_only,
             )
-            if not eligible:
+            if eligible == only_dropped:
                 continue
+            if only_dropped:
+                note_project = (row["project"] or "").strip()
             rel_path = row["rel_path"]
             rel_folded = _norm_rel_fold(rel_path)
             score, matched_q, _, orig_matched = term_summary[rel_path]
@@ -1806,6 +1828,7 @@ def search_notes(
                 "body": body_text,
                 **({"soz": soz} if soz else {}),
                 **({"trust": UNTRUSTED_LABEL} if untrusted else {}),
+                **({"dropped": _drop_reason(row, replaced)} if only_dropped else {}),
                 **({"vector_hit": True} if mark_vector_hits and row["rel_path"] in vector_hits else {}),
             }
         )
