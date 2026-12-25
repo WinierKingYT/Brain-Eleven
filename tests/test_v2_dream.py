@@ -177,3 +177,20 @@ def test_reminder_survives_a_date_it_cannot_read(tmp_path):
     _decision(vault, "Projeler/demo/Elle.md", "Elle", "Elle yazılan tarih.", "01.11.2026")
     _decision(vault, "Projeler/demo/Eski.md", "Eski", "Eski karar.", "2026-10-01T09:00:00")
     assert session_start_dream_reminder(vault, project="demo", now=NOW)
+
+
+def test_a_note_whose_field_cannot_be_edited_is_skipped_and_the_rest_goes_on(tmp_path):
+    vault = tmp_path / "kasa"
+    init_vault(vault)
+    for i in range(2):
+        _decision(vault, f"Projeler/demo/Eski-{i}.md", f"Eski {i}", f"Eski karar {i} metni.", "2026-11-01T09:00:00")
+        _decision(vault, f"Projeler/demo/Yeni-{i}.md", f"Yeni {i}", f"Yeni karar {i} metni.", "2026-12-01T09:00:00")
+    path = vault / "Projeler/demo/Eski-0.md"
+    path.write_text(path.read_text(encoding="utf-8").replace("---\n", "---\nvalidity: &v valid\n", 1).replace("\nvalidity: valid\n", "\n"), encoding="utf-8")
+    items = [
+        {"action": "eskit", "target": f"Projeler/demo/Eski-{i}.md", "new": f"Projeler/demo/Yeni-{i}.md", "reason": "yeni", "quote": f"Yeni karar {i} metni."}
+        for i in range(2)
+    ]
+    res = dream_apply(vault, _write_plan(tmp_path, items), now=NOW)
+    assert [x["path"] for x in res["applied"]] == ["Projeler/demo/Eski-1.md"]
+    assert "'validity' was not changed" in res["skipped"][0]["reason"]

@@ -272,3 +272,18 @@ def test_g23_retrieval_gate_with_compilation_fixture_cases(
     # Verify fixture compilation cases actually ranked top-1 in context
     ctx = report["sets"]["fixture"]["context"]
     assert ctx["hit_at_3"] >= 0.99
+
+
+def test_untitled_draft_and_a_source_that_cannot_be_edited(tmp_path, monkeypatch):
+    vault = _setup_vault(tmp_path, monkeypatch)
+    rels = [f"Bilgi/Kavramlar/Kaynak-{i}.md" for i in range(2)]
+    for i, rel in enumerate(rels):
+        note_create(vault, rel, f"Kaynak {i} metni.\n", frontmatter={"title": f"Kaynak {i}", "type": "learning", "scope": "global", "tags": ["cache"]}, allow_similar=True)
+    first = vault / rels[0]
+    first.write_text(first.read_text(encoding="utf-8").replace("---\n", "---\ncompiled_into: {a: 1}\n", 1), encoding="utf-8")
+    draft = tmp_path / "draft.md"
+    links = [f"[[{rel[:-3]}]]" for rel in rels]
+    draft.write_text("---\nsources:\n" + "".join(f'  - "{x}"\n' for x in links) + "---\n\n- " + " ".join(links) + "\n", encoding="utf-8")
+    res = compile_apply(vault, tag="cache", file_path=draft)
+    assert res["skipped_conflicts"] == rels[:1] and res["updated_sources"] == rels[1:]
+    assert note_read(vault, res["path"])["frontmatter"]["title"] == f"{res['tag']} Derlemesi"

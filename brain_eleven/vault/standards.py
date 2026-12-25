@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 from typing import Any
 
-from .frontmatter import UNTRUSTED_LABEL, is_untrusted, label_untrusted, note_description, parse_note, validate_description
+from .frontmatter import UNTRUSTED_LABEL, is_private, is_untrusted, label_untrusted, note_description, parse_note, validate_description
 from .index import sync_vault
 from .paths import is_safe_vault_file, validate_vault_root
 from .search_text import normalize_turkish
@@ -438,6 +438,8 @@ def standard_promote(vault: str | Path, slug: str, number: int) -> dict[str, Any
     # The card first: when that write fails the candidate is still in Denemeler.md.
     for attempt in range(5):
         card_cur = note_read(vault_root, card_rel)
+        if _remove_item_text(card_cur["body"], LEARNED_SECTION, item) != card_cur["body"]:
+            break  # already there: an earlier run stopped before the candidate was removed
         try:
             note_edit(
                 vault_root,
@@ -563,13 +565,15 @@ def standard_record(
 
     from .records import log_daily_activity
 
-    daily_status = log_daily_activity(
-        vault_root,
-        rel_path=trials_rel,
-        summary=f"{std_slug}: {clean_outcome}",
-        project=card_project,
-        action="standart denemesi",
-    )
+    daily_status = "skipped"
+    if not is_private(card_info["frontmatter"].get("visibility")):  # the daily note is public
+        daily_status = log_daily_activity(
+            vault_root,
+            rel_path=trials_rel,
+            summary=f"{std_slug}: {clean_outcome}",
+            project=card_project,
+            action="standart denemesi",
+        )
     out: dict[str, Any] = {
         "status": "RECORDED",
         "slug": std_slug,
