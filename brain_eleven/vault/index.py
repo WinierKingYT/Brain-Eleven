@@ -900,7 +900,7 @@ def _score_candidates_from_terms(
 
 
 def term_spread(vault: str | Path, terms: list[str]) -> dict[str, tuple[int, float]]:
-    """For each term: how many indexed notes hold a word with the same stem, and which share of all notes that is."""
+    """For each term: how many indexed notes hold a word the search would match, and which share of all notes that is."""
     db_path = index_db_path(validate_vault_root(vault))
     if not terms or not db_path.is_file():
         return {}
@@ -908,9 +908,11 @@ def term_spread(vault: str | Path, terms: list[str]) -> dict[str, tuple[int, flo
         total = int(conn.execute("SELECT COUNT(*) FROM notes").fetchone()[0] or 0)
         out: dict[str, tuple[int, float]] = {}
         for term in dict.fromkeys(terms) if total else ():
-            stem = term[:5]
+            stem = term[:3]
+            near = conn.execute("SELECT DISTINCT term FROM note_terms WHERE term >= ? AND term < ?", (stem, stem + "\uffff"))
+            same = json.dumps([word for (word,) in near if token_matches(term, word)])
             count = conn.execute(
-                "SELECT COUNT(DISTINCT rel_path) FROM note_terms WHERE term >= ? AND term < ?", (stem, stem + "\uffff")
+                "SELECT COUNT(DISTINCT rel_path) FROM note_terms WHERE term IN (SELECT value FROM json_each(?))", (same,)
             ).fetchone()[0]
             out[term] = (int(count), count / total)
     return out

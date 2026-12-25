@@ -70,6 +70,8 @@ _NOT_PAST_WE = frozenset(
 _WORK_REPORT_WORD = re.compile(r"(?:yaptim|yaptiklar\w*|yapildi|yapilan(?:lar\w*)?|bitti|bitirdim|ozet(?:i|ini|le|ler|leyin)?)$")
 # Typed questions often lack the "?": a capital letter after a lower-case word also starts a sentence.
 _GATE_SENTENCE = re.compile(r"(?<=[.!?…;])\s+|\n+|(?<=[a-zçğıöşü])\s+(?=[A-ZÇĞİÖŞÜ][a-zçğıöşü])")
+# People also string their thoughts together with commas; each part is judged like a sentence.
+_GATE_CLAUSE = re.compile(r",\s+|\s+(?:ama|fakat|bu arada|neyse|yani)\s+")
 _GATE_SUFFIX = re.compile(r"(?<=\w)['’]\w+")
 _GATE_QUESTION_WORDS = frozenset(
     "kac kaci kacinci kacta kaca neydi nedir neler neyi nerde nereden nasildi hangisi kimin kimdi misin misiniz "
@@ -83,17 +85,16 @@ _GATE_GENERIC = frozenset(
     "yeni yenisi eski eskisi ayni ayri baska baskasi diger digeri farkli ilk son sonuncu sonraki onceki once simdiki ileri geri geriye "
     "buyuk kucuk iyi kotu uzun kisa yuksek dusuk hizli yavas kolay zor onemli gerekli gereken gerekenler zorunlu uygun mumkun ozel genel "
     "normal tam tamamen yarim bos dolu acik kapali dogru yanlis guzel cogu bircok hepsini herkes herkese kimse birlikte beraber "
-    "iki uc dort yedi sekiz dokuz bin tek cift kere defa an anda ara arada sira siralar sure suredir suresi "
+    "iki uc dort yedi sekiz dokuz bin tek cift kere defa an anda ara arada suredir "
     "gun gunu gunde gunluk hafta haftada haftalik ay ayda aylik yil yilda yillik yilki saat saatlerde bugun dun yarin "
-    "gecen gelecek sey seyi seyler seyleri kisi kisim kismi taraf tarafi yer yeri yerde yerine durum durumu sekil sekilde konu konusu "
+    "gecen gelecek sey seyi seyler seyleri kisim kismi taraf tarafi yer yeri yerde yerine durum durumu sekil sekilde konu konusu "
     "sebep yuzunden sayesinde dolayi ragmen ayrica sadece yalniz yalnizca bile zaten hala henuz hemen sonunda "
-    "calistir calistirip soyle anlat acikla acikliyor kontrol incele arastir baksana bitir baslat baslayalim yukle dene "
-    "sonuc sonucu sonuclari dosyada dosyadaki dosyalari kodlari kodda sorun sorunu hata hatasi hatalari mesaj mesaji "
-    "please check fix run test tests file files code error new old same first last next".split()
+    "calistir calistirip soyle anlat acikla acikliyor incele arastir baksana bitir baslat baslayalim yukle dene "
+    "please check fix run new old same first last next".split()
 )
 # Everyday verbs in finite or participle form ("veriliyor", "yaptigimiz", "olacak"); nouns that look alike stay counted.
 _GATE_LIGHT_VERB = re.compile(
-    r"(?!(?:alarm|alan|alici|veri(?!yor)|kalip|gider|gelir|yapilandir|yapilan)(?:l[ae]r|[iu]n?|[ae]|lma|t)?\w{0,3}$)"
+    r"(?!alti$|altini?$|alinti|ciktil|cikti(?:yi|nin|si)|cikarim|gitar|(?:alarm|alan|alici|veri(?!yor)|kalip|gider|gelir|yapilandir|yapilan)(?:l[ae]r|[iu]n?|[ae]|lma|t)?\w{0,3}$)"
     r"(?:yap|yapil|et|ed|edil|ol|olun|ver|veril|al|alin|iste|isten|gel|git|gid|cik|cikar|kal|basla|bit|gerek)"
     r"(?:[iu]yor|[iu]yord|[ae]c[ae][kg]|d[iu]|t[iu]|m[iu]s|d[iu][kg]|t[iu][kg]|[iu]r|[ae]r|m[ae]z|m[ae]l[iu])"
     r"(?:[iu]?[mnkz]|[iu]?m[iu]z\w*|l[ae]r\w*|[iu]n?|d[iu]\w*)?$"
@@ -1342,11 +1343,12 @@ def prompt_gate_terms(prompt: str) -> list[str]:
 
 
 def prompt_gate_groups(prompt: str) -> list[list[str]]:
-    """The whole prompt's counted words, then each sentence's own, so small talk around a question does not hide it."""
+    """The whole prompt's counted words, then each sentence's and clause's own, so small talk around a question does not hide it."""
     whole = prompt_gate_terms(prompt)
-    sentences = [prompt_gate_terms(part) for part in _GATE_SENTENCE.split(prompt.strip())]
+    sentences = _GATE_SENTENCE.split(prompt.strip())
+    parts = [prompt_gate_terms(p) for s in sentences for p in dict.fromkeys([s, *_GATE_CLAUSE.split(s)])]
     # One shared word is no evidence when the message says more than that.
-    return [whole, *(terms for terms in sentences if len(terms) >= HOOK_MIN_MATCHED and terms != whole)]
+    return [whole, *(terms for terms in parts if len(terms) >= HOOK_MIN_MATCHED and terms != whole)]
 
 
 def has_clear_lead(hits: list[dict[str, Any]]) -> bool:
