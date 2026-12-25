@@ -20,7 +20,9 @@ import time
 from typing import Any
 import unicodedata
 
+from brain_eleven.infrastructure.locking import file_lock
 from brain_eleven.runtime.capture_safety import contains_any_secret
+from brain_eleven.runtime.path_safety import replace_with_retry
 from brain_eleven.runtime.secret_check import contains_secret
 
 from .frontmatter import (
@@ -63,10 +65,51 @@ def _connect(db_path: Path) -> sqlite3.Connection:
     db_path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(os.fspath(db_path), timeout=5.0, isolation_level=None)
     conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode=WAL")
-    conn.execute("PRAGMA busy_timeout=5000")
-    conn.execute("PRAGMA synchronous=NORMAL")
+    try:
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA busy_timeout=5000")
+        conn.execute("PRAGMA synchronous=NORMAL")
+    except sqlite3.Error:
+        conn.close()  # an open handle would keep Windows from replacing a damaged file
+        raise
     return conn
+
+
+def _is_corrupt_error(exc: BaseException) -> bool:
+    """SQLite says the file itself is damaged; "locked", permission and disk errors are not that."""
+    code = getattr(exc, "sqlite_errorcode", None) or 0
+    return isinstance(exc, sqlite3.DatabaseError) and code & 0xFF in (sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB)
+
+
+def drop_corrupt_index(db_path: Path) -> bool:
+    """Remove the index file if it is really damaged; the next sync rebuilds it from the notes.
+
+    Stored vectors go with it: they are made again in the background or by ``embed sync``. The check runs again
+    under a lock, so of two processes that hit the damage the second one keeps the file the first one rebuilt.
+    """
+    if not db_path.is_file():
+        return False
+    with file_lock(db_path):
+        try:
+            with closing(_connect(db_path)) as conn:
+                if conn.execute("PRAGMA quick_check(1)").fetchone()[0] == "ok":
+                    return False
+        except sqlite3.DatabaseError as exc:
+            if not _is_corrupt_error(exc):
+                raise
+        # Side files first: SQLite ignores a leftover WAL beside a new, empty database.
+        for suffix in ("-wal", "-shm"):
+            try:
+                Path(f"{db_path}{suffix}").unlink(missing_ok=True)
+            except PermissionError:
+                pass
+        damaged = db_path.with_name(f"{db_path.name}.bozuk")
+        replace_with_retry(db_path, damaged)
+        try:
+            damaged.unlink(missing_ok=True)
+        except OSError:
+            pass  # held open for a moment (antivirus); the next repair overwrites it
+    return True
 
 
 def _ensure_schema(conn: sqlite3.Connection, vault_root: Path) -> bool:
@@ -547,7 +590,17 @@ def _iter_vault_markdown(vault_root: Path) -> list[tuple[str, Path, os.stat_resu
 
 
 def sync_vault(vault: str | Path, *, force: bool = False) -> dict[str, Any]:
-    """Incrementally synchronize all Markdown notes in *vault* into index.sqlite."""
+    """Incrementally synchronize all Markdown notes in *vault* into index.sqlite; a damaged index is rebuilt once."""
+    try:
+        return _sync_vault(vault, force=force)
+    except sqlite3.DatabaseError as exc:
+        if not _is_corrupt_error(exc):
+            raise
+    drop_corrupt_index(index_db_path(vault))
+    return _sync_vault(vault, force=force)
+
+
+def _sync_vault(vault: str | Path, *, force: bool = False) -> dict[str, Any]:
     vault_root = validate_vault_root(vault)
     intents_dir = state_dir_for_vault(vault_root) / "intents"
     if intents_dir.is_dir() and any(intents_dir.glob("*.json")):

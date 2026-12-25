@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+from contextlib import closing
 import json
 import os
 from pathlib import Path
+import sqlite3
+import subprocess
+import sys
 import time
 
 import pytest
@@ -30,8 +34,11 @@ from brain_eleven.vault import (
     token_matches,
     tokenize,
 )
+from brain_eleven.vault import index as index_module
 from brain_eleven.vault.index import index_db_path, update_note_in_index
+from brain_eleven.vault.doctor import doctor
 from brain_eleven.vault.paths import VaultPathError
+from brain_eleven.vault.writer import note_create
 
 
 @pytest.fixture(autouse=True)
@@ -505,4 +512,85 @@ def test_g10_prefix_matching_precision_table(a, b, should_match):
         assert score == 0.0
 
 
+def _damage(vault, how):
+    db = index_db_path(vault)
+    if how == "whole":
+        db.write_bytes(b"\0" * 8192)
+        return
+    with closing(sqlite3.connect(db)) as conn:
+        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        size = conn.execute("PRAGMA page_size").fetchone()[0]
+        page = conn.execute("SELECT rootpage FROM sqlite_master WHERE name = ?", (how,)).fetchone()[0]
+    with db.open("r+b") as fh:
+        fh.seek((page - 1) * size)
+        fh.write(b"\xff" * size)
 
+
+@pytest.mark.parametrize("how", ["whole", "notes", "links"])
+def test_a_damaged_index_is_rebuilt_from_the_notes(tmp_path, how):
+    vault = tmp_path / "vault"
+    init_vault(vault)
+    note_create(vault, "Bilgi/Kavramlar/Turşu.md", "# Turşu\n\npancar tarifi [[Kurallar]]\n")
+    before = {p: p.read_bytes() for p in vault.rglob("*.md")}
+    _damage(vault, how)
+    sync_vault(vault, force=True)
+    assert [h["rel_path"] for h in search_notes(vault, "pancar tarifi")] == ["Bilgi/Kavramlar/Turşu.md"]
+    assert {p: p.read_bytes() for p in vault.rglob("*.md")} == before
+    assert not list(index_db_path(vault).parent.glob("*.bozuk"))
+
+
+def test_doctor_repairs_index_pages_that_sync_does_not_read(tmp_path):
+    vault = tmp_path / "vault"
+    init_vault(vault)
+    note_create(vault, "Bilgi/Kavramlar/Turşu.md", "# Turşu\n\npancar tarifi\n")
+    _damage(vault, "idx_note_terms_term")
+    assert doctor(vault, home=tmp_path / "home")["index"]["ok"]
+    with closing(sqlite3.connect(index_db_path(vault))) as conn:
+        assert conn.execute("PRAGMA quick_check(1)").fetchone()[0] == "ok"
+
+
+def test_a_locked_or_healthy_index_is_never_dropped(tmp_path, monkeypatch):
+    vault = tmp_path / "vault"
+    init_vault(vault)
+    db = index_db_path(vault)
+    with closing(sqlite3.connect(db)) as conn:
+        conn.execute("INSERT INTO meta VALUES ('isaret', '1')")
+        conn.commit()
+
+    real = index_module._connect
+
+    def quick(path):
+        conn = real(path)
+        conn.execute("PRAGMA busy_timeout=50")
+        return conn
+
+    monkeypatch.setattr(index_module, "_connect", quick)
+    with closing(sqlite3.connect(db, isolation_level=None)) as holder:
+        holder.execute("BEGIN IMMEDIATE")
+        with pytest.raises(sqlite3.OperationalError, match="locked"):
+            sync_vault(vault)
+        holder.execute("ROLLBACK")
+    assert index_module.drop_corrupt_index(db) is False
+    monkeypatch.setattr(index_module, "_connect", lambda _p: (_ for _ in ()).throw(PermissionError("yok")))
+    with pytest.raises(PermissionError):
+        sync_vault(vault)
+    monkeypatch.undo()
+    with closing(sqlite3.connect(db)) as conn:
+        assert conn.execute("SELECT value FROM meta WHERE key = 'isaret'").fetchone() == ("1",)
+
+
+def test_processes_repairing_the_same_index_do_not_break_each_other(tmp_path, monkeypatch):
+    vault = tmp_path / "vault"
+    init_vault(vault)
+    note_create(vault, "Bilgi/Kavramlar/Turşu.md", "# Turşu\n\npancar tarifi\n")
+    _damage(vault, "whole")
+    code = "import sys; from brain_eleven.vault import sync_vault; [sync_vault(sys.argv[1]) for _ in range(3)]"
+    root = Path(__file__).resolve().parents[1]
+    env = {**os.environ, "PYTHONPATH": str(root)}
+    procs = [
+        subprocess.Popen([sys.executable, "-c", code, str(vault)], env=env, stderr=subprocess.PIPE) for _ in range(4)
+    ]
+    for proc in procs:
+        err = proc.communicate(timeout=60)[1]
+        assert proc.returncode == 0, err.decode("utf-8", "replace")
+    assert search_notes(vault, "pancar tarifi", auto_sync=False)

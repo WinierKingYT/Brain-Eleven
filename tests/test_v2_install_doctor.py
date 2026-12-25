@@ -628,3 +628,126 @@ def test_cli_install_antigravity_then_doctor_reports_kurulu(isolated_env, capsys
     assert main(["--vault", str(vault), "install", "--home", str(home), "--client", "antigravity"]) == 0
     capsys.readouterr()
     assert doctor(vault, home=home)["clients"]["antigravity"]["state"] == "kurulu"
+
+
+def _edit(path, change):
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    change(doc)
+    path.write_text(json.dumps(doc), encoding="utf-8")
+
+
+def _set_timeouts(doc):
+    for groups in doc["hooks"].values():
+        for group in groups:
+            for handler in group["hooks"]:
+                handler["timeout"] = 10
+
+
+def _brain_count(path):
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    return {
+        event: sum("launcher.py" in json.dumps(h) for g in groups for h in g["hooks"])
+        for event, groups in doc.get("hooks", {}).items()
+    }
+
+
+@pytest.mark.parametrize("gone", ["python", "launcher"])
+def test_doctor_sees_a_hook_whose_python_or_launcher_is_gone(isolated_env, tmp_path, monkeypatch, gone):
+    from brain_eleven.runtime import install as mod
+
+    vault, home, _ = isolated_env
+    clients = ("claude", "codex")
+    with monkeypatch.context() as patch:
+        if gone == "python":
+            patch.setattr(mod, "hook_python", lambda: str(tmp_path / "Eski Python" / "python.exe"))
+        else:
+            patch.setattr(mod, "__file__", str(tmp_path / "eski depo" / "brain_eleven" / "runtime" / "install.py"))
+        install(vault, home=home, clients=clients, set_default=False)
+    rep = doctor(vault, home=home)
+    assert rep["status"] == "ATTENTION"
+    assert not rep["clients"]["claude"]["configured"] and not rep["clients"]["codex"]["configured"]
+    install(vault, home=home, clients=clients, set_default=False)
+    rep = doctor(vault, home=home)
+    assert rep["clients"]["claude"]["configured"] and rep["clients"]["codex"]["configured"]
+
+
+def test_a_hand_changed_own_hook_is_neither_doubled_nor_left_behind(isolated_env, tmp_path):
+    vault, home, _ = isolated_env
+    other = tmp_path / "vault2"  # its path starts like this vault's path
+    init_vault(other)
+    clients = ("claude", "codex")
+    files = [home / ".claude" / "settings.json", home / ".codex" / "hooks.json"]
+    install(other, home=home, clients=clients, set_default=False)
+    foreign = {"type": "command", "command": "node C:/arac/launcher.py --vault x"}
+    for path in files:
+        _edit(path, lambda doc: doc["hooks"]["Stop"].insert(0, {"hooks": [foreign]}))
+    before = [json.loads(p.read_text(encoding="utf-8")) for p in files]
+
+    install(vault, home=home, clients=clients, set_default=False)
+    shared = {"type": "command", "command": "echo ortak"}
+    for path in files:
+        _edit(path, _set_timeouts)
+        _edit(path, lambda doc: doc["hooks"]["Stop"][-1]["hooks"].append(shared))  # another tool in our group
+    assert doctor(vault, home=home)["clients"]["claude"]["configured"]  # a longer timeout is not a broken hook
+
+    install(vault, home=home, clients=clients, set_default=False)
+    for path in files:
+        assert _brain_count(path)["SessionStart"] == 2  # one for each vault
+
+    for path in files:
+        _edit(path, _set_timeouts)
+    uninstall(vault, home=home)
+    for path, old in zip(files, before):
+        _set_timeouts(old)
+        left = json.loads(path.read_text(encoding="utf-8"))
+        assert left["hooks"]["Stop"].pop() == {"hooks": [{**shared, "timeout": 10}]}
+        assert left == old
+
+
+def test_install_removes_a_bom_so_doctor_is_satisfied(isolated_env):
+    vault, home, _ = isolated_env
+    install(vault, home=home, set_default=False)
+    settings = home / ".claude" / "settings.json"
+    settings.write_bytes(b"\xef\xbb\xbf" + settings.read_bytes())
+    assert not doctor(vault, home=home)["clients"]["claude"]["configured"]
+    install(vault, home=home, set_default=False)
+    assert doctor(vault, home=home)["clients"]["claude"]["configured"]
+
+
+@pytest.mark.parametrize("damaged", ['{"clients": {"claude"', "[]", '{"clients": null}'])
+def test_a_damaged_manifest_stops_neither_install_nor_uninstall(isolated_env, damaged):
+    vault, home, _ = isolated_env
+    settings, codex = home / ".claude" / "settings.json", home / ".codex" / "hooks.json"
+    settings.parent.mkdir(parents=True)
+    codex.parent.mkdir(parents=True)
+    settings.write_text(json.dumps({"theme": "dark", "hooks": {"Stop": [{"hooks": [{"command": "echo benim"}]}]}}), encoding="utf-8")
+    codex.write_text('{"hooks":  {"Stop": []}}', encoding="utf-8")
+    codex_bytes = codex.read_bytes()
+    before = json.loads(settings.read_text(encoding="utf-8"))
+    manifest = state_dir_for_vault(vault) / "installation.json"
+
+    install(vault, home=home, set_default=False)
+    _edit(settings, _set_timeouts)
+    manifest.write_text(damaged, encoding="utf-8")
+    install(vault, home=home, set_default=False)
+    assert set(_brain_count(settings).values()) == {1}
+    assert doctor(vault, home=home)["clients"]["claude"]["configured"]
+
+    if damaged.endswith("null}"):
+        return  # readable JSON without records: nothing is known to be installed
+    manifest.write_text(damaged, encoding="utf-8")
+    uninstall(vault, home=home)
+    _set_timeouts(before)
+    assert json.loads(settings.read_text(encoding="utf-8")) == before
+    assert codex.read_bytes() == codex_bytes  # nothing of ours in it: not even reformatted
+    assert not any((home / ".claude" / "skills" / name).exists() for name in SKILLS)
+
+
+def test_a_replaced_note_is_not_a_topic_conflict(isolated_env):
+    vault, home, _ = isolated_env
+    for name, extra in (("eski", {}), ("yeni", {"yerine": ["[[Bilgi/Kavramlar/eski]]"]})):
+        note_create(
+            vault, f"Bilgi/Kavramlar/{name}.md", f"# Bilet {name}\n\n{name} fiyat\n",
+            frontmatter={"type": "decision", "topic": "bilet", **extra}, allow_similar=True,
+        )
+    assert doctor(vault, home=home)["quality"]["conflicts"] == []

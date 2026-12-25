@@ -258,6 +258,83 @@ def remove_owned(document: dict[str, Any], item: dict[str, Any]) -> dict[str, An
     return document
 
 
+def _own_hook_argv(handler: Any) -> list[str] | None:
+    """``[python, launcher.py, vault, client]`` of a hook command written by :func:`_hook_entry`, else None."""
+    command = handler.get("command") if isinstance(handler, dict) else None
+    if not isinstance(command, str):
+        return None
+    if isinstance(handler.get("args"), list):
+        argv = [command, *map(str, handler["args"])]
+    elif os.name == "nt":
+        match = re.match(r"(.+?\.exe) (.+?launcher\.py) (--vault) (.+) (--client) (\w+) --event ", command.replace('"', ""), re.I)
+        argv = list(match.groups()) if match else []
+    else:
+        try:
+            argv = shlex.split(command)
+        except ValueError:
+            return None
+    if len(argv) < 6 or argv[2] != "--vault" or argv[4] != "--client":
+        return None
+    if Path(argv[1]).parts[-3:] != ("brain_eleven", "runtime", "launcher.py"):
+        return None
+    return [argv[0], argv[1], argv[3], argv[5]]
+
+
+def _is_own_hook(handler: Any, vault: str | Path, client: str) -> bool:
+    argv = _own_hook_argv(handler)
+    return (
+        argv is not None
+        and argv[3] == client
+        and os.path.normcase(str(Path(argv[2]).resolve())) == os.path.normcase(str(Path(vault).resolve()))
+    )
+
+
+def hook_can_run(entries: Any, vault: str | Path, client: str) -> bool:
+    """True when an event's *entries* hold our hook for *vault* and its Python and launcher are still on disk."""
+    return any(
+        _is_own_hook(handler, vault, client) and all(Path(p).is_file() for p in (_own_hook_argv(handler) or [])[:2])
+        for entry in (entries if isinstance(entries, list) else [])
+        if isinstance(entry, dict) and isinstance(entry.get("hooks"), list)
+        for handler in entry["hooks"]
+    )
+
+
+def _drop_own_hooks(document: dict[str, Any], vault: str | Path, client: str) -> dict[str, Any]:
+    """Remove this vault's hooks even when a field (``timeout``) was changed by hand; other hooks stay as they are."""
+    value = deepcopy(document)
+    hooks = value.get("hooks")
+    for event, entries in list(hooks.items()) if isinstance(hooks, dict) else []:
+        if not isinstance(entries, list):
+            continue
+        kept = []
+        for entry in entries:
+            handlers = entry.get("hooks") if isinstance(entry, dict) else None
+            if isinstance(handlers, list) and any(_is_own_hook(h, vault, client) for h in handlers):
+                entry["hooks"] = [h for h in handlers if not _is_own_hook(h, vault, client)]
+                if not entry["hooks"]:
+                    continue
+            kept.append(entry)
+        if kept:
+            hooks[event] = kept
+        elif entries:
+            hooks.pop(event)
+    return value
+
+
+def _read_manifest(path: Path) -> tuple[dict[str, Any], bool]:
+    """``(manifest, readable)``; damaged JSON counts as an empty manifest, a file that cannot be opened still raises."""
+    try:
+        manifest = _read_json(path, {})
+    except ValueError:
+        manifest = None
+    readable = isinstance(manifest, dict)
+    manifest = manifest if isinstance(manifest, dict) else {}
+    for key in ("clients", "skills"):
+        if not isinstance(manifest.get(key), dict):
+            manifest[key] = {}
+    return manifest, readable
+
+
 def client_file_state(path: str | Path) -> str:
     target = Path(path)
     if not target.exists():
@@ -326,11 +403,7 @@ def install(
     embed_setup = ensure_auto_embed_config(vault_root)
 
     with file_lock(state_dir / "install"):
-        manifest = _read_json(manifest_path, {"clients": {}, "skills": {}})
-        if not isinstance(manifest, dict):
-            manifest = {"clients": {}, "skills": {}}
-        manifest.setdefault("clients", {})
-        manifest.setdefault("skills", {})
+        manifest, _ = _read_manifest(manifest_path)
 
         plans = []
         launcher_path = str(Path(__file__).with_name("launcher.py").resolve())
@@ -350,7 +423,7 @@ def install(
                 if event in additions:
                     additions[event]["hooks"][0]["async"] = True
             old = manifest["clients"].get(client, {})
-            cleaned = remove_owned(before, old)
+            cleaned = _drop_own_hooks(remove_owned(before, old), vault_root, client)
             # B53: the hooks of the vault installed before this one (now moved or replaced) go, not stay twice.
             previous_client = previous_clients.get(client)
             if isinstance(previous_client, dict):
@@ -378,7 +451,8 @@ def install(
                 if current != before:
                     raise ValueError("Client settings changed during installation; retry")
                 # B12: a repeat install with nothing new leaves the client file untouched.
-                if after != current or not path.is_file():
+                # A BOM is rewritten away: doctor counts such a file as not configured.
+                if after != current or client_file_state(path) != "OK":
                     _write_json(path, after)
             manifest["clients"][client]["owned_entries"] = [entries]
             _write_json(manifest_path, manifest)
@@ -548,16 +622,23 @@ def _uninstall_core(vault: str | Path, *, home: str | Path | None = None) -> dic
         return {"status": "UNINSTALLED", "vault_notes": "PRESERVED"}
 
     with file_lock(state_dir / "install"):
-        manifest = _read_json(manifest_path, {"clients": {}, "skills": {}})
-        for client, item in (manifest.get("clients") or {}).items():
+        manifest, readable = _read_manifest(manifest_path)
+        # With a damaged manifest our hooks are found by their command, our skills by their text.
+        clients = manifest["clients"] if readable else dict.fromkeys(CLIENT_EVENTS, {})
+        skills = manifest["skills"]
+        if not readable:
+            root = (Path(home) if home else Path.home()) / ".claude" / "skills"
+            skills = {n: {"path": str(root / n / "SKILL.md"), "sha256": _sha(render_skill(n, vault_root))} for n in SKILLS}
+        for client, item in clients.items():
             target_path = Path(item["path"]) if isinstance(item, dict) and item.get("path") else client_paths(home).get(client)
             if not target_path or not target_path.is_file():
                 continue
             with file_lock(target_path):
                 current = _read_json(target_path, {})
-                restored = remove_owned(current, item)
-                _write_json(target_path, restored)
-        uninstall_skills(manifest.get("skills") or {})
+                restored = _drop_own_hooks(remove_owned(current, item), vault_root, client)
+                if readable or restored != current:
+                    _write_json(target_path, restored)
+        uninstall_skills(skills)
         _write_json(manifest_path, {"clients": {}, "skills": {}, "uninstalled_at": _utc_now()})
 
     return {"status": "UNINSTALLED", "vault_notes": "PRESERVED"}
