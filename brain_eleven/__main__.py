@@ -676,12 +676,14 @@ def main(argv: list[str] | None = None) -> int:
                     out_lines.append("Outgoing:")
                     for item in result["outgoing"]:
                         tgt = item["target_rel"] or "-"
+                        mark = f" {item['trust']}" if item.get("trust") else ""
                         rel = f" {{{item['relation']}}}" if item.get("relation") else ""
-                        out_lines.append(f"  - [{item['kind']}]{rel} {item['target_raw']} -> {tgt} ({item['status']})")
+                        out_lines.append(f"  - [{item['kind']}]{rel} {item['target_raw']} -> {tgt} ({item['status']}){mark}")
                     out_lines.append("Backlinks:")
                     for item in result["backlinks"]:
                         rel = f", {item['relation']}" if item.get("relation") else ""
-                        out_lines.append(f"  - {item['src_rel']} ({item['kind']}{rel})")
+                        mark = f" {item['trust']}" if item.get("trust") else ""
+                        out_lines.append(f"  - {item['src_rel']} ({item['kind']}{rel}){mark}")
                     print("\n".join(out_lines))
                     return 0
             elif args.command == "search":

@@ -10,7 +10,7 @@ import hashlib
 import re
 from pathlib import Path
 
-from .frontmatter import decode_note_bytes, parse_note
+from .frontmatter import decode_note_bytes, is_untrusted, parse_note
 from .paths import is_safe_vault_file
 from .search_text import meaningful_tokens, normalize_turkish, token_matches
 
@@ -379,7 +379,7 @@ def _rules_in(vault: str | Path, rel: str) -> list[str]:
         fm, body = parse_note(decode_note_bytes(raw))
         if str(fm.get("visibility") or "public").strip().lower() == "private":
             return []
-        if str(fm.get("validity") or "valid").strip().lower() == "rejected":
+        if str(fm.get("validity") or "valid").strip().lower() == "rejected" or is_untrusted(rel, fm):
             return []
     except Exception:
         return []
