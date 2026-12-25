@@ -418,3 +418,20 @@ def test_doctor_names_the_client_and_project_that_miss_rules(tmp_path, monkeypat
     monkeypatch.setattr(hooks, "HIDDEN_RULES", "yok/\0")  # a failing write must not cost the session its context
     _put(vault, "Companion/Kurallar.md", "\n".join(GENERAL * 9))
     assert "## Genel Kurallar" in _start(vault, proj, "codex")
+
+
+@pytest.mark.parametrize(
+    "box",
+    [
+        "> [!danger] Bunları asla yapma\n" + "".join(f"> - Yedek {n} temizle\n" for n in range(4)),
+        "Bunları asla yapma\n" + "".join(f"• Yedek {n} temizle\n" for n in range(4)),
+    ],
+)
+def test_a_callout_or_dot_list_keeps_its_first_line(box):
+    note = "".join(f"- Kural {k} geçerli.\n" for k in range(40)) + "\n" + box + "\n## Yazım\n\n" + "".join(f"- Yaz {k} kısa.\n" for k in range(30))
+    seen = 0
+    for limit in range(300, len(note), 10):
+        text = _rules(note, limit)
+        assert "Yedek" not in text or "Bunları asla yapma" in text, limit
+        seen += "Yedek" in text
+    assert seen

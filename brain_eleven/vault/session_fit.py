@@ -22,7 +22,7 @@ _INTRO = 9
 _RULES_FLOOR = 300  # (tahmin) kept free for each rules section: the count line and about one rule
 _TOPIC_PART_CHARS = 160
 
-_BULLET = r"(?:[-*+]|\d+[.)])[ \t]+"
+_BULLET = r"(?:[-*+•]|\d+[.)])[ \t]+"
 _BULLET_RE = re.compile(rf"([ \t]*){_BULLET}")
 _HEAD_RE = re.compile(r"(#{1,6})[ \t]+\S")
 _RULER_RE = re.compile(r"[ \t]*([-*_])(?:[ \t]*\1){2,}[ \t]*$")
@@ -105,7 +105,7 @@ def _leads(item: str) -> bool:
 
 def _sentences(para: list[str], whole: bool) -> list[str]:
     """Rules of a paragraph: its sentences by line; its lines when none ends like a sentence; all of it when in doubt."""
-    if whole or any(map(_is_label, para)):
+    if whole or any(ln.lstrip()[0] == ">" or _is_label(ln) for ln in para):  # ">": a callout box, title and all
         return ["\n".join(para)]
     ended = any(map(_ENDED_RE.search, para))
     out: list[str] = []
