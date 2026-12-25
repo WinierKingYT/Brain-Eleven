@@ -415,9 +415,12 @@ def _process_intent_under_lock(vault_root: Path, intent_path: Path) -> tuple[int
                 intent_path.unlink(missing_ok=True)
                 return 1, 0
             except (OSError, NoteConflictError):
-                temp_path.unlink(missing_ok=True)
-                intent_path.unlink(missing_ok=True)
-                return 0, 1
+                pass
+        if expected_sha and not target_path.exists():
+            # The note was removed after the crash: it is not brought back, but its newest text stays in the history.
+            from .history import save_version
+
+            save_version(vault_root, clean_rel, temp_bytes, "edit")
         temp_path.unlink(missing_ok=True)
         intent_path.unlink(missing_ok=True)
         return 0, 1
@@ -800,7 +803,7 @@ def note_edit(
         elif content is not None:
             updated_text = _normalize_text(content)
             if eff_updates is not None:
-                if not split_note(updated_text)[0] and orig_head:
+                if not parse_note(updated_text)[0] and orig_head:
                     updated_text = f"{orig_head}\n{updated_text}"
             elif not is_tag_dict:
                 fm, _ = parse_note(updated_text)

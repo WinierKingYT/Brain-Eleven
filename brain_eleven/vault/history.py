@@ -300,10 +300,7 @@ def note_delete(vault: str | Path, rel_path: str | Path, *, expected_hash: str, 
             raise VaultSafetyError("Note holds a secret, so no copy can be kept; remove the secret first, then delete")
         try:
             _unlink_with_retry(target_path, lambda: check_unchanged(target_path, actual, clean_rel))
-        except NoteConflictError:
-            (_history_dir(vault_root, clean_rel) / f"{version}.md").unlink(missing_ok=True)
-            raise
-        except OSError:
+        except (NoteConflictError, OSError):
             # Still there: nothing was deleted, so drop the "delete" copy. Gone (removed by Obsidian or
             # a sync tool meanwhile): this copy may be the only one left, so keep it.
             if target_path.exists():
