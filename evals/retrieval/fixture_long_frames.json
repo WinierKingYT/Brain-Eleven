@@ -7,6 +7,8 @@
     {"id": "f3", "split": "dev", "head": "Şimdi şöyle yapalım, aklıma takılan bir nokta var, belki daha önce de sormuşumdur kusura bakma.", "tail": "Bilgisayar başında olmayacağım, o yüzden sen bitirince bana yaz."},
     {"id": "f4", "split": "holdout", "head": "Merhaba, kahvemi alıp geldim, hadi başlayalım çünkü öğleden sonra dışarı çıkmam gerekiyor.", "tail": "Uzatmadan anlat, anlamadığım yer olursa tekrar sorarım."},
     {"id": "f5", "split": "holdout", "head": "Arkadaşımla konuşurken konu buraya geldi, ben de net bir cevap veremedim açıkçası.", "tail": "Bir de sence doğru yolda mıyız, fikrini açıkça söyle lütfen."},
-    {"id": "f6", "split": "holdout", "head": "Geçen seferki gibi uzun sürmesin diye baştan söylüyorum, tek bir şey merak ediyorum.", "tail": "Cevabını yazdıktan sonra kaldığımız işe devam ederiz, acelesi yok."}
+    {"id": "f6", "split": "holdout", "head": "Geçen seferki gibi uzun sürmesin diye baştan söylüyorum, tek bir şey merak ediyorum.", "tail": "Cevabını yazdıktan sonra kaldığımız işe devam ederiz, acelesi yok."},
+    {"id": "f7", "split": "dev", "head": "bugün biraz yoğunum, elimdeki işi bitireyim derken aklıma geldi,", "tail": "bu arada kısaca yaz, kaynağı da göster"},
+    {"id": "f8", "split": "holdout", "head": "yoldayım şu an, telefondan yazıyorum kusura bakma,", "tail": "bir de akşam misafir var, hızlı olursa sevinirim"}
   ]
 }
