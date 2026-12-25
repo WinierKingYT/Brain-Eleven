@@ -1823,8 +1823,11 @@ def _excerpt_pieces(lines: list[str], max_chars: int) -> list[tuple[int, str]]:
             last = lines[idx]
             line += " " + last
             idx += 1
-        if line:
-            pieces.extend((start, part) for part in ([line] if _WHOLE_LINE.match(line) else _SENTENCE_BREAK.split(line)))
+        parts = [line] if _WHOLE_LINE.match(line) else _SENTENCE_BREAK.split(line)
+        if idx - start > 1 and max(map(len, parts)) > max_chars:  # a log, not a sentence: one record per line
+            pieces.extend((n, lines[n]) for n in range(start, idx))
+        elif line:
+            pieces.extend((start, part) for part in parts)
     return pieces
 
 

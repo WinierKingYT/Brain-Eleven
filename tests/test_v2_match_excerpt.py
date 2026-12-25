@@ -90,3 +90,17 @@ def test_address_and_company_abbreviations_do_not_end_a_sentence():
     sentence = "Zıpkın Lale Mah. Gül Cad. Ada Apt. Deniz Ltd. Şti. Gen. Kaya ve Alb. Er adına kayıtlı."
     out = build_match_excerpt(f"# Not\n\n{_pad(6)} {sentence} {_pad(6)}", ["zipkin"], max_chars=len(sentence) + 15)
     assert sentence in out
+
+
+def test_long_log_without_punctuation_keeps_its_records_apart():
+    records = [f"2026-12-{i:02d} kayıt{i:02d} olta denemesi yapıldı ve sonuç deftere işlendi numara {i * 7}" for i in range(1, 29)]
+    records[3] += " zıpkın"
+    records[22] += " makara"
+    out = build_match_excerpt("# Not\n\n" + "\n".join(records), ["zipkin", "makara"], max_chars=400)
+    assert records[3] in out and records[22] in out
+
+
+def test_long_hand_wrapped_paragraph_still_splits_at_sentences():
+    line = "biter. Bu sıradan cümle bir satırda başlar ve sonraki satırda"
+    body = "# Not\n\n" + "\n".join([line] * 8) + "\nbiter. Zıpkının ucu her denemeden sonra tatlı\nsuyla yıkanır. " + "\n".join([line] * 8) + "\nbiter."
+    assert "Zıpkının ucu her denemeden sonra tatlı suyla yıkanır." in build_match_excerpt(body, ["zipkinin"], max_chars=300)
