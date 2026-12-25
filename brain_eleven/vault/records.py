@@ -952,7 +952,7 @@ def stale_notes(
             items.append(
                 {
                     "rel_path": f.relative_to(vault_root).as_posix(),
-                    "title": label_untrusted(str(fm.get("title") or f.stem), f.relative_to(vault_root).as_posix(), fm),
+                    "title": str(fm.get("title") or f.stem),
                     "review_at": due.isoformat(),
                     "source": str(fm.get("source") or ""),
                     "date": str(fm.get("date") or ""),

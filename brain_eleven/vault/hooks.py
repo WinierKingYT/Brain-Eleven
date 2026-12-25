@@ -188,12 +188,8 @@ def _context_budget(client: str, max_chars: int) -> tuple[int, Callable[[str], i
     return max_chars, len
 
 
-# An inbox file name holds words of the captured text; a trusted note linking to it may not carry them into a hook.
-_INBOX_LINK = re.compile(r"\[\[Gelen/[^\]\n]+", re.IGNORECASE)
-
-
 def _cap_for_client(text: str, client: str, max_chars: int) -> str:
-    text = _fit_text(_INBOX_LINK.sub("[[Gelen/…", text), max_chars)
+    text = _fit_text(text, max_chars)
     if client == "codex":
         text = _fit_measured(text, CODEX_MAX_CONTEXT_BYTES, _utf8_len)
     return text
@@ -2010,7 +2006,7 @@ def handle_skill_opened(vault: str | Path, event: str, payload: dict[str, Any]) 
 
     if not matches:
         return {}
-    text = _cap_for_client(f"## Skill Notu ({short_skill})\n" + "\n\n".join(matches), "claude", MAX_SKILL_CHARS)
+    text = _fit_text(f"## Skill Notu ({short_skill})\n" + "\n\n".join(matches), MAX_SKILL_CHARS)
     return {"hookSpecificOutput": {"hookEventName": event, "additionalContext": text}}
 
 

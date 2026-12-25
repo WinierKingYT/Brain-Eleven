@@ -27,6 +27,7 @@ from .frontmatter import (
     SOZ_DECISION,
     UNTRUSTED_LABEL,
     decode_note_bytes,
+    escape_headings,
     extract_links,
     extract_title,
     first_meaningful_sentence,
@@ -902,21 +903,30 @@ def _score_candidates_from_terms(
 
 
 def term_spread(vault: str | Path, terms: list[str]) -> dict[str, tuple[int, float]]:
-    """For each term: how many indexed notes hold a word the search would match, and which share of all notes that is."""
+    """For each term: how many trusted notes hold a word the search would match, and which share of them that is."""
     db_path = index_db_path(validate_vault_root(vault))
     if not terms or not db_path.is_file():
         return {}
     with closing(_connect(db_path)) as conn:
-        total = int(conn.execute("SELECT COUNT(*) FROM notes").fetchone()[0] or 0)
+        # Captured text is never given by the hook, so many captures on a subject may not make its words look common.
+        outside = {
+            row["rel_path"]
+            for row in conn.execute(
+                "SELECT rel_path, frontmatter_json FROM notes WHERE rel_path LIKE 'gelen/%' OR instr(frontmatter_json, '\"trust\"')"
+            )
+            if row_is_untrusted(row)
+        }
+        total = int(conn.execute("SELECT COUNT(*) FROM notes").fetchone()[0] or 0) - len(outside)
         out: dict[str, tuple[int, float]] = {}
         for term in dict.fromkeys(terms) if total else ():
             stem = term[:3]
             near = conn.execute("SELECT DISTINCT term FROM note_terms WHERE term >= ? AND term < ?", (stem, stem + "\uffff"))
             same = json.dumps([word for (word,) in near if token_matches(term, word)])
-            count = conn.execute(
-                "SELECT COUNT(DISTINCT rel_path) FROM note_terms WHERE term IN (SELECT value FROM json_each(?))", (same,)
-            ).fetchone()[0]
-            out[term] = (int(count), count / total)
+            holders = conn.execute(
+                "SELECT DISTINCT rel_path FROM note_terms WHERE term IN (SELECT value FROM json_each(?))", (same,)
+            )
+            count = sum(rel_path not in outside for (rel_path,) in holders)
+            out[term] = (count, count / total)
     return out
 
 
@@ -2027,6 +2037,8 @@ def build_query_context(
         if contains_secret(header):
             return True
         excerpt = build_match_excerpt(body_text, q_tokens, max_chars=max_excerpt)
+        if hit_meta.get("trust"):
+            excerpt = escape_headings(excerpt)
         block = f"{header}\n{excerpt}" if excerpt else header
         separator = 2 if lines else 0
         if used_chars + separator + len(block) > max_chars:
@@ -2127,6 +2139,7 @@ def build_query_context(
                         "updated_at": row["updated_at"],
                         "via_link": src_rel,
                         **({"soz": t_soz} if t_soz else {}),
+                        **({"trust": UNTRUSTED_LABEL} if row_is_untrusted(row) else {}),
                     }
                     if not _append_block(header, row["body"], hit_meta, max_excerpt=500):
                         break

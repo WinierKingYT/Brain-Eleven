@@ -247,6 +247,22 @@ def _count_without_description(db_path: Path) -> int:
         return 0
 
 
+def _untrusted_outside_inbox(db_path: Path) -> list[str]:
+    """Notes in Bilgi/ or Projeler/ that hooks skip because they carry `trust: untrusted`."""
+    import sqlite3
+    from contextlib import closing
+
+    from .index import row_is_untrusted
+
+    try:
+        with closing(sqlite3.connect(str(db_path))) as conn:
+            conn.row_factory = sqlite3.Row
+            rows = conn.execute("SELECT rel_path, frontmatter_json FROM notes ORDER BY rel_path")
+            return [r["rel_path"] for r in rows if r["rel_path"].startswith(("Bilgi/", "Projeler/")) and row_is_untrusted(r)]
+    except sqlite3.Error:
+        return []
+
+
 def _data_sufficiency_safe(vault_root: Path, index_ok: bool) -> dict[str, Any]:
     """B35: real-data gate for re-measuring search; informational, never changes READY."""
     if not index_ok:
@@ -538,6 +554,12 @@ def doctor(
         advice.append(
             f"{item['new']}, Eleven'ın kararı olan {item['decision']} notunun yerine geçemez; ikisi de aramada. "
             "Yeni kararı Eleven verdiyse yeni nota `soz: eleven-karar` yaz, vermediyse `yerine` alanını sil."
+        )
+    hidden = _untrusted_outside_inbox(db_path) if index_ok else []
+    if hidden:
+        advice.append(
+            f"{len(hidden)} not `trust: untrusted` taşıdığı için hook'larda verilmiyor: {', '.join(hidden[:3])}. "
+            "İşlenmiş notsa `trust` alanını sil."
         )
     if soz_counts["invalid"]:
         advice.append(

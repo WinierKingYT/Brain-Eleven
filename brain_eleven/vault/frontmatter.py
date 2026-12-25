@@ -426,12 +426,19 @@ UNTRUSTED_LABEL = "(dış kaynak, doğrulanmadı)"
 
 
 def is_untrusted(rel_path: str, frontmatter: Any) -> bool:
-    """True for captured outside text: `trust: untrusted`, or an inbox note that does not have the field."""
+    """True for captured outside text: `trust: untrusted`, or an inbox note without exactly `trust: trusted`."""
     folded = str(rel_path).replace("\\", "/").casefold()
     if folded.startswith("gelen/ekler/"):  # a copied file: its frontmatter is outside text too
         return True
-    trust = str((frontmatter.get("trust") if isinstance(frontmatter, dict) else None) or "").strip().lower()
-    return trust == "untrusted" or (not trust and folded.startswith("gelen/"))
+    trust = frontmatter.get("trust") if isinstance(frontmatter, dict) else None
+    if folded.startswith("gelen/"):
+        return trust != "trusted"
+    return "untrusted" in (str(v).strip().lower() for v in (trust if isinstance(trust, list) else [trust]))
+
+
+def escape_headings(text: str) -> str:
+    """Outside text for agent output: a line starting with ``#`` must not look like the heading of another note."""
+    return re.sub(r"^(\s*)#", r"\1\\#", text, flags=re.MULTILINE)
 
 
 def label_untrusted(text: str, rel_path: str, frontmatter: Any) -> str:

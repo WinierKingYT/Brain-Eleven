@@ -12,7 +12,7 @@ from typing import Any
 from brain_eleven.runtime.secret_check import contains_secret
 from brain_eleven.runtime.token_estimate import ConservativeTokenEstimator
 
-from .frontmatter import extract_links, first_meaningful_sentence, note_description, soz_suffix
+from .frontmatter import escape_headings, extract_links, first_meaningful_sentence, note_description, soz_suffix
 from .index import (
     _connect,
     _ensure_schema,
@@ -467,6 +467,8 @@ def build_context_pack(
                 raw_excerpt = "\n".join(safe_lines[:8])
             if not raw_excerpt:
                 continue
+            if row_is_untrusted(row):
+                raw_excerpt = escape_headings(raw_excerpt)
 
             link_target = re.sub(r"\.md$", "", rel_path, flags=re.IGNORECASE)
             soz = "" if row_is_untrusted(row) else _row_soz(row["frontmatter_json"])
