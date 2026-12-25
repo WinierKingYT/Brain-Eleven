@@ -619,6 +619,7 @@ def doctor(
         "standard_usage": _standard_usage_safe(vault_root),
         "data_sufficiency": _data_sufficiency_safe(vault_root, index_ok),
         "backup": _backup_lines_safe(vault_root),
+        "hidden_rules": _read_json_safe(state_dir / "hidden-rules.json", {}),
     }
     if maps_regenerated is not None:
         result["maps_regenerated"] = maps_regenerated
@@ -632,6 +633,19 @@ _SUMMARY_MAX_STEPS = 5
 
 def _quote(path: str) -> str:
     return f'"{path}"'
+
+
+def _hidden_rule_lines(data: Any) -> list[str]:
+    """One line per client whose last session start left out rules."""
+    from .session_fit import with_suffix
+
+    where = {"claude": "Claude'da", "codex": "Codex'te", "antigravity": "Antigravity'de"}
+    lines = []
+    for client, last in data.items() if isinstance(data, dict) else ():
+        project, n = last if isinstance(last, list) and len(last) == 2 else ("", 0)
+        if isinstance(n, int) and n > 0:
+            lines.append(f"{where.get(client, client)} kuralların {with_suffix(n)} oturum başında görünmüyor ({project or 'projesiz'})")
+    return lines
 
 
 def format_doctor_summary(result: dict[str, Any]) -> str:
@@ -713,6 +727,8 @@ def format_doctor_summary(result: dict[str, Any]) -> str:
     lines.append(f"Vektör arama: {vec}")
     if data.get("line"):
         lines.append(f"Ölçüm verisi: {data['line']}")
+
+    lines.extend(_hidden_rule_lines(result.get("hidden_rules")))
 
     for card in result.get("root_cards") or []:
         lines.append(

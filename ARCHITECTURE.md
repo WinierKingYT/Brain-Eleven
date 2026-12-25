@@ -21,6 +21,7 @@ brain_eleven/vault/          (Pure stdlib core)
   ├── compact.py             Verbatim Companion/ archival into Arşiv/<Dosya>-YYYY-MM.md
   ├── standards.py           Stage 8 reusable standards under Bilgi/Standartlar/<slug>/
   ├── hooks.py               Fail-open budgeted context delivery & session deduplication
+  ├── session_fit.py         Fits SessionStart sections into the budget; counts every rule or topic left out
   └── doctor.py              Layout, SQLite sync, wikilink/draft/topic quality, hook & skill checks
         │
         ├──► Markdown Vault  (Single source of truth; zero hidden index/lock/json files inside)
