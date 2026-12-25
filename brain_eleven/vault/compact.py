@@ -38,13 +38,14 @@ _FENCE_OPEN_RE = re.compile(r"^\s*(`{3,}|~{3,})(.*)$")  # indented too: a fence 
 STALE_TOPIC_DAYS = 14
 _DAY = r"20\d{2}-\d{2}-\d{2}"
 _DAY_RE = re.compile(rf"\b{_DAY}\b")
-_HEADING_RE = re.compile(r"^(#{1,6})(?:[ \t]+(.*))?$")
+_HEADING_RE = re.compile(r"^ {0,3}(#{1,6})(?:[ \t]+(.*))?$")
 _LIST = r"(?:[-*+]|\d+[.)])\s+"
 _LIST_RE = re.compile(rf"^\s*{_LIST}")
 _TICKED_RE = re.compile(rf"^\s*{_LIST}\[[xX]\](?:\s|$)")
 _OPEN_BOX_RE = re.compile(rf"\[\s*\]|^[\s>]*{_LIST}\[[^xX]\]")
 _LABEL_RE = re.compile(rf"^(\s*)({_LIST}(?:\[.\]\s+)?)?\*\*([^*:]+?)\s*(?::\s*\*\*|\*\*\s*:)\s*(.*)$")
-# Both read text folded by normalize_turkish.
+# These three read text folded by normalize_turkish.
+_CLOSED_HEADING_RE = re.compile(r" {0,3}##\s+kapananlar[\s:#]*")
 _STATUS_RE = re.compile(r"\bdurumu?\s*\**\s*:")
 _CLOSED_RE = re.compile(rf"^\s*(?:- )?\*\*durum(?::\*\*|\*\*:)\s*(?:kapandi|bitti|iptal)\.?(?:\s*\(?{_DAY}\)?)?\.?\s*$")
 _SOZ_LINE_RE = re.compile(r"^(\s*)(?:[-*+]\s+)?(?:\*\*)?s[oö]z(?:\*\*)?\s*:\s*(?:\*\*)?\s*(.+?)\s*$", re.IGNORECASE)
@@ -178,13 +179,24 @@ def _is_closed(lines: list[str], hidden: list[bool], is_section: bool) -> bool:
         return False
     if not is_section:
         return bool(_TICKED_RE.match(lines[0]))
-    if re.fullmatch(r"##\s+kapananlar[\s:#]*", folded[0]):
+    if _CLOSED_HEADING_RE.fullmatch(folded[0]):
         return any(ln.strip() for ln in lines[1:])
     if len(statuses) != 1:
         return False
     at = statuses[0]
     nested = any(_HEADING_RE.match(ln) or (ln[:1].isspace() and _LIST_RE.match(ln)) for ln in lines[1:at])
     return not (hidden[at] or lines[at][:1].isspace() or nested or lines[at - 1].lstrip().startswith(">"))
+
+
+def _subtopics(lines: list[str], hidden: list[bool], a: int, b: int, is_section: bool) -> list[tuple[int, int, bool]]:
+    """An umbrella ``## `` section without a status of its own is split into its ``### `` topics."""
+    level = _HEADING_RE.match(lines[a])
+    kids = [k for k in range(a + 1, b) if not hidden[k] and (m := _HEADING_RE.match(lines[k])) and len(m.group(1)) == 3]
+    folded = [normalize_turkish(ln) for ln in lines[a : kids[0]]] if is_section and level and len(level.group(1)) == 2 and kids else []
+    if not folded or _CLOSED_HEADING_RE.fullmatch(folded[0]) or any(map(_STATUS_RE.search, folded)):
+        return [(a, b, is_section)]
+    own = [(a, kids[0], True)] if any(ln.strip() for ln in folded[1:]) else []
+    return own + [(k, end, True) for k, end in zip(kids, [*kids[1:], b])]
 
 
 def _units(body: str) -> list[_Unit]:
@@ -209,9 +221,9 @@ def _units(body: str) -> list[_Unit]:
             if in_item:
                 found.append((k, k + 1, False))
     units = []
-    for a, b, is_section in found:
+    for a, b, is_section in [part for unit in found for part in _subtopics(lines, hidden, *unit)]:
         # An unindented line right under a list item may still belong to it.
-        glued = not is_section and b < len(lines) and lines[b].strip() and not re.match(rf"#|{_LIST}", lines[b])
+        glued = not is_section and b < len(lines) and lines[b].strip() and not re.match(rf" {{0,3}}#|{_LIST}", lines[b])
         closed = not glued and _is_closed(lines[a:b], hidden[a:b], is_section)
         units.append(_Unit(a, b, "\n".join(lines[a:b]).strip("\n"), is_section, closed))
     return units
@@ -224,7 +236,7 @@ def has_closed_topic(body: str) -> bool:
 def open_topic_counts(body: str, file_day: date) -> tuple[int, int]:
     """``(open topics, those not updated for STALE_TOPIC_DAYS)``; a topic without a date counts from *file_day*.
 
-    An open section counts once, or once per unticked box or subsection in it.
+    An open section counts once, or once per unticked box in it.
     """
     today = date.today().isoformat()
     limit = (date.today() - timedelta(days=STALE_TOPIC_DAYS)).isoformat()
@@ -236,8 +248,7 @@ def open_topic_counts(body: str, file_day: date) -> tuple[int, int]:
     for unit in _units(body):
         if unit.closed:
             continue
-        lines = unit.text.splitlines()
-        points = [ln for ln in lines if _OPEN_BOX_RE.search(ln)] or [ln for ln in lines[1:] if ln.startswith("###")]
+        points = [ln for ln in unit.text.splitlines() if _OPEN_BOX_RE.search(ln)]
         for point in (points if unit.is_section and points else [unit.text]):
             count += 1
             stale += (last_day(point) or last_day(unit.text) or file_day.isoformat()) <= limit
@@ -375,7 +386,7 @@ def _append_note(
 def _in_archive(body: str, chunk: str) -> bool:
     """Whether *body* already holds exactly *chunk* as a whole section."""
     rests = f"\n{_norm_section(body)}\n".split(f"\n{_norm_section(chunk)}\n")[1:]
-    return any(not rest.strip() or rest.lstrip("\n").startswith("#") for rest in rests)
+    return any(not rest.strip() or re.match(r"\n* {0,3}#", rest) for rest in rests)
 
 
 def _archive(vault_root: Path, archive_rel: str, source_rel: str, ym: str, chunks: list[str], *, private: bool) -> str:
@@ -439,7 +450,7 @@ def _carry_lines(
         for label, rows in found.items():
             rows.extend((entry, soz, where) for entry in _labelled(card, label))
 
-    def render(rows: list[tuple[list[str], str, str]], mark: str, known: str, fm: dict[str, Any]) -> str:
+    def render(rows: list[tuple[list[str], str, str]], mark: str, known: str, fm: dict[str, Any], done: str = "") -> str:
         def key(entry: list[str]) -> str:
             return "\n" + "\n".join(_line_keys("\n".join(entry))) + "\n"
 
@@ -449,7 +460,10 @@ def _carry_lines(
             label = soz_section_line(note_soz(fm), soz).removeprefix("- ")
             line = f"{text} · {label}" if label else text
             # A decision with another owner is a new line; an open point is the same one whoever said it.
-            if key([line, *under]) in have or (mark != "- " and key([text, *under]) in have):
+            # Recurring work comes back: a finished line counts only when it was copied from this very card.
+            if key([line, *under]) in have or (mark != "- " and key([text, *under]) in have) or any(
+                where in ln and _line_key(ln) in (line, text) for ln in done.splitlines()
+            ):
                 continue
             have += key([line, *under])
             out += [mark + line + where, *under]
@@ -462,9 +476,12 @@ def _carry_lines(
     if found["acik"]:
         rel = f"{folder}/Threads.md"
         closed = "\n".join(u.text for _, target, _, units in _threads_archives(vault_root) if target == rel for u in units if u.closed)
-        _append_to_threads(
-            vault_root, rel, lambda body, cur: render(found["acik"], "- [ ] ", f"{body}\n{closed}", cur), private=private
-        )
+
+        def build(body: str, cur: dict[str, Any]) -> str:
+            still_open = [ln for u in _units(body) if not u.closed for ln in u.text.splitlines() if not _TICKED_RE.match(ln)]
+            return render(found["acik"], "- [ ] ", "\n".join(still_open), cur, f"{body}\n{closed}")
+
+        _append_to_threads(vault_root, rel, build, private=private)
 
 
 def discover_compact_targets(vault_root: Path, project: str | None = None) -> list[tuple[str, str]]:
@@ -653,7 +670,7 @@ def recover_threads(vault: str | Path, *, apply: bool = False) -> dict[str, Any]
     archives = _threads_archives(vault_root)
     found: dict[tuple[str, bool], list[tuple[str, str]]] = {}
     for rel, target, private, units in archives:
-        rows = [(u.text, rel) for u in units if not u.closed and _line_keys(u.text)]
+        rows = [(u.text.lstrip(), rel) for u in units if not u.closed and _line_keys(u.text)]
         if target and rows:
             found.setdefault((target, private), []).extend(rows)
 
