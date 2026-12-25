@@ -31,7 +31,8 @@ otomatik reddedilir.
    notunu yaz (`SIMILAR_EXISTS` dönerse aday notu güncelle; gerçekten farklıysa `--new` kullan):
    - kaynak bağlantısı ve tarih,
    - 3–7 maddelik öz,
-   - ilgili notlara `[[bağlantı]]`.
+   - ilgili notlara `[[bağlantı]]`,
+   - `trust` alanını kopyalama: `Gelen/` notları `untrusted` sayılır, işlenmiş not normaldir.
 5. `yakala bitti "<öğe dosya adı>" --not "Bilgi/Kavramlar/<konu>.md"` ile işaretle.
 6. Sonunda `sync` çalıştır ve kullanıcıya kısa özet ver.
 

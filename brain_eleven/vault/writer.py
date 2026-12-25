@@ -27,7 +27,7 @@ from brain_eleven.runtime.capture_safety import contains_any_secret
 from brain_eleven.runtime.path_safety import is_reparse_or_symlink, replace_with_retry
 from brain_eleven.runtime.secret_check import contains_secret
 
-from .frontmatter import SOZ_DECISION, decode_note_bytes, extract_title, note_soz, parse_note, render_note, validate_description, validate_soz, validate_trace_id
+from .frontmatter import SOZ_DECISION, UNTRUSTED_LABEL, decode_note_bytes, extract_title, is_untrusted, label_untrusted, note_soz, parse_note, render_note, validate_description, validate_soz, validate_trace_id
 from .index import _is_similarity_eligible, _norm_rel_fold, find_similar_notes, protected_decisions, update_note_in_index
 from .paths import is_safe_vault_file, resolve_vault_note, state_dir_for_vault, validate_vault_root
 
@@ -520,6 +520,7 @@ def note_read(vault: str | Path, rel_path: str | Path) -> dict[str, Any]:
         "path": clean_rel,
         "sha256": sha256_bytes(raw_bytes),
         "size": len(raw_bytes),
+        **({"trust": UNTRUSTED_LABEL} if is_untrusted(clean_rel, fm) else {}),
         "frontmatter": fm,
         "body": body,
         "content": content,
@@ -695,7 +696,7 @@ def note_create(
                     valid_trace = validate_trace_id(raw_trace)
                 except ValueError:
                     valid_trace = None
-            note_title = extract_title(clean_rel, eff_fm, eff_body)
+            note_title = label_untrusted(extract_title(clean_rel, eff_fm, eff_body), clean_rel, eff_fm)
             daily_status = log_daily_activity(
                 vault_root,
                 rel_path=clean_rel,

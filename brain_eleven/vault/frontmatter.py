@@ -422,6 +422,30 @@ def soz_suffix(soz: str) -> str:
     return f" · {SOZ_LABELS[soz]}" if soz in SOZ_LABELS else ""
 
 
+UNTRUSTED_LABEL = "(dış kaynak, doğrulanmadı)"
+
+
+def is_untrusted(rel_path: str, frontmatter: Any) -> bool:
+    """True for captured outside text: `trust: untrusted`, or an inbox note without exactly `trust: trusted`."""
+    folded = str(rel_path).replace("\\", "/").casefold()
+    if folded.startswith("gelen/ekler/"):  # a copied file: its frontmatter is outside text too
+        return True
+    trust = frontmatter.get("trust") if isinstance(frontmatter, dict) else None
+    if folded.startswith("gelen/"):
+        return trust != "trusted"
+    return "untrusted" in (str(v).strip().lower() for v in (trust if isinstance(trust, list) else [trust]))
+
+
+def escape_headings(text: str) -> str:
+    """Outside text for agent output: a line starting with ``#`` must not look like the heading of another note."""
+    return re.sub(r"^(\s*)#", r"\1\\#", text, flags=re.MULTILINE)
+
+
+def label_untrusted(text: str, rel_path: str, frontmatter: Any) -> str:
+    """*text* (a title or a summary line) with the outside-source label when the note is untrusted."""
+    return f"{' '.join(text.split())} {UNTRUSTED_LABEL}" if is_untrusted(rel_path, frontmatter) else text
+
+
 def soz_section_line(note_value: str, added: str) -> str:
     """List line for text added to a note whose own ``soz`` differs, so the note's label doesn't cover it."""
     if added == note_value:

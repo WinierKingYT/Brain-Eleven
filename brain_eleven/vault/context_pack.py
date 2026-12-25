@@ -12,7 +12,7 @@ from typing import Any
 from brain_eleven.runtime.secret_check import contains_secret
 from brain_eleven.runtime.token_estimate import ConservativeTokenEstimator
 
-from .frontmatter import extract_links, first_meaningful_sentence, note_description, note_soz, soz_suffix
+from .frontmatter import escape_headings, extract_links, first_meaningful_sentence, note_description, soz_suffix
 from .index import (
     _connect,
     _ensure_schema,
@@ -20,10 +20,13 @@ from .index import (
     _resolve_link,
     _build_target_lookup,
     _row_in_scope,
+    _row_soz,
     _safe_meta,
     _scrub_secret_lines,
+    _shown_title,
     build_match_excerpt,
     index_db_path,
+    row_is_untrusted,
     search_notes,
     sync_vault,
 )
@@ -266,7 +269,7 @@ def build_context_pack(
         if _norm_rel_fold(r["rel_path"]) in rule_priority_folds:
             continue
         fm = _parse_fm(r)
-        if fm.get("pin") is True and _row_eligible(r):
+        if fm.get("pin") is True and _row_eligible(r) and not row_is_untrusted(r):
             rules_cands.append((9.0, r))
 
     # 2. Section 'standards': matching Bilgi/Standartlar/*/Kart.md (type == 'standard')
@@ -427,7 +430,7 @@ def build_context_pack(
         for score, row in ([] if sec_name in skip else candidates_by_section[sec_name]):
             rel_path = row["rel_path"]
             sha = row["sha256"]
-            title = _safe_meta(row["title"])
+            title = _shown_title(row)
 
             if sec_name == "knowledge" and rel_path in suppressed_by_compilation:
                 continue
@@ -464,9 +467,11 @@ def build_context_pack(
                 raw_excerpt = "\n".join(safe_lines[:8])
             if not raw_excerpt:
                 continue
+            if row_is_untrusted(row):
+                raw_excerpt = escape_headings(raw_excerpt)
 
             link_target = re.sub(r"\.md$", "", rel_path, flags=re.IGNORECASE)
-            soz = note_soz(_parse_fm(row))
+            soz = "" if row_is_untrusted(row) else _row_soz(row["frontmatter_json"])
             header_prefix = f"### [[{link_target}]] ({title}){soz_suffix(soz)}\n*Kaynak: [[{link_target}]]*\n\n"
             header_tok = est.estimate(header_prefix).count
             rem_sec = sec_cap - sec_used

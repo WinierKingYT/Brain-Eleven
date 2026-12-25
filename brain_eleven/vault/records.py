@@ -21,7 +21,7 @@ import unicodedata
 from brain_eleven.runtime.capture_safety import contains_any_secret
 from brain_eleven.runtime.secret_check import contains_secret
 
-from .frontmatter import SOZ_DECISION, SOZ_LABELS, note_soz, parse_note, read_note_text, relation_links, resolve_trace_id, soz_section_line, validate_description, validate_soz
+from .frontmatter import SOZ_DECISION, SOZ_LABELS, UNTRUSTED_LABEL, is_untrusted, label_untrusted, note_soz, parse_note, read_note_text, relation_links, resolve_trace_id, soz_section_line, validate_description, validate_soz
 from .paths import get_default_vault, is_safe_vault_file, state_dir_for_vault, validate_vault_root
 from .receipt_hint import PLACEHOLDER, build_hint, looks_lasting
 from .search_text import normalize_turkish
@@ -653,7 +653,9 @@ def vault_recap(
                         "path": f"Sonuçlar/{path.name}",
                         "project": item_proj or "Genel",
                         "created_at": str(fm.get("created_at") or ""),
-                        "summary": summary_lines[0] if summary_lines else path.stem,
+                        "summary": label_untrusted(
+                            summary_lines[0] if summary_lines else path.stem, f"Sonuçlar/{path.name}", fm
+                        ),
                         "next": str(fm.get("next") or ""),
                     },
                 )
@@ -831,6 +833,7 @@ def vault_yakala(
             "source": source_label.replace("\n", " ")[:300],
             "captured_at": now_local.isoformat(timespec="seconds"),
             "status": "bekliyor",
+            "trust": "untrusted",
         }
         try:
             for counter in range(1, 50):
@@ -868,6 +871,7 @@ def vault_yakala(
                         "source": fm.get("source"),
                         "captured_at": fm.get("captured_at"),
                         "status": status,
+                        **({"trust": UNTRUSTED_LABEL} if is_untrusted(f"Gelen/{path.name}", fm) else {}),
                     }
                 )
         return {"status": "OK", "items": items, "count": len(items)}

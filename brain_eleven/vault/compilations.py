@@ -22,6 +22,7 @@ from .index import (
     _resolve_link,
     _row_in_scope,
     index_db_path,
+    row_is_untrusted,
     sync_vault,
 )
 from .paths import validate_vault_root
@@ -64,7 +65,7 @@ def _is_uncompiled_lesson(row: Any) -> bool:
     fm = _parse_fm(row)
     nt = str(row["note_type"] or "").strip().lower()
     maturity = str(fm.get("maturity") or "").strip().lower()
-    if nt != "learning" and maturity != "learning":
+    if (nt != "learning" and maturity != "learning") or row_is_untrusted(row):
         return False
     compiled_into = fm.get("compiled_into")
     if isinstance(compiled_into, list):

@@ -14,7 +14,7 @@ from pathlib import Path
 import re
 from typing import Any, Callable
 
-from .frontmatter import SOZ_LABELS, note_soz, soz_section_line
+from .frontmatter import SOZ_LABELS, is_untrusted, note_soz, soz_section_line
 from .paths import is_safe_vault_file, validate_vault_root
 from .search_text import normalize_turkish
 from .writer import (
@@ -543,7 +543,8 @@ def companion_compact(
                 break
 
             body = current["body"]
-            if len(body) <= max_chars:
+            # Outside text stays where it is: an archive or Kararlar.md would drop its label.
+            if len(body) <= max_chars or is_untrusted(rel_path, current["frontmatter"]):
                 completed = True
                 break
 
