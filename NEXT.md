@@ -20,6 +20,7 @@ geçemez (`tests/test_v2_status_file.py`): biten işin ayrıntısı PR'da ve
 
 ## Şu an (2026-12-24)
 
+- **Sürüm 2.12.5:** dışarıdan yakalanan metin hook'la verilmez, aramada etiketli görünür (gelişim paketi 5).
 - **Sürüm 2.12.4:** oturum başında kurallar ortadan kesilmez; sığmayanın sayısı ve dosyası yazılır (gelişim paketi 3).
 - **Sürüm 2.12.3:** açık konular arşivde kaybolmaz (30 konuluk kasada 20 yerine 30'u kalır); eski karttaki karar ve açık işler taşınır; `companion-compact --kurtar` eskiden gidenleri geri koyar.
 - **Sürüm 2.12.2:** alakasız mesaja gelen not 63'te 23'ten 12'ye indi (hedef 17); uzun mesajda doğru not kısa hâlinden en çok 2 puan düşük (önce 17-19).
