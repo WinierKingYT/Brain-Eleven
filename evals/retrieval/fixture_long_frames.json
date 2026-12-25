@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "rule": "Var olan sınav sorularını saran sohbet cümleleri; soru değişmez. Eşik ayarı yalnız 'dev' ile seçilir, 'holdout' yalnız son ölçüm içindir. Cümleler elle yazıldı.",
+  "frames": [
+    {"id": "f1", "split": "dev", "head": "Bugün biraz yoğunum, önce elimdeki işi bitirelim sonra diğer konuya geçeriz.", "tail": "Kısaca özetle, gerekirse kaynağı da göster."},
+    {"id": "f2", "split": "dev", "head": "Selam, dün akşam biraz baktım ama tam emin olamadım, o yüzden sana sorayım dedim.", "tail": "Bunu detaylıca konuşalım, sonra ben bunu ajanlara vereceğim, onlar da yapacak."},
+    {"id": "f3", "split": "dev", "head": "Şimdi şöyle yapalım, aklıma takılan bir nokta var, belki daha önce de sormuşumdur kusura bakma.", "tail": "Bilgisayar başında olmayacağım, o yüzden sen bitirince bana yaz."},
+    {"id": "f4", "split": "holdout", "head": "Merhaba, kahvemi alıp geldim, hadi başlayalım çünkü öğleden sonra dışarı çıkmam gerekiyor.", "tail": "Uzatmadan anlat, anlamadığım yer olursa tekrar sorarım."},
+    {"id": "f5", "split": "holdout", "head": "Arkadaşımla konuşurken konu buraya geldi, ben de net bir cevap veremedim açıkçası.", "tail": "Bir de sence doğru yolda mıyız, fikrini açıkça söyle lütfen."},
+    {"id": "f6", "split": "holdout", "head": "Geçen seferki gibi uzun sürmesin diye baştan söylüyorum, tek bir şey merak ediyorum.", "tail": "Cevabını yazdıktan sonra kaldığımız işe devam ederiz, acelesi yok."}
+  ]
+}

@@ -457,10 +457,11 @@ def main(argv: list[str] | None = None) -> int:
             "  pack    : expected_in_output, scope_leaks, tokens_mean/p95, latency_median_ms/p95_ms (no hit@1/hit@3 because pack prioritizes rules first)\n"
             "  hard    : same doors + gated=false + by_category breakdown (paraphrase, language_switch, typo_ascii, concept, update, temporal, abstain, multi_note; never gated)\n"
             "  no_answer: noise_rate (messages that got a note / all) for hook and context, with by_split and by_category (never gated)\n"
+            "  long: hook hit@3 and noise for the same questions wrapped in small talk (gated by the test suite)\n"
             "  standard: SessionStart/SubagentStart/UserPromptSubmit standard-card delivery on empty and full vault copies (content_hits, false_injections, std_chars/tokens; never gated)"
         ),
     )
-    eval_cmd.add_argument("--set", dest="case_set", choices=["fixture", "hard", "vault", "both", "standard", "no_answer"], default="fixture")
+    eval_cmd.add_argument("--set", dest="case_set", choices=["fixture", "hard", "vault", "both", "standard", "no_answer", "long"], default="fixture")
     eval_cmd.add_argument("--json", action="store_true")
     eval_cmd.add_argument("--save", action="store_true")
     eval_cmd.add_argument("--compare", default=None)

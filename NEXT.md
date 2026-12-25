@@ -20,6 +20,7 @@ geçemez (`tests/test_v2_status_file.py`): biten işin ayrıntısı PR'da ve
 
 ## Şu an (2026-12-24)
 
+- **Sürüm 2.12.2:** alakasız mesaja gelen not 63'te 23'ten 12'ye indi (hedef 17); uzun mesajda doğru not kısa hâlinden en çok 2 puan düşük (önce 17-19).
 - **Sürüm 2.12.0:** `receipt` karar ya da ders görürse hazır `learn` komutu verir; haritada karar ve dersler üstte; yedek zip içini de tarar. Bekleyen 11 oturumdan 16 geçerli not çıktı. 2.13.0 (anlamca arama) ölçüm verisini bekliyor: gerçek soru 0/20, kullanım günü en az 7 olmalı.
 - **Sürüm 2.11.0:** kurala dönüşmeyen düzeltme sonraki oturumda bir kez hatırlatılır; `rapor --ozet` tekrar eden düzeltmeyi sayar (tahmin).
 - **Sürüm 2.10.0:** günlük kasa yedeği (`yedek ac`), Antigravity bağlantısı, `receipt --client` araç etiketleri.

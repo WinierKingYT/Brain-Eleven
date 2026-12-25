@@ -899,6 +899,23 @@ def _score_candidates_from_terms(
     return summary
 
 
+def term_spread(vault: str | Path, terms: list[str]) -> dict[str, tuple[int, float]]:
+    """For each term: how many indexed notes hold a word with the same stem, and which share of all notes that is."""
+    db_path = index_db_path(validate_vault_root(vault))
+    if not terms or not db_path.is_file():
+        return {}
+    with closing(_connect(db_path)) as conn:
+        total = int(conn.execute("SELECT COUNT(*) FROM notes").fetchone()[0] or 0)
+        out: dict[str, tuple[int, float]] = {}
+        for term in dict.fromkeys(terms) if total else ():
+            stem = term[:5]
+            count = conn.execute(
+                "SELECT COUNT(DISTINCT rel_path) FROM note_terms WHERE term >= ? AND term < ?", (stem, stem + "\uffff")
+            ).fetchone()[0]
+            out[term] = (int(count), count / total)
+    return out
+
+
 def _body_lengths(conn: sqlite3.Connection, rel_paths: list[str]) -> dict[str, int]:
     out: dict[str, int] = {}
     for start in range(0, len(rel_paths), _SQL_CHUNK):
