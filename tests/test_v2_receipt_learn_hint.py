@@ -50,3 +50,17 @@ def test_command_names_the_vault_only_when_it_is_not_the_default(vault, monkeypa
     assert command[3:6] == ["--vault", vault.resolve().as_posix(), "learn"]
     monkeypatch.setenv("BRAIN_ELEVEN_DEFAULT_VAULT", str(vault))
     assert "--vault" not in write_receipt(vault, LASTING, project="B")["learn_hint"]["command"]
+
+
+def test_a_broken_default_vault_never_breaks_or_delays_the_receipt(vault, monkeypatch):
+    calls = []
+
+    def broken():
+        calls.append(1)
+        raise UnicodeDecodeError("utf-8", b"\xfe", 0, 1, "bad")
+
+    monkeypatch.setattr("brain_eleven.vault.records.get_default_vault", broken)
+    assert write_receipt(vault, "Ana sayfa tasarımı bitti", project="Oyun")["status"] == "CREATED"
+    assert not calls  # a plain receipt does not look the default vault up
+    res = write_receipt(vault, LASTING, project="Oyun")
+    assert res["status"] == "CREATED" and "learn_hint" not in res and calls
