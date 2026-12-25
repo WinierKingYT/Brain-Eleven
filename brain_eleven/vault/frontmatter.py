@@ -35,14 +35,28 @@ def decode_note_bytes(raw: bytes) -> str:
     """
     if raw[:2] in _UTF16_BOMS:
         return raw.decode("utf-16", errors="replace")
-    text = raw.decode("utf-8-sig", errors="replace")
+    try:
+        return raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        text = raw.decode("utf-8-sig", errors="replace")
     bad = text.count("\ufffd")
-    if bad and b"\0" not in raw and 2 * bad > sum(ch > "\x7f" for ch in text):
+    if b"\0" not in raw and 2 * bad > sum(ch > "\x7f" for ch in text):
         try:
             return raw.decode("cp1254")
         except UnicodeDecodeError:
             pass
     return text
+
+
+def note_readings(raw: bytes) -> list[str]:
+    """Every text a secret scan must search: a file that mixes UTF-8 and ANSI lines hides one kind in each reading."""
+    texts = [decode_note_bytes(raw)]
+    try:
+        raw.decode("utf-8")
+    except UnicodeDecodeError:
+        if raw[:2] not in _UTF16_BOMS:
+            texts += [raw.decode("utf-8", errors="replace"), raw.decode("cp1254", errors="replace")]
+    return list(dict.fromkeys(texts))
 
 
 def read_note_text(path: str | Path) -> str:
@@ -144,6 +158,19 @@ def _parse_scalar(raw: str) -> Any:
     return text
 
 
+def _flow_list(lines: list[str], idx: int, val: str) -> tuple[str, int]:
+    """*val* and the next index; a ``[`` list that ends on a later line comes back joined into one line."""
+    text = ""
+    for end in range(idx, len(lines) if val.startswith("[") else idx):
+        part = lines[end] if end > idx else val
+        if end > idx and part.strip() and not part[0].isspace() and not part.startswith("]"):
+            break
+        text = f"{text} {_strip_inline_comment(part)}".strip()
+        if text.endswith("]"):
+            return text, end + 1
+    return val, idx + 1
+
+
 def _parse_yaml_block(block: str) -> dict[str, Any]:
     data: dict[str, Any] = {}
     lines = block.split("\n")
@@ -168,13 +195,13 @@ def _parse_yaml_block(block: str) -> dict[str, Any]:
             joiner = "\n" if val_raw.startswith("|") else " "
             data[key] = joiner.join(block_lines).strip()
             continue
-        if val_raw == "":
+        if _strip_inline_comment(val_raw) == "":
             idx += 1
             list_items: list[Any] = []
             nested: dict[str, Any] = {}
             while idx < len(lines):
                 nxt = lines[idx]
-                if not nxt.strip() or nxt.strip().startswith("#"):
+                if nxt.strip() in ("", "-") or nxt.strip().startswith("#"):
                     idx += 1
                     continue
                 if re.match(r"^\s*-\s+", nxt):
@@ -196,8 +223,8 @@ def _parse_yaml_block(block: str) -> dict[str, Any]:
             else:
                 data[key] = None
             continue
+        val_raw, idx = _flow_list(lines, idx, val_raw)
         data[key] = _parse_scalar(val_raw)
-        idx += 1
     return data
 
 
@@ -302,9 +329,18 @@ class FrontmatterEditError(ValueError):
 
 
 _SIMPLE_VALUE = r"""(?:"(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|(?![-?]\s|[\[{&*!|>"'%@`#])(?:(?!:\s|\s#).)*[^\s:])"""
-_SIMPLE_ITEM = re.compile(rf"(\s*)-\s+{_SIMPLE_VALUE}\s*")
+_SIMPLE_ITEM = re.compile(rf"(\s*)-(?:\s+{_SIMPLE_VALUE})?\s*")
 _SIMPLE_FIELD = re.compile(rf"(\s+)[^\s:#\-\"'\[{{&*!][^:\n]*:\s+{_SIMPLE_VALUE}\s*")
 _BLOCK_SCALAR = re.compile(r"[|>][-+0-9]{0,2}")
+
+
+def _one_line(value: Any) -> Any:
+    """*value* as it is written: a line break in a text becomes a space."""
+    if isinstance(value, list):
+        return [_one_line(item) for item in value]
+    if isinstance(value, dict):
+        return {key: _one_line(item) for key, item in value.items()}
+    return re.sub(r"\r\n|\r|\n", " ", value) if isinstance(value, str) else value
 
 
 def _same(one: Any, other: Any) -> bool:
@@ -321,7 +357,7 @@ def _key_lines(lines: list[str], key: str) -> tuple[int, int] | None:
         return None
     if len(found) > 1:
         raise FrontmatterEditError(key, "it stands there more than once")
-    end = found[0] + 1
+    end = _flow_list(lines, found[0], _YAML_KEY.match(lines[found[0]]).group(2))[1]  # type: ignore[union-attr]
     for k in range(end, len(lines)):
         if lines[k].strip() and (lines[k][0].isspace() or lines[k].startswith("- ") or lines[k] == "-"):
             end = k + 1
@@ -337,7 +373,8 @@ def _replaced_key(old: list[str], key: str, value: Any) -> list[str]:
     under = [ln for ln in old[1:] if ln.strip()]
     if val[:1] in ("&", "*", "!", "{"):
         raise FrontmatterEditError(key, "its value uses YAML this tool cannot rewrite")
-    if under and not _BLOCK_SCALAR.fullmatch(val):
+    flow = _flow_list(old, 0, raw)[1] == len(old) and all(_strip_inline_comment(ln) == ln.strip() for ln in under)
+    if under and not flow and not _BLOCK_SCALAR.fullmatch(val):
         shapes = [[m := pattern.fullmatch(ln), m and m.group(1)] for pattern in (_SIMPLE_ITEM, _SIMPLE_FIELD) for ln in under]
         items, fields = shapes[: len(under)], shapes[len(under) :]
         if val or not any(all(m for m, _ in group) and len({indent for _, indent in group}) == 1 for group in (items, fields)):
@@ -359,7 +396,7 @@ def update_frontmatter(text: str, updates: dict[str, Any]) -> str:
     if "\r" in text.replace("\r\n", ""):
         text = clean  # lone CR: lines could not be counted
     old = parse_note(clean)[0]
-    changed = {key: value for key, value in updates.items() if key not in old or not _same(old[key], value)}
+    changed = {key: _one_line(value) for key, value in updates.items() if key not in old or not _same(old[key], value)}
     if not changed:
         return text
     first = next(iter(changed))

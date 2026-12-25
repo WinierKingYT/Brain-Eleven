@@ -89,3 +89,26 @@ def test_edit_of_an_ansi_note_keeps_turkish_letters(tmp_path):
 
 def test_damaged_utf8_is_not_read_as_ansi():
     assert decode_note_bytes("şöyle böyle ığdır".encode() + b"\xfe") == "şöyle böyle ığdır\ufffd"
+
+
+def test_real_replacement_characters_are_kept(tmp_path):
+    vault = _vault(tmp_path)
+    path = vault / "Bilgi" / "Bozuk.md"
+    path.write_text("# Kay\ufffdp harf\n\n\ufffd\ufffd\n", encoding="utf-8")
+    note_edit(vault, "Bilgi/Bozuk.md", expected_hash=note_read(vault, "Bilgi/Bozuk.md")["sha256"], append="ek")
+    assert path.read_text(encoding="utf-8") == "# Kay\ufffdp harf\n\n\ufffd\ufffd\nek\n"
+
+
+def test_secret_in_a_file_that_mixes_utf8_and_ansi_is_found(tmp_path):
+    from brain_eleven.runtime import backup
+    from brain_eleven.vault.records import vault_yakala
+
+    ansi = "ğüşıöç İĞÜŞ\n".encode("cp1254") * 5
+    secret = "şifre: " + "kedi" + "4829xyz\n"
+    vault = _vault(tmp_path)
+    for data in (ansi + secret.encode(), ("ğüşıöç\n" * 5).encode() + secret.encode("cp1254")):
+        assert backup._has_secret(data, {"n.txt"})
+        (tmp_path / "ek.txt").write_bytes(data)
+        with pytest.raises(ValueError):
+            vault_yakala(vault, "ekle", str(tmp_path / "ek.txt"))
+    assert not backup._has_secret(ansi + "ğüş düz satır\n".encode(), {"n.txt"})

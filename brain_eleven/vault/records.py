@@ -21,7 +21,7 @@ import unicodedata
 from brain_eleven.runtime.capture_safety import contains_any_secret
 from brain_eleven.runtime.secret_check import contains_secret
 
-from .frontmatter import SOZ_DECISION, SOZ_LABELS, UNTRUSTED_LABEL, decode_note_bytes, is_private, is_untrusted, label_untrusted, note_soz, parse_note, read_note_text, relation_links, resolve_trace_id, soz_section_line, validate_description, validate_soz
+from .frontmatter import SOZ_DECISION, SOZ_LABELS, UNTRUSTED_LABEL, is_private, is_untrusted, label_untrusted, note_readings, note_soz, parse_note, read_note_text, relation_links, resolve_trace_id, soz_section_line, validate_description, validate_soz
 from .paths import get_default_vault, is_safe_vault_file, state_dir_for_vault, validate_vault_root
 from .receipt_hint import PLACEHOLDER, build_hint, looks_lasting
 from .search_text import normalize_turkish
@@ -709,7 +709,7 @@ def vault_recap(
 def _decode_for_secret_scan(raw_bytes: bytes) -> str:
     if raw_bytes.startswith((b"\xff\xfe", b"\xfe\xff")) or b"\x00" in raw_bytes[:512]:
         return raw_bytes.decode("utf-16", errors="ignore")
-    return decode_note_bytes(raw_bytes)
+    return "\n".join(note_readings(raw_bytes))
 
 
 def _windows_clipboard() -> str:
