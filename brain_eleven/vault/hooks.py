@@ -51,6 +51,8 @@ HOOK_MIN_MATCHED = 2
 HOOK_GATE_LENGTH_CAP = 6
 # A word found in more than this share of all notes is proportionally weaker evidence (a share does not drift with vault size).
 HOOK_COMMON_SHARE = 0.10
+# In a small vault a few notes on one subject already pass that share, so a common word also needs this many notes.
+HOOK_COMMON_MIN_NOTES = 10
 # A top hit far ahead of the runner-up needs less coverage: a ratio within one search barely moves with vault size.
 HOOK_LEAD_RATIO = 2.0
 HOOK_LEAD_MIN_GATE_SCORE = 0.60
@@ -1511,7 +1513,7 @@ def handle_user_prompt(
         spread = term_spread(vault_root, gate_groups[0])
     except sqlite3.Error:
         spread = {}
-    weights = {t: HOOK_COMMON_SHARE / share for t, (count, share) in spread.items() if count > 2 and share > HOOK_COMMON_SHARE}
+    weights = {t: HOOK_COMMON_SHARE / share for t, (count, share) in spread.items() if count >= HOOK_COMMON_MIN_NOTES and share > HOOK_COMMON_SHARE}
     for hit in hits:
         if len(blocks) >= 3:
             break
