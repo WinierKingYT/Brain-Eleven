@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import io
+import sys
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -19,7 +22,9 @@ from brain_eleven.vault import (
 from brain_eleven.vault import embeddings as emb_mod
 from brain_eleven.vault.doctor import doctor
 from brain_eleven.vault.hooks import handle_session_start
-from brain_eleven.vault.index import sync_vault
+from brain_eleven.vault.index import search_notes, sync_vault
+
+LOAD_MODEL = emb_mod.load_model_in_background  # conftest.py replaces it in every test
 
 
 def _fake_embed(texts, model, dims, timeout):
@@ -147,12 +152,12 @@ def test_b16_spawn_uses_fixed_argv_and_detaches(tmp_path, monkeypatch):
     monkeypatch.setattr(subprocess, "Popen", _P)
     emb_mod._spawn_embed_sync_process(tmp_path)
     cmd, kw = calls[0]
-    assert cmd[1:] == ["-m", "brain_eleven", "--vault", str(tmp_path), "embed", "sync", "--batch-size", "8"]
+    assert cmd[1:] == ["-P", "-m", "brain_eleven", "--vault", str(tmp_path), "embed", "sync", "--batch-size", "8"]
     assert kw["stdout"] is subprocess.DEVNULL and kw["stdin"] is subprocess.DEVNULL
     assert kw.get("start_new_session") or kw.get("creationflags")
     assert "shell" not in kw
     # The repo root is on the child's path even when Brain-Eleven is not pip-installed.
-    assert kw["env"]["PYTHONPATH"].split(__import__("os").pathsep)[0] == str(Path(emb_mod.__file__).resolve().parents[2])
+    assert kw["env"]["PYTHONPATH"] == kw["cwd"] == str(Path(emb_mod.__file__).resolve().parents[2])
 
 
 def test_b16_doctor_names_the_one_command_when_model_missing(tmp_path, monkeypatch):
@@ -167,3 +172,60 @@ def test_b16_doctor_names_the_one_command_when_model_missing(tmp_path, monkeypat
     res = doctor(vault, home=home)
     assert res["embeddings"]["auto"]["reason"] == "ollama_unreachable"
     assert not any("ollama pull" in a for a in res["advice"])
+
+
+def test_cold_model_is_loaded_by_a_process_that_outlives_the_hook(tmp_path, monkeypatch):
+    """Ollama drops a load when its request closes: a short request that timed out must start a patient one, once."""
+    vault, _ = _setup(tmp_path, monkeypatch)
+    set_embed_fn_override(_fake_embed)
+    enable_embeddings(vault, model="fake-embed", dims=4)
+    sync_embeddings(vault)
+    set_embed_fn_override(None)
+
+    def _cold(*args, **kwargs):
+        raise emb_mod.EmbedError("timeout", "cold")
+
+    spawned: list[list[str]] = []
+    monkeypatch.setattr(emb_mod, "call_ollama_embed", _cold)
+    monkeypatch.setattr(emb_mod, "auto_vector_state", lambda *a, **k: {"active": True})
+    monkeypatch.setattr(emb_mod, "BACKGROUND_SYNC", True)
+    monkeypatch.setattr(emb_mod, "_spawn_detached", spawned.append)
+    monkeypatch.setattr(emb_mod, "load_model_in_background", LOAD_MODEL)
+    for _ in range(2):
+        search_notes(vault, "ilk notun gövdesi")
+    assert len(spawned) == 1
+    assert spawned[0][0] == "-c" and spawned[0][2] == str(vault.resolve())
+
+    # The loader itself: one patient request, and no further loader when even that one times out.
+    waits: list[float] = []
+
+    def _cold_slow(*args, **kwargs):
+        waits.append(kwargs["timeout"])
+        raise emb_mod.EmbedError("timeout", "cold")
+
+    monkeypatch.setattr(emb_mod, "call_ollama_embed", _cold_slow)
+    monkeypatch.setattr(emb_mod.socket, "create_connection", lambda *a, **k: closing(io.StringIO()))
+    for path in (tmp_path / "state").rglob(emb_mod.MODEL_LOAD_STATE_FILENAME):
+        path.unlink()
+    monkeypatch.setattr(sys, "argv", ["-c", spawned[0][2]])
+    exec(spawned[0][1], {})  # noqa: S102 - our own constant
+    assert waits == [emb_mod.EMBED_LOAD_TIMEOUT_S] and len(spawned) == 1
+    assert emb_mod.warm_embeddings(vault)["status"] == "WARMING"  # SessionStart's short request starts one
+    assert waits[-1] == emb_mod.EMBED_WARM_TIMEOUT_S and len(spawned) == 2
+
+
+def test_only_the_first_sync_request_waits_for_the_model(tmp_path, monkeypatch):
+    vault, _ = _setup(tmp_path, monkeypatch)
+    for i in range(3):
+        note_create(vault, f"Bilgi/Kavramlar/Not{i}.md", f"# Not {i}\n\ngovde {i}\n", allow_similar=True)
+    waits: list[float] = []
+
+    def _stuck(texts, model, dims, timeout):
+        waits.append(timeout)
+        raise emb_mod.EmbedError("timeout", "stuck")
+
+    enable_embeddings(vault, model="fake-embed", dims=4)
+    set_embed_fn_override(_stuck)
+    sync_embeddings(vault, batch_size=8)
+    assert waits[0] == emb_mod.EMBED_LOAD_TIMEOUT_S and len(waits) > 2
+    assert set(waits[1:]) == {emb_mod.EMBED_SYNC_TIMEOUT_S}

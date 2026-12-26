@@ -22,6 +22,7 @@ from brain_eleven.vault import (
     sync_vault,
 )
 from brain_eleven.vault import hooks
+from brain_eleven.vault.embeddings import HOOK_VECTOR_ALONE_SIM
 from brain_eleven.vault.temporal import fixed_today, parse_temporal
 
 NOTE = "Bilgi/Kavramlar/Zurafa-Bakimi.md"
@@ -205,6 +206,31 @@ def test_vector_hit_is_kept_and_default_results_unchanged(tmp_path):
     hits = {h["rel_path"]: h for h in search_notes(vault, query, mark_vector_hits=True)}
     assert hits[NOTE]["vector_hit"] is True
     assert NOTE[:-3] in _ask(vault, query, "sem")
+
+
+@pytest.mark.parametrize(
+    "prompt, similarity, given",
+    [
+        ("uzun boyunlu misafirimizin menüsü", HOOK_VECTOR_ALONE_SIM + 0.01, True),
+        ("uzun boyunlu misafirimizin menüsü", HOOK_VECTOR_ALONE_SIM - 0.01, False),
+        ("akasya misafirimizin menüsü", HOOK_VECTOR_ALONE_SIM - 0.01, False),  # one shared word of three
+        ("akasya menüsü", HOOK_VECTOR_ALONE_SIM - 0.01, True),  # one of two
+        ("akasya menüsü", 0.0, False),  # the same words without the vector (a rival note takes the clear lead)
+        ("menüleri çalıştır", HOOK_VECTOR_ALONE_SIM + 0.01, False),  # one subject word
+    ],
+)
+def test_weak_vector_hit_needs_shared_words(tmp_path, prompt, similarity, given):
+    vault = _vault(tmp_path)
+    note_create(vault, "Bilgi/Kavramlar/Akasya-Balı.md", "# Akasya Balı\n\nAkasya kovanı baharda dolar.\n", allow_similar=True)
+    note_vec, prompt_vec = [1.0, 0.0, 0.0], [similarity, (1 - similarity**2) ** 0.5, 0.0]
+    set_embed_fn_override(
+        lambda texts, model, dims, timeout: [
+            prompt_vec if t == prompt else note_vec if "zürafa" in t.lower() else [0.0, 0.0, 1.0] for t in texts
+        ]
+    )
+    enable_embeddings(vault, model="fake-embed", dims=3)
+    sync_embeddings(vault)
+    assert (NOTE[:-3] in _ask(vault, prompt, "weak")) is given
 
 
 def test_hard_set_hit_at_3():

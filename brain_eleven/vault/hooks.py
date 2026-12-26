@@ -1505,6 +1505,7 @@ def prompt_candidates(
     full = False
     used = len(PROMPT_NOTES_HEADER) + (len(std_text) + 2 if std_text else 0)
 
+    from .embeddings import HOOK_VECTOR_ALONE_SIM
     from .synonyms import expand_query_tokens
 
     weighted_m, _ = expand_query_tokens(m_tokens, vault=vault_root)
@@ -1522,6 +1523,8 @@ def prompt_candidates(
     except sqlite3.Error:
         spread = {}
     weights = {t: HOOK_COMMON_SHARE / share for t, (count, share) in spread.items() if count >= HOOK_COMMON_MIN_NOTES and share > HOOK_COMMON_SHARE}
+    # A one-subject-word command ("testleri çalıştır") is close to any note on that word.
+    vector_may_stand_alone = len(gate_groups[0]) >= HOOK_MIN_MATCHED
     for hit in hits:
         rel_path = hit["rel_path"]
         sha = hit["sha256"]
@@ -1537,17 +1540,17 @@ def prompt_candidates(
         if not excerpt:
             yield {**found, "outcome": "empty"}
             continue
-        # A hit above the vector similarity floor stands on that evidence, with or without shared words.
+        # A strong vector similarity stands on its own; a weaker one only lowers the shared-word limit, like a clear lead.
         # The gate reads the excerpt, not the whole note: a long session card holds a word of almost any prompt somewhere.
         # Each part counts alone: words gathered from separate sections are no evidence.
         gates: list[tuple[float, float]] = []
         if not (
-            hit.get("vector_hit")
+            (vector_may_stand_alone and hit.get("vector_sim", 0.0) >= HOOK_VECTOR_ALONE_SIM)
             or is_dated_evidence(hit, asked_span)
             or any(
                 passes_prompt_gate(
                     variants, hit["title"], part, rel_path,
-                    clear_lead=rel_path == lead_path, sentence=n > 0, weights=weights, score_out=gates,
+                    clear_lead=rel_path == lead_path or bool(hit.get("vector_hit")), sentence=n > 0, weights=weights, score_out=gates,
                 )
                 for n, variants in enumerate(gate_variants)
                 for part in excerpt_parts(excerpt)

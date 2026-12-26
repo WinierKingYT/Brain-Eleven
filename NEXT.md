@@ -7,9 +7,9 @@ geçemez (`tests/test_v2_status_file.py`): biten işin ayrıntısı PR'da ve
 
 ## Eleven'a kalanlar
 
+- Anlamca arama için Ollama'nın açık kalıp kalmayacağı (ekran kartında yaklaşık 0,7 GB).
 - Codex'te `/hooks` ekranında Brain hook'larını onayla (kurulu, hiç çalışmadı).
 - AI Asset Studio: kartlara `paths` ekle, `standard-rules --exclude` çalıştır (B5).
-- Anlamca arama (2.13.0): `rapor --ozet` "Ölçüm verisi" için "yeterli" deyince ve en az 7 kullanım günü olunca başlar; 25 Aralık'ta gerçek soru 22/20, gün 2. O zaman `ollama pull bge-m3` de gerekir.
 - G4/G11 sürümü (gerçek ajanla, en fazla 60 çalıştırma) AI Asset Studio G7 sonucunu bekliyor.
 - GitHub Release: depo herkese açık, yayın senin onayını bekliyor. Son etiket `v2.0.0`.
 - Birleşmiş PR dallarını silmek: "dalları sil" dersen yalnız birleşmiş dallar silinir.
@@ -17,6 +17,7 @@ geçemez (`tests/test_v2_status_file.py`): biten işin ayrıntısı PR'da ve
 
 ## Şu an (2026-12-26)
 
+- **Sürüm 2.21.0:** anlamca arama ölçüldü ve ayarlandı (2.13 işi). Kasanın kopyasında 22 gerçek soruda doğru not 7'den 16'ya çıktı; alakasız not 66'da 7'den 10'a. Saklı yarıda alakasız not hedefi (4/33) tutmadı: 6/33. Eşiği saklı yarıya bakarak yeniden ayarlama. Çalışması için Ollama açık olmalı.
 - **Sürüm 2.20.0:** kısa komutlar `/devam`, `/durum`, `/birlestir`, `/konus` (Claude Code). Codex ve Antigravity'ye kurulmaz; kurulum oralara beceri yazmıyor.
 - **2.19 modelleme dersleri (kod değişmedi, sürüm numarası artmadı):** en az iki oturumda tekrar eden 6 hata ve çözümü kasada `roblox-3b-modelleme` kartında. Temiz bağlamda tek ajan tam kartı okudu (kartın yolu ve okuma maddesi görev metnindeydi); demirci dükkânının tesliminde 6 hata yok, ara turlarda üç yakın sorunu kendisi düzeltti. Tek deneme, kartsız karşılaştırma yok: kanıt değil.
 - **Sürüm 2.18.0:** hiç kullanılmamış iki komut (`measure`, `recall-probe`) kaldırıldı. `search`, `links`, `map`, `tags`, `questions`, `task-create`, `task-update` da hiç çağrılmamış ama dış sözleşmede (`contract_baseline.json`); silmek Eleven'ın kararı.
@@ -35,7 +36,7 @@ geçemez (`tests/test_v2_status_file.py`): biten işin ayrıntısı PR'da ve
 - **Sürüm 2.12.3:** açık konular arşivde kaybolmaz (30 konuluk kasada 20 yerine 30'u kalır); eski karttaki karar ve açık işler taşınır; `companion-compact --kurtar` eskiden gidenleri geri koyar.
 - **Sürüm 2.12.2:** alakasız mesaja gelen not 63'te 23'ten 12'ye indi (hedef 17); uzun mesajda doğru not kısa hâlinden en çok 2 puan düşük (önce 17-19).
 - **Sürüm 2.12.1:** iş kaydı ipucu kalıcı bilgilerin 31/40'ını yakalar (önce 5/40), yanlış alarm 2/60 (önce 7/60); başkasının yazdığı saklı sette ölçüldü.
-- **Sürüm 2.12.0:** `receipt` karar ya da ders görürse hazır `learn` komutu verir; haritada karar ve dersler üstte; yedek zip içini de tarar. Bekleyen 11 oturumdan 16 geçerli not çıktı. 2.13.0 (anlamca arama) ölçüm verisini bekliyor: gerçek soru 0/20, kullanım günü en az 7 olmalı.
+- **Sürüm 2.12.0:** `receipt` karar ya da ders görürse hazır `learn` komutu verir; haritada karar ve dersler üstte; yedek zip içini de tarar. Bekleyen 11 oturumdan 16 geçerli not çıktı.
 - **Sürüm 2.11.0:** kurala dönüşmeyen düzeltme sonraki oturumda bir kez hatırlatılır; `rapor --ozet` tekrar eden düzeltmeyi sayar (tahmin).
 - **Sürüm 2.10.0:** günlük kasa yedeği (`yedek ac`), Antigravity bağlantısı, `receipt --client` araç etiketleri.
 - **Sürüm 2.9.1:** gereksiz not 44/63 -> 23/63; hedef 17 idi, Eleven bu hâliyle kabul etti.
@@ -46,9 +47,12 @@ geçemez (`tests/test_v2_status_file.py`): biten işin ayrıntısı PR'da ve
 
 Eleven'ın verdiği sıra (26 Aralık). Her biri ayrı PR, önce kısa plan:
 
-1. 2.21 Jane: tanım sorusu şimdilik bekler.
-
-2.13.0 (anlamca arama) bu sırayı beklemez: 7 kullanım günü dolunca başlar.
+1. Codex'i eşitle: kısa komutlar ve kartlar Codex'te de çalışsın.
+2. Tekrar yakalayıcı: Eleven aynı şeyi ikinci kez anlatınca kural önerir, kendiliğinden yazmaz.
+3. Kararlarını toplama: eski oturumlardan Eleven'ın kendi karar ve fikirleri, kaynağıyla kısa liste. O onaylamadan hiçbiri onun kararı diye işaretlenmez.
+4. Not temizliği: önce var olan `beyin-toparla`, yeni kod yalnız gerekirse. Not silinmez; Eleven'ın kararını eskitmeden önce ona sorulur.
+5. Elle değişikliği geri alma: Obsidian'da elle değişen ya da silinen not da geri alınabilsin.
+6. Jane: tanım sorusu şimdilik bekler.
 
 ## Denenip alınmayanlar
 

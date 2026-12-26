@@ -1609,6 +1609,7 @@ def search_notes(
         RRF_SCALE,
         VECTOR_TOP_K,
         load_embed_config,
+        load_model_in_background,
         rrf_fuse,
         vector_search_allowed,
     )
@@ -1669,7 +1670,7 @@ def search_notes(
     }
     allowed_meta: dict[str, tuple[sqlite3.Row, str]] = {}
     body_map: dict[str, tuple[str, str, str]] = {}
-    vector_hits: set[str] = set()
+    vector_hits: dict[str, float] = {}
 
     conn = _connect(db_path)
     try:
@@ -1825,11 +1826,13 @@ def search_notes(
                 timeout=eff_timeout,
                 min_sim=eff_min_sim,
             )
+            if vec_meta.get("vector_reason") == "timeout":
+                load_model_in_background(vault_root)
 
             if vec_meta.get("vector") == "on" and vec_ranked:
                 kw_paths = [row["rel_path"] for _, row, _, _ in kw_results]
                 vec_paths = [rp for rp, _ in vec_ranked]
-                vector_hits = set(vec_paths)
+                vector_hits = dict(vec_ranked)
                 fused_raw = rrf_fuse(kw_paths, vec_paths, k=RRF_K, scale=RRF_SCALE)
                 fused_paths = [rp for rp, _ in fused_raw[: max(limit * 2, VECTOR_TOP_K)]]
                 missing_bodies = [rp for rp in fused_paths if rp not in body_map]
@@ -1885,7 +1888,7 @@ def search_notes(
                 **({"soz": soz} if soz else {}),
                 **({"trust": UNTRUSTED_LABEL} if untrusted else {}),
                 **({"dropped": _drop_reason(row, replaced)} if only_dropped else {}),
-                **({"vector_hit": True} if mark_vector_hits and row["rel_path"] in vector_hits else {}),
+                **({"vector_hit": True, "vector_sim": vector_hits[row["rel_path"]]} if mark_vector_hits and row["rel_path"] in vector_hits else {}),
             }
         )
     return results
