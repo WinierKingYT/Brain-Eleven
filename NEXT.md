@@ -7,8 +7,6 @@ geçemez (`tests/test_v2_status_file.py`): biten işin ayrıntısı PR'da ve
 
 ## Eleven'a kalanlar
 
-- AMAC.md hâlâ "elle yapılanlar kaydedilmez" diyor; 2.24 ile değişti, cümleyi düzeltmek onun onayını ister.
-- Karar listesi kasada `Projeler/brain-eleven/Karar-Adaylari.md` içinde: 12 aday, hangileri onun kararı?
 - Anlamca arama için Ollama'nın açık kalıp kalmayacağı (ekran kartında yaklaşık 0,7 GB).
 - Codex'te `/hooks` ekranında Brain hook'larını onayla (kurulu, hiç çalışmadı).
 - AI Asset Studio: kartlara `paths` ekle, `standard-rules --exclude` çalıştır (B5).
