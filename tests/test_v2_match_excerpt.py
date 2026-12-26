@@ -130,6 +130,7 @@ SECRETS = {
     "api key": f"api_key: {MARK}abcdefghijkl",
     "pem": f"-----BEGIN RSA PRIVATE KEY-----\n{MARK}\n-----END RSA PRIVATE KEY-----",
     "pgp": f"-----BEGIN PGP PRIVATE KEY BLOCK-----\n\n{MARK}\n-----END PGP PRIVATE KEY BLOCK-----",
+    "two keys on one line": f"-----BEGIN PRIVATE KEY-----\nx\n-----END PRIVATE KEY----------BEGIN PRIVATE KEY-----\n{MARK}\n-----END PRIVATE KEY-----",
     "label above value": f"password:\n\n{MARK}Kedi1234",
     "bearer above value": f"Authorization: Bearer\n{MARK}abcdefghijklmnop",
 }
