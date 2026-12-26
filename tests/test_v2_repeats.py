@@ -97,7 +97,7 @@ def _rows(vault):
 def test_secrets_subagents_and_automatic_messages_are_not_remembered(vault):
     _ask(vault, PRAISE + " parola: CokGizli123!", "a")
     _ask(vault, PRAISE, "a", extra={"agent_id": "alt-1"})
-    _ask(vault, "[Scheduled Task] " + PRAISE, "a")
+    _ask(vault, "[Scheduled Task] " + STORY, "a")
     assert _rows(vault) == 0
 
 

@@ -17,7 +17,7 @@ geçemez (`tests/test_v2_status_file.py`): biten işin ayrıntısı PR'da ve
 
 ## Şu an (2026-12-26)
 
-- **Sürüm 2.23.0:** tekrar yakalayıcı; aynı şey başka oturumda ikinci kez anlatılınca ajan kural önerir, kendiliğinden yazmaz. Ollama açık olmalı. 598 gerçek mesajda 8 uyarı, 5'i yerinde (eşik aynı veride seçildi).
+- **Sürüm 2.23.0:** tekrar yakalayıcı; aynı şey en az bir saat sonra başka oturumda ikinci kez anlatılınca ajan kural önerir, kendiliğinden yazmaz. Ollama açık olmalı. 598 gerçek mesajda 6 uyarı, 4'ü yerinde (eşik aynı veride seçildi).
 - **Sürüm 2.22.0:** Codex'te aynı 11 beceri ve kısa komutlar (`$devam` gibi). Geçici projede gerçek Codex ile `$durum`, `$konus`, `$devam` ve kart okuma denendi; `$birlestir` denenmedi. Kartın kendiliğinden gelmesi hâlâ `/hooks` onayını bekler.
 - **Sürüm 2.21.0:** anlamca arama ölçüldü ve ayarlandı (2.13 işi). Kasanın kopyasında 22 gerçek soruda doğru not 7'den 16'ya çıktı; alakasız not 66'da 7'den 10'a. Saklı yarıda alakasız not hedefi (4/33) tutmadı: 6/33. Eşiği saklı yarıya bakarak yeniden ayarlama. Çalışması için Ollama açık olmalı.
 - **Sürüm 2.20.0:** kısa komutlar `/devam`, `/durum`, `/birlestir`, `/konus` (Claude Code).
