@@ -9,14 +9,15 @@ geçemez (`tests/test_v2_status_file.py`): biten işin ayrıntısı PR'da ve
 
 - Codex'te `/hooks` ekranında Brain hook'larını onayla (kurulu, hiç çalışmadı).
 - AI Asset Studio: kartlara `paths` ekle, `standard-rules --exclude` çalıştır (B5).
-- Anlamca arama (2.13.0): `rapor --ozet` "Ölçüm verisi" için "yeterli" deyince ve en az 7 kullanım günü olunca başlar; 25 Aralık'ta gerçek soru 0/20, gün 2. O zaman `ollama pull bge-m3` de gerekir.
+- Anlamca arama (2.13.0): `rapor --ozet` "Ölçüm verisi" için "yeterli" deyince ve en az 7 kullanım günü olunca başlar; 25 Aralık'ta gerçek soru 22/20, gün 2. O zaman `ollama pull bge-m3` de gerekir.
 - G4/G11 sürümü (gerçek ajanla, en fazla 60 çalıştırma) AI Asset Studio G7 sonucunu bekliyor.
 - GitHub Release: depo herkese açık, yayın senin onayını bekliyor. Son etiket `v2.0.0`.
 - Birleşmiş PR dallarını silmek: "dalları sil" dersen yalnız birleşmiş dallar silinir.
 - `.secrets.baseline` eski v1 dosyalarını listeliyor, hiçbir iş akışı kullanmıyor: yerelde pre-commit ile kullanmıyorsan silinebilir.
 
-## Şu an (2026-12-25)
+## Şu an (2026-12-26)
 
+- **Sürüm 2.15.0:** stil hafızası; Eleven'ın beğenisi, nedeni ve nedenin kimin sözü olduğu kartla sonraki işe gider. Temiz oturum sınavı (köy demircisi) geçti: ajan tam kartı okudu, farkı kendisi yazdı; 2.14.1 gerekmedi.
 - **Sürüm 2.14.0:** standart kartındaki teknikler ve öğrenilen farklar artık sonraki işe ulaşır (öğrenme döngüsü). Kör NPC denemesi PR'da; tek deneme, kanıt değil.
 - **Sürüm 2.12.11:** not yazarken elle yazılan satır kaybolmaz; gizlilik ve şifre süzgeci sıkılaştı (hata avı 2).
 - **Sürüm 2.12.10:** bozulan dizin kendini onarır; kurulum ve proje tanıma hataları düzeldi (hata avı 1).
@@ -38,7 +39,14 @@ geçemez (`tests/test_v2_status_file.py`): biten işin ayrıntısı PR'da ve
 
 ## Sırada
 
-- Sıradaki sürüm gerçek kullanım verisine göre seçilir (AMAC.md, "Kendi kendine gelişme").
+Eleven'ın verdiği sıra (26 Aralık). Her biri ayrı PR, önce kısa plan:
+
+1. 2.16 projeler arası ders aktarımı
+2. 2.17 yeni proje başlatma (eski karar, stil ve hatalardan başlangıç dosyası)
+3. 2.18 sadeleştirme (kullanılmayan komutlar)
+4. 2.19 Jane
+
+2.13.0 (anlamca arama) bu sırayı beklemez: 7 kullanım günü dolunca başlar.
 
 ## Denenip alınmayanlar
 

@@ -17,6 +17,11 @@ Paket kayıtlarına (PyPI vb.) yayın yapılmaz.
 
 ## [Yayınlanmadı]
 
+## [2.15.0] - 2026-12-26
+
+- **Stil hafızası:** Eleven'ın beğendiği ve beğenmediği işler karta yazılır ve benzer iş açılınca ajana gider: `standard-record <slug> --source "<iş>" --verdict begendi|begenmedi`. Aynı işe yeni söz eskisinin yerine geçer; eskisi `Denemeler.md`'de kalır.
+- Neden, kimin sözü olduğuyla yazılır (`--reason`, `--soz`). `--soz` yoksa kart "nedenini söylemedi (ajanın tahmini: …)" der. Ajana en yeni üç söz "örnek, kural değil" başlığıyla gider; ajanın tahmini kartta kalır, gitmez.
+
 ## [2.14.0] - 2026-12-25
 
 Örnekten öğrenilen teknik ve denemede bulunan fark sonraki işe ulaşır. 2.13.0 numarası anlamca aramaya ayrılı.
