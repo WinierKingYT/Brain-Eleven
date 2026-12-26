@@ -952,7 +952,8 @@ def mine_apply(
         for cand in find_similar_notes(vault_root, it["title"], it["body"], project=item_proj, limit=5):
             note = note_read(vault_root, cand["rel_path"])
             fm = note["frontmatter"]
-            if shared == (str(fm.get("scope") or "").strip().lower() == "shared" or not fm.get("project")):
+            open_to_all = not fm.get("project") and not note["path"].startswith("Projeler/")
+            if shared == (open_to_all or str(fm.get("scope") or "").strip().lower() == "shared"):
                 cur = note
                 break
         # The owner's decision goes into another decision note or its own, never into a note of someone else's.

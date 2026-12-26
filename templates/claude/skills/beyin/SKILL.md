@@ -56,8 +56,8 @@ her zaman aşağıdaki kilitli ve hash kontrollü CLI komutlarını kullan:
    - Sahip kendisi hakkında kalıcı tercih paylaştığında `Companion/Core.md`
      notunu güncelle.
 4. **Proje notları (`Projeler/<proje>/`):**
-   Yeni projede önce `project liste --ozet` ile eskilere bak, benzeyeni `--benzer` ile ver
-   (birden çok olabilir, yoksa yazma). Komut eski karar, stil ve hatalardan
+   Yeni projede eski projelere (`Projeler/` klasörleri) bak, benzeyeni `--benzer` ile ver (birden
+   çok olabilir, yoksa yazma; yanlış adda komut bilinenleri yazar). Komut eski karar, stil ve hatalardan
    `Projeler/<ad>/Başlangıç.md` yazar: işe başlamadan oku, ilgisiz satırı sil.
    Proje mimarisi ve önemli kararları `Projeler/<proje>/<konu>.md` altına yaz
    (`frontmatter`: `project: <proje>`, `type: decision`).
@@ -108,7 +108,7 @@ yaparken ekin sonuna `- Söz: ajanın çıkarımı` satırı koy (`learn` bunu k
 - Yanlış veya eskimiş bir notu `note-read` + `note-edit` ile düzelt ya da
   frontmatter'ına `"validity": "rejected"` yaz; bağlama bir daha girmez.
 - Tek projede kilitli (`scope: project`) ders her projede geçerliyse başlık ve metnini genelleştir, sonra
-  `note-edit --frontmatter '{"scope":"shared"}'`. Müşteri projesinin dersini açma.
+  `note-edit --frontmatter '{"scope":"shared"}'`. Müşteri projesinin dersini açma, metnini paylaşılan nota ekleme (`--new` ile kendi notunu aç).
 - Bağlama ve aramaya hiç girmemesi gereken özel notlara `"visibility": "private"`
   ekle.
 - Sır, parola, token, özel anahtar veya tam yerel dosya yolu asla yazma (yazıcı
