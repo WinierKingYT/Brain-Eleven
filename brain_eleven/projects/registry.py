@@ -437,10 +437,16 @@ class ProjectRegistry:
         def fold(text: str) -> str:
             return re.sub(r"[\W_]+", "", normalize_turkish(text))
 
+        projects = self.load()["projects"]
+        # The exact id or label decides first: "🚀" has no letters, "Web" may also be a client's folder name.
+        exact = normalize_turkish(clean)
+        for item in projects:
+            if item.get("project_id") == clean or normalize_turkish(str(item.get("project_label") or "")) == exact:
+                return bool(item.get("client_project", False))
         wanted = fold(clean)
-        for item in self.load()["projects"]:
+        for item in projects:
             names = {fold(str(item.get("project_label") or "")), fold(re.split(r"[\\/]", str(item.get("root") or "").rstrip("\\/"))[-1])}
-            if item.get("client_project") and (item.get("project_id") == clean or (wanted and wanted in names)):
+            if item.get("client_project") and wanted and wanted in names:
                 return True
         return False
 

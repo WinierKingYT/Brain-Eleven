@@ -128,7 +128,10 @@ def test_a_client_project_is_known_by_any_spelling_and_its_folder(tmp_path):
     (tmp_path / "oyun").mkdir()
     reg.register(str(tmp_path / "acme-web"), project_label="Müşteri İş", proactive_capture=True, client_project=True)
     reg.register(str(tmp_path / "oyun"), project_label="Oyun", proactive_capture=True)
-    for name in ("Müşteri İş", "musteri-is", "MÜŞTERİ  İŞ", "[[Müşteri İş]]", "acme_web"):
+    for folder, label, client in (("web", "Roket", True), ("benim", "Web", False), ("r", "🚀", True)):
+        (tmp_path / folder).mkdir()
+        reg.register(str(tmp_path / folder), project_label=label, proactive_capture=True, client_project=client)
+    for name in ("Müşteri İş", "musteri-is", "MÜŞTERİ  İŞ", "[[Müşteri İş]]", "acme_web", "🚀"):
         assert reg.is_client_project(name), name
-    for name in ("Oyun", "", "--", "Müşteri"):
+    for name in ("Oyun", "", "--", "Müşteri", "Web"):
         assert not reg.is_client_project(name), name

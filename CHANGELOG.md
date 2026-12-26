@@ -21,6 +21,8 @@ Paket kayıtlarına (PyPI vb.) yayın yapılmaz.
 
 - **Sadeleştirme:** hiç kullanılmamış `measure` ve `recall-probe` komutları kaldırıldı. Arama ölçümü `eval-retrieval`, haftalık durum `rapor`, tek mesajın neden not almadığı `doctor --mesaj` ile sürer.
 - `beyin` becerisi, hiç açılmamış görev komutlarını artık anlatmaz; komutların kendisi duruyor.
+- Müşteri projesinde önce birebir ad geçerlidir: yalnız simgeden oluşan etiket tanınır, müşterinin klasör adını taşıyan kendi projen müşteri sayılmaz.
+- `project add --konu` içinde şifre varsa proje kaydedilmeden reddedilir.
 
 ## [2.17.0] - 2026-12-26
 
