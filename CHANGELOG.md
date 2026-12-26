@@ -23,8 +23,9 @@ Paket kayıtlarına (PyPI vb.) yayın yapılmaz.
 
 ## [2.16.0] - 2026-12-26
 
-- **Projeler arası ders aktarımı:** oturum madenciliği her dersi kendi projesine kilitliyordu. Artık genel ders, hata ve teknik `"scope": "shared"` ile bütün projelere açılır. Karar ve soru paylaşılmaz; müşteri projesinin madenden çıkan dersi projede kalır.
-- Başka projeden gelen notun başlığında kaynağı yazar: "başka projeden: <ad>".
+- **Projeler arası ders aktarımı:** oturum madenciliği her dersi kendi projesine kilitliyordu. Artık genel ders, hata ve teknik `"scope": "shared"` ile bütün projelere açılır. Karar ve soru paylaşılmaz; müşteri projesinin dersi (`learn` ile yazılan da) projede kalır.
+- Başka projeden gelen notun başlığında "başka projeden" yazar.
+- Madenden çıkan ders, yalnız kapsamı aynı olan benzer nota ek kanıt olur; projede kalan ders paylaşılan nota yazılmaz.
 
 ## [2.15.0] - 2026-12-26
 
