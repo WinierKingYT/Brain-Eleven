@@ -32,8 +32,6 @@ brain_eleven/vault/          (Pure stdlib core)
 
 - `runtime/launcher.py`: Entry point invoked by Claude Code hooks; normalizes stdin payloads, calls `vault/hooks.py`, updates `last-hook.json`, and always exits `0` (fail-open).
 - `runtime/install.py`: Additive & reversible hook/skill installer for `~/.claude/settings.json` and `~/.claude/skills/`, tracking owned entries in `installation.json` without overwriting user edits.
-- `runtime/recall_probe.py`: Evaluates `SessionStart` (`bootstrap`) and `UserPromptSubmit` (`prompt`) recall against benchmark questions.
-- `runtime/measure.py`: Saves vault size, note counts, token estimates, and hook latency snapshots outside the vault.
 - `runtime/capture_safety.py`, `runtime/secret_check.py`: Deterministic secret/credential, transcript, and payload size guards enforced before writing notes.
 - `infrastructure/locking.py`: Cross-platform advisory file lock (`msvcrt.locking` / `fcntl.flock`).
 - `projects/registry.py`: Out-of-vault `project-registry.json` with revisioned optimistic writes.

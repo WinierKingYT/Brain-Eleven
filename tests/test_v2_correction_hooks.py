@@ -274,15 +274,10 @@ def test_ayni_anda_iki_oturum_bir_satir(env):
 
 
 def test_olcum_kaydetmez_ve_hatirlatmayi_harcamaz(env):
-    import json
-
-    from brain_eleven.runtime import recall_probe, retrieval_eval
+    from brain_eleven.runtime import retrieval_eval
 
     vault, tmp = env
     _prompt(vault, tmp)
-    q = tmp / "q.json"
-    q.write_text(json.dumps({"questions": [{"id": "1", "question": MSG, "groups": [["rapor"]]}]}), encoding="utf-8")
-    recall_probe.probe(vault, tmp / "A", questions_path=q, mode="prompt")
     retrieval_eval._run_door("hook", vault, MSG, "A", "n", 0, tmp, [])
     assert [e["shown"] for e in correction_log.read_entries(vault)] == [False]
     assert _count(_ss(tmp, "s2")) == 1

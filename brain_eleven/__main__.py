@@ -181,7 +181,7 @@ _STATUS_TR = {"active": "aktif", "archived": "arşivli"}
 
 # B50: commands that report on or set up a vault work on any path; every other command needs a real vault,
 # so a mistyped --vault fails clearly instead of returning empty results or writing into a random folder.
-_NO_VAULT_CHECK_COMMANDS = frozenset({"doctor", "install", "uninstall", "measure", "mcp-config"})
+_NO_VAULT_CHECK_COMMANDS = frozenset({"doctor", "install", "uninstall", "mcp-config"})
 
 
 def _require_vault(vault: str) -> None:
@@ -449,11 +449,6 @@ def main(argv: list[str] | None = None) -> int:
     map_cmd.add_argument("project", nargs="?", default=None)
     map_cmd.add_argument("--all", action="store_true", dest="all_projects")
 
-    probe_cmd = sub.add_parser("recall-probe", help="measure recall across SessionStart or UserPromptSubmit")
-    probe_cmd.add_argument("--project-root", default=None)
-    probe_cmd.add_argument("--questions", default=None)
-    probe_cmd.add_argument("--mode", choices=["bootstrap", "prompt"], default="bootstrap")
-
     eval_cmd = sub.add_parser(
         "eval-retrieval",
         help="measure retrieval quality across context, hook, and pack doors",
@@ -488,11 +483,6 @@ def main(argv: list[str] | None = None) -> int:
     mcpcfg_cmd.add_argument("--read-only", action="store_true")
     mcpcfg_cmd.add_argument("--allow-all-projects", action="store_true")
     mcpcfg_cmd.add_argument("--json", action="store_true")
-
-    meas_cmd = sub.add_parser("measure", help="snapshot vault size, token estimates, quality, and hook status")
-    meas_cmd.add_argument("--project-root", default=None)
-    meas_cmd.add_argument("--home", default=None)
-    meas_cmd.add_argument("--no-save", action="store_true")
 
     si_cmd = sub.add_parser("standard-init", help="create a reusable standard card under Bilgi/Standartlar/")
     si_cmd.add_argument("name")
@@ -1099,14 +1089,6 @@ def main(argv: list[str] | None = None) -> int:
                     result = generate_project_map(vault, args.project)
                 else:
                     raise ValueError("Specify <project> or --all for map")
-            elif args.command == "recall-probe":
-                from .runtime.recall_probe import probe
-
-                result = probe(vault, args.project_root, questions_path=args.questions, mode=args.mode)
-            elif args.command == "measure":
-                from .runtime.measure import measure
-
-                result = measure(vault, home=args.home, project_root=args.project_root, save=not args.no_save)
             elif args.command == "mcp":
                 from .runtime.mcp_server import BrainMcpServer
 
