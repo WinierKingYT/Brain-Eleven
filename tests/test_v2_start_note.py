@@ -74,3 +74,39 @@ def test_nothing_that_fits_writes_no_note_and_bad_input_is_refused(vault, tmp_pa
     for extra in (["--benzer", "x"], ["--konu", " "], ["--konu", "site", "--benzer", "yok böyle"], ["--konu", "site", "--benzer", "Gizli İş"]):
         code, out = _add(vault, tmp_path, capsys, "Hatalı", *extra)
         assert code == 2 and out["status"] == "FAILED"
+
+
+def test_client_notes_stay_out_however_the_name_is_written(vault, tmp_path, capsys):
+    _add(vault, tmp_path, capsys, "Müşteri İş", "--client-project")
+    for i, (folder, project) in enumerate([("x", "musteri-is"), ("x", "MÜŞTERİ  İŞ"), ("Müşteri İş", "Eski")]):
+        note_create(vault, f"Projeler/{folder}/k{i}.md", f"# Fener kararı {i}\n\nFener gizli{i} renkte olsun.\n",
+                    frontmatter={"title": f"Fener kararı {i}", "type": "decision", "project": project}, allow_similar=True)
+    _, out = _add(vault, tmp_path, capsys, "Yeni Fener", "--konu", "fener kararı musteri rengi")
+    assert out["start_note"]["status"] == "NOTHING_FOUND"
+    code, _ = _add(vault, tmp_path, capsys, "Yeni Fener", "--konu", "fener", "--benzer", "musteri-is")
+    assert code == 2
+
+
+def test_one_bad_source_and_a_changed_threads_note_do_not_lose_the_start_note(vault, tmp_path, capsys, monkeypatch):
+    from brain_eleven.vault import writer
+
+    for name, extra in (("iyi", ""), ("kotu", "description: 'fener password=Hunter2xyz9988 kullan'\n")):
+        path = vault / f"Projeler/eski/{name}.md"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f"---\ntitle: Fener {name}\ntype: decision\nproject: eski\n{extra}---\n\nFener {name} kararı.\n", encoding="utf-8")
+    real, raced = writer.note_edit, []
+
+    def racing(root, rel, **kw):
+        if rel.endswith("Threads.md") and not raced:
+            raced.append(1)
+            real(root, rel, expected_hash=note_read(root, rel)["sha256"], append="- [ ] Elle eklenen satır\n")
+        return real(root, rel, **kw)
+
+    monkeypatch.setattr(writer, "note_edit", racing)
+    long_topic = "fener <!-- " + "uzun " * 200
+    _, out = _add(vault, tmp_path, capsys, "Yeni Fener", "--konu", long_topic, "--benzer", "eski")
+    assert out["start_note"]["status"] == "CREATED" and out["start_note"]["notes"] == 1
+    body = note_read(vault, "Projeler/Yeni Fener/Başlangıç.md")["body"]
+    assert "Fener iyi kararı" in body and "kotu" not in body and "<!--" not in body and len(body) < 1200
+    threads = note_read(vault, "Projeler/Yeni Fener/Threads.md")["body"]
+    assert threads.count("Yeni Fener/Başlangıç]]") == 1 and "Elle eklenen satır" in threads

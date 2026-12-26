@@ -960,6 +960,10 @@ def main(argv: list[str] | None = None) -> int:
                     raise ValueError("project add takes one project folder")
                 if not Path(args.root).expanduser().is_dir():
                     raise ValueError(f"Project root is not a directory: {args.root}")
+                if args.konu is not None:
+                    from .vault.start_note import clean_topic
+
+                    clean_topic(args.konu)
                 if args.benzer and args.konu is None:
                     raise ValueError("--benzer needs --konu")
                 if args.label is not None and (

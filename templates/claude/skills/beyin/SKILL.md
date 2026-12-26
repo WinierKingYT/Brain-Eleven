@@ -57,8 +57,8 @@ her zaman aşağıdaki kilitli ve hash kontrollü CLI komutlarını kullan:
    - Sahip kendisi hakkında kalıcı tercih paylaştığında `Companion/Core.md`
      notunu güncelle.
 4. **Proje notları (`Projeler/<proje>/`):**
-   Yeni projede önce `project liste --ozet` ile eskilere bak, benzeyeni `--benzer` ile ver
-   (birden çok olabilir, yoksa yazma). Komut eski karar, stil ve hatalardan
+   Yeni projede eski projelere (`Projeler/` klasörleri) bak, benzeyeni `--benzer` ile ver (birden
+   çok olabilir, yoksa yazma; yanlış adda komut bilinenleri yazar). Komut eski karar, stil ve hatalardan
    `Projeler/<ad>/Başlangıç.md` yazar: işe başlamadan oku, ilgisiz satırı sil.
    Proje mimarisi ve önemli kararları `Projeler/<proje>/<konu>.md` altına yaz
    (`frontmatter`: `project: <proje>`, `type: decision`).

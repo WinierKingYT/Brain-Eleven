@@ -39,10 +39,43 @@ def _clip(text: str) -> str:
     return text if len(text) <= _LINE_CHARS else text[: _LINE_CHARS - 1].rstrip() + "…"
 
 
+def _folder(rel_path: str) -> str:
+    """``Projeler/<x>/…``: the folder owns the note whatever its ``project`` field says."""
+    parts = rel_path.split("/")
+    return parts[1] if len(parts) > 2 and _norm_rel_fold(parts[0]) == "projeler" else ""
+
+
 def _named_in(topic: str, project: str) -> bool:
     """A project whose name starts with a word of the topic (roblox: robloxdisign)."""
     name = normalize_turkish(project)
     return any(len(tok) >= 5 and any(part.startswith(tok) for part in [name, *tokenize(name)]) for tok in tokenize(topic))
+
+
+def clean_topic(topic: str) -> str:
+    """One short line; comment and link marks would hide or bend the rest of the note."""
+    text = _clip(re.sub(r"<!--|-->|%%|\[\[|\]\]", " ", topic or ""))
+    if not text:
+        raise ValueError("--konu cannot be empty")
+    return text
+
+
+def _add_reminder(root: Path, project: str) -> None:
+    from .writer import NoteConflictError, note_edit, note_read
+
+    link = f"[[Projeler/{project}/Başlangıç]]"
+    for attempt in range(5):
+        threads = note_read(root, f"Projeler/{project}/Threads.md")
+        if link in threads["body"]:
+            return
+        try:
+            note_edit(
+                root, threads["path"], expected_hash=threads["sha256"],
+                append=f"- [ ] İşe başlamadan {link} notunu oku: eski karar, stil ve hatalar. Okuyunca bu satırı kapat.\n",
+            )
+            return
+        except NoteConflictError:
+            if attempt == 4:
+                raise
 
 
 def write_start_note(vault: str | Path, project: str, topic: str, *, similar: list[str] | None = None) -> dict[str, Any]:
@@ -51,12 +84,13 @@ def write_start_note(vault: str | Path, project: str, topic: str, *, similar: li
     Notes come from a search for *topic* and from the rules, decisions and lessons of *similar* projects (named by the
     caller, or whose name is in the topic). Client projects are never a source. Nothing found: no note is written.
     """
-    from .writer import NoteExistsError, note_create, note_edit, note_read
+    from .writer import NoteExistsError, has_secret, note_create
 
-    topic = " ".join((topic or "").split())
-    if not topic:
-        raise ValueError("--konu cannot be empty")
+    topic = clean_topic(topic)
     root = validate_vault_root(vault)
+    rel = f"Projeler/{project}/Başlangıç.md"
+    if (root / rel).exists():
+        return {"status": "EXISTS", "path": rel}
     sync_vault(root)
     own = normalize_turkish(project)
     registry = ProjectRegistry(state_dir_for_vault(root) / "project-registry.json")
@@ -73,6 +107,7 @@ def write_start_note(vault: str | Path, project: str, topic: str, *, similar: li
             and not row_is_untrusted(r)
             and normalize_turkish(r["project"] or "") != own
             and not registry.is_client_project(r["project"] or "")
+            and not registry.is_client_project(_folder(r["rel_path"]))
         }
         names = {str(r[0]).strip() for r in conn.execute("SELECT DISTINCT project FROM notes") if (r[0] or "").strip()}
     known = {normalize_turkish(n): n for n in names if normalize_turkish(n) != own}
@@ -100,30 +135,40 @@ def write_start_note(vault: str | Path, project: str, topic: str, *, similar: li
             bucket.append(row)
 
     lines: list[str] = []
+    found: list[str] = []
     for kind, heading in _SECTIONS:
-        if picked[kind]:
-            lines += ["", f"## {heading}", ""]
+        section: list[str] = []
         for row in picked[kind]:
             body = "\n".join(_scrub_secret_lines(row["body"] or ""))
-            rules = [f"  {_clip(ln.strip())}" for ln in body.splitlines() if ln.startswith("- ")][:_RULE_LINES]
-            rules = rules if row["note_type"] == "rules" else []
+            rules = [f"  {_clip(ln.strip())}" for ln in body.splitlines() if ln.startswith("- ")] if row["note_type"] == "rules" else []
+            if len(rules) > _RULE_LINES:
+                rules[_RULE_LINES:] = [f"  - (+{len(rules) - _RULE_LINES} kural daha notta)"]
             text = "" if rules else note_description(_parse_fm(row)) or first_meaningful_sentence(body)
             origin = f" · {row['project']}" if row["project"] else ""
             link = re.sub(r"\.md$", "", row["rel_path"], flags=re.IGNORECASE)
-            lines.append(_clip(f"- [[{link}]]{origin}{soz_suffix(_row_soz(row['frontmatter_json']))}: {text}"))
-            lines += rules
+            if text.startswith("("):  # an empty card still holds its template line
+                text = ""
+            head = f"- [[{link}]]{origin}{soz_suffix(_row_soz(row['frontmatter_json']))}"
+            block = [_clip(f"{head}: {text}" if text else head), *rules]
             if kind == "standard":
                 taste = [_UNSAID_REASON_RE.sub("", ln) for ln in _section_lines(body, TASTE_SECTION) if ln.startswith("- ")]
-                lines += [f"  {_clip(ln)}" for ln in taste[-3:]]
+                block += [f"  {_clip(ln)}" for ln in taste[-3:]]
+            # One bad source may not stop the others: the writer would refuse the whole note.
+            block = [] if has_secret(block[0]) else [ln for ln in block if not has_secret(ln)]
+            if block:
+                found.append(row["rel_path"])
+                section += block
+        if section:
+            lines += ["", f"## {heading}", "", *section]
     if not lines:
         return {"status": "NOTHING_FOUND", "path": None}
 
-    rel = f"Projeler/{project}/Başlangıç.md"
     body = (
         f"# {project} — Başlangıç\n\n**Konu:** {topic}\n\n"
         "Eski işlerden seçildi. Örnektir, bu projenin kararı değildir: işe yarayanın notunu aç, burada geçerliyse uygula; ilgisiz satırı sil. "
         "Eleven'ın bu projedeki sözü üstündür.\n" + "\n".join(lines) + "\n"
     )
+    _add_reminder(root, project)  # before the note: a run that stops between the two is finished by the next one
     try:
         note_create(
             root, rel, body, allow_similar=True, log_daily=False,
@@ -131,9 +176,4 @@ def write_start_note(vault: str | Path, project: str, topic: str, *, similar: li
         )
     except NoteExistsError:
         return {"status": "EXISTS", "path": rel}
-    threads = note_read(root, f"Projeler/{project}/Threads.md")
-    note_edit(
-        root, threads["path"], expected_hash=threads["sha256"],
-        append=f"- [ ] İşe başlamadan [[Projeler/{project}/Başlangıç]] notunu oku: eski karar, stil ve hatalar. Okuyunca bu satırı kapat.\n",
-    )
-    return {"status": "CREATED", "path": rel, "similar_projects": sorted(related.values()), "notes": sum(map(len, picked.values()))}
+    return {"status": "CREATED", "path": rel, "similar_projects": sorted(related.values()), "notes": len(found)}
