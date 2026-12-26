@@ -59,6 +59,11 @@ SKILLS: tuple[str, ...] = (
     "beyin-maden",
     "beyin-toparla",
     "beyin-yakala",
+    # Short commands the owner types himself; hidden from the model (disable-model-invocation).
+    "birlestir",
+    "devam",
+    "durum",
+    "konus",
 )
 SKILL_TEMPLATES = Path(__file__).resolve().parents[2] / "templates" / "claude" / "skills"
 

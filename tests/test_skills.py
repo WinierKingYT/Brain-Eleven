@@ -73,3 +73,13 @@ def test_b7_skill_descriptions_short_with_trigger_in_first_sentence():
         assert len(desc) <= 250, (name, len(desc))
         first_sentence = re.split(r"(?<=[.!?])\s", desc, maxsplit=1)[0]
         assert "kullan" in first_sentence, (name, first_sentence)
+
+
+def test_short_commands_are_owner_typed_and_talk_only_ones_cannot_edit_files():
+    for name in ("devam", "durum", "birlestir", "konus"):
+        head, body = (SKILL_TEMPLATES / name / "SKILL.md").read_text(encoding="utf-8").split("\n---\n", 1)
+        assert "\ndisable-model-invocation: true" in head, name  # never fires by itself, costs no context
+        assert "$ARGUMENTS" in body, name
+        assert ("\ndisallowed-tools: Edit, Write, NotebookEdit" in head) == (name in ("durum", "konus")), name
+    devam = (SKILL_TEMPLATES / "devam" / "SKILL.md").read_text(encoding="utf-8")
+    assert all(word in devam for word in ("silme", "yayınlama", "para", "onay sayılmaz"))

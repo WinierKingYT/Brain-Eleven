@@ -17,6 +17,13 @@ Paket kayıtlarına (PyPI vb.) yayın yapılmaz.
 
 ## [Yayınlanmadı]
 
+## [2.20.0] - 2026-12-26
+
+2.19 modelleme dersleri yalnız kasaya yazıldı, kod sürümü çıkmadı.
+
+- **Kısa komutlar:** Claude Code'da `/devam`, `/durum`, `/birlestir`, `/konus`. Eleven'ın en sık yazdığı isteklerden seçildi; yalnız o yazınca çalışır.
+- `/devam` silme, yayınlama ve para harcama gibi geri alınamayan adımlarda yine sorar. `/durum` ve `/konus` sırasında dosya düzenleme araçları kapalıdır.
+
 ## [2.18.0] - 2026-12-26
 
 - **Sadeleştirme:** hiç kullanılmamış `measure` ve `recall-probe` komutları kaldırıldı. Arama ölçümü `eval-retrieval`, haftalık durum `rapor`, tek mesajın neden not almadığı `doctor --mesaj` ile sürer.
