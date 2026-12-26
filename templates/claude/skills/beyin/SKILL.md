@@ -1,6 +1,6 @@
 ---
 name: beyin
-description: "nerede kalmıştık", "bunu kaydet", "ne biliyoruz", "son işler", görevler, genel bilgi ya da devir kartı yazmak gerektiğinde kullan (Brain-Eleven v2 Obsidian kasası protokolü).
+description: "nerede kalmıştık", "bunu kaydet", "ne biliyoruz", "son işler", "yeni proje başlat", görevler, genel bilgi ya da devir kartı yazmak gerektiğinde kullan (Brain-Eleven v2 Obsidian kasası protokolü).
 ---
 
 # Beyin (v2)
@@ -25,6 +25,7 @@ her zaman aşağıdaki kilitli ve hash kontrollü CLI komutlarını kullan:
 | İş sonucu kaydı (receipt) | `receipt "<ne bitti>" --next "<sıradaki>" --source <göreli/yol> --client claude` |
 | Olgunlaşmamış öğrenim | `learn "<Başlık>" "<kısa öğrenim>" --project "<Proje>" --tag <etiket>` |
 | Görev aç / güncelle | `task-create "<Başlık>" --project "<Proje>"` / `task-update <id> --expected-revision <n> --status <durum>` |
+| Yeni proje başlat | `project add "<klasör>" --label "<ad>" --konu "<ne yapılacak>" --benzer "<eski proje>"` |
 | Kasa indeksini yenile | `sync` |
 | Companion arşivleme | `companion-compact` |
 
@@ -56,6 +57,9 @@ her zaman aşağıdaki kilitli ve hash kontrollü CLI komutlarını kullan:
    - Sahip kendisi hakkında kalıcı tercih paylaştığında `Companion/Core.md`
      notunu güncelle.
 4. **Proje notları (`Projeler/<proje>/`):**
+   Yeni projede eski projelere (`Projeler/` klasörleri) bak, benzeyeni `--benzer` ile ver (birden
+   çok olabilir, yoksa yazma; yanlış adda komut bilinenleri yazar). Komut eski karar, stil ve hatalardan
+   `Projeler/<ad>/Başlangıç.md` yazar: işe başlamadan oku, ilgisiz satırı sil.
    Proje mimarisi ve önemli kararları `Projeler/<proje>/<konu>.md` altına yaz
    (`frontmatter`: `project: <proje>`, `type: decision`).
 5. **Genel bilgi (`Bilgi/Kavramlar/`, `Bilgi/Bağlantılar/`, `Bilgi/index.md`):**

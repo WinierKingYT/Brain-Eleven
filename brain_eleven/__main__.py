@@ -392,6 +392,8 @@ def main(argv: list[str] | None = None) -> int:
     proj_cmd.add_argument("--ozet", action="store_true", help="liste: short Turkish lines instead of JSON")
     proj_cmd.add_argument("--label", default=None)
     proj_cmd.add_argument("--client-project", action="store_true", help="mark as client project (blocks free: miners)")
+    proj_cmd.add_argument("--konu", default=None, help="add: what the project is about; writes Projeler/<ad>/Başlangıç.md from earlier work")
+    proj_cmd.add_argument("--benzer", action="append", default=[], help="add: earlier project to take rules and lessons from (repeatable, with --konu)")
 
     karne_cmd = sub.add_parser("karne", help="print active Model karnesi notes")
     karne_cmd.add_argument("--project-root", default=None)
@@ -958,6 +960,12 @@ def main(argv: list[str] | None = None) -> int:
                     raise ValueError("project add takes one project folder")
                 if not Path(args.root).expanduser().is_dir():
                     raise ValueError(f"Project root is not a directory: {args.root}")
+                if args.konu is not None:
+                    from .vault.start_note import clean_topic
+
+                    clean_topic(args.konu)
+                if args.benzer and args.konu is None:
+                    raise ValueError("--benzer needs --konu")
                 if args.label is not None and (
                     not args.label.strip()
                     or "/" in args.label
@@ -991,6 +999,10 @@ def main(argv: list[str] | None = None) -> int:
                     proj_label = str(entry.get("project_label") or Path(args.root).resolve().name)
                     ensure_project_companion_files(vault, proj_label)
                     result = {**entry, "status": "ENROLLED", "project_status": entry.get("status")}
+                if args.konu is not None:
+                    from .vault.start_note import write_start_note
+
+                    result["start_note"] = write_start_note(vault, proj_label, args.konu, similar=args.benzer)
             elif args.command == "yedek":
                 from .runtime import backup as _backup
 

@@ -17,6 +17,10 @@ Paket kayıtlarına (PyPI vb.) yayın yapılmaz.
 
 ## [Yayınlanmadı]
 
+## [2.17.0] - 2026-12-26
+
+- **Yeni proje başlatma:** `project add <klasör> --konu "<ne yapılacak>" [--benzer "<eski proje>"]` konuya uyan eski kararları, kuralları, stil kartlarını, Eleven'ın beğenilerini ve dersleri `Projeler/<ad>/Başlangıç.md` notunda toplar. Var olan not değişmez; uyan kayıt yoksa not açılmaz. Müşteri projesinden hiçbir şey alınmaz.
+
 ## [2.16.0] - 2026-12-26
 
 - **Projeler arası ders aktarımı:** oturum madenciliği her dersi kendi projesine kilitliyordu. Artık genel ders, hata ve teknik `"scope": "shared"` ile bütün projelere açılır. Karar ve soru paylaşılmaz; müşteri projesinin dersi (`learn` ile yazılan da) projede kalır.
