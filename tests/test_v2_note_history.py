@@ -303,7 +303,8 @@ def test_damaged_copy_is_refused_and_failed_delete_leaves_nothing(vault, monkeyp
 def test_no_copy_when_the_secret_sits_in_the_frontmatter(vault):
     (vault / REL).write_text("---\ntitle: Kamera\nvisibility: private\nnot: 'parola: CokGizli123!'\n---\n\nözel\n", encoding="utf-8")
     assert _set_public(vault)["history"] == "skipped_secret"
-    assert note_history(vault, REL)["versions"] == []
+    kept = [note_version_read(vault, REL, v["version"])["content"] for v in note_history(vault, REL)["versions"]]
+    assert len(kept) == 1 and "izometrik" in kept[0] and "CokGizli123" not in kept[0]  # only the text from before the hand change
 
 
 def _set_public(vault):
@@ -361,7 +362,8 @@ def test_note_changed_during_delete_stays_and_leaves_no_copy(vault, monkeypatch)
     with pytest.raises(ValueError):
         note_delete(vault, REL, expected_hash=sha, reason="x")
     assert (vault / REL).read_text(encoding="utf-8") == "başka programın metni"
-    assert note_history(vault, REL)["versions"] == []
+    versions = note_history(vault, REL)["versions"]
+    assert [v["before"] for v in versions] == ["edit"]  # nothing was deleted; the text the other program replaced is kept
 
 
 def test_interrupted_edit_of_a_note_removed_since_keeps_its_new_text(vault):

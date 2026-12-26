@@ -418,8 +418,9 @@ def _process_intent_under_lock(vault_root: Path, intent_path: Path) -> tuple[int
                 pass
         if expected_sha and not target_path.exists():
             # The note was removed after the crash: it is not brought back, but its newest text stays in the history.
-            from .history import save_version
+            from .history import keep_unsynced_change, save_version
 
+            keep_unsynced_change(vault_root, clean_rel, temp_bytes)
             save_version(vault_root, clean_rel, temp_bytes, "edit")
         temp_path.unlink(missing_ok=True)
         intent_path.unlink(missing_ok=True)
@@ -847,8 +848,9 @@ def note_edit(
         new_hash = sha256_bytes(payload_bytes)
         history_note = ""
         if new_hash != actual_hash:
-            from .history import redact_version, save_version
+            from .history import keep_unsynced_change, redact_version, save_version
 
+            keep_unsynced_change(vault_root, clean_rel, current_bytes)
             saved = save_version(vault_root, clean_rel, current_bytes, "edit")
             if saved is None:
                 saved = redact_version(vault_root, clean_rel, current_bytes)
