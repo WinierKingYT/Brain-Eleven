@@ -775,7 +775,8 @@ def _card_slug(item: dict[str, Any]) -> str:
 _STD_CLOSING = (
     "Bu kartla iş yaptıysan bitince sonucu örnekle karşılaştır, kalan farkı yaz: "
     '`standard-record {slug} --outcome "..." --diff-note "..."`. '
-    'Eleven beğenisini söylerse ekle: `--verdict begendi|begenmedi --source "<iş>"`'
+    'Eleven beğenisini söylerse ekle: `--verdict begendi|begenmedi --source "<iş>"`, '
+    'nedenini de söylerse `--reason "..." --soz eleven-fikir`'
 )
 
 
