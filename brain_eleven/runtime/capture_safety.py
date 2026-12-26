@@ -4,6 +4,8 @@ import re
 from dataclasses import dataclass
 from typing import Dict
 
+from .secret_check import contains_secret
+
 
 POLICY_NAME = "capture_safety_v1"
 MAX_MEMORY_LENGTH = 6000
@@ -121,6 +123,47 @@ def contains_any_secret(content: str) -> bool:
     )
 
 
+def has_secret(text: str) -> bool:
+    """True when either detector matches; every path that writes a note or gives one to an agent uses both."""
+    return contains_secret(text) or contains_any_secret(text)
+
+
+_KEY_BLOCK_BEGIN = re.compile(r"-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY(?: BLOCK)?-----")
+_KEY_BLOCK_END = re.compile(r"-----END (?:[A-Z0-9 ]+ )?PRIVATE KEY(?: BLOCK)?-----")
+# A label alone on its line ("password:") hides its value on the next one. Only a value-like word counts, so
+# "password:" above "minimum_length: 12" stays.
+_VALUE_WORD = re.compile(r"\s*(?=\S*\d)(?=\S*[^\W\d_])\S{8,}")
+
+
+def scrub_lines(text: str) -> list[str | None]:
+    """The lines of *text*, with ``None`` in place of each line of a private-key block or with a secret."""
+    lines = (text or "").splitlines()
+    if not _KEY_BLOCK_BEGIN.search(text or "") and not has_secret(text or ""):
+        return list(lines)  # one look at the whole text: a hit in a line is always a hit here too
+    out: list[str | None] = []
+    in_block = False
+    for raw in lines:
+        begins, ends = _KEY_BLOCK_BEGIN.search(raw), _KEY_BLOCK_END.search(raw)
+        hidden = in_block or bool(begins) or has_secret(raw)
+        in_block = (in_block or bool(begins)) and not ends
+        out.append(None if hidden else raw)
+    if has_secret("\n".join(line for line in out if line)):
+        label = ""
+        for idx, line in enumerate(out):
+            if not line or not line.strip():
+                continue
+            if label and _VALUE_WORD.match(line) and has_secret(f"{label}\n{line}"):
+                out[idx] = None
+            else:
+                label = line
+    return out
+
+
+def scrub_text(text: str) -> str:
+    """*text* without its private-key blocks and secret lines."""
+    return "\n".join(line for line in scrub_lines(text) if line is not None).strip()
+
+
 def _evaluate_capture(content: str) -> CaptureSafetyResult:
     """Accept atomic memories and reject structural credential/transcript evidence."""
     value = str(content or "")
@@ -157,5 +200,8 @@ __all__ = [
     "DEFAULT_CAPTURE_SAFETY_POLICY",
     "contains_any_secret",
     "evaluate_capture",
+    "has_secret",
     "require_safe_capture",
+    "scrub_lines",
+    "scrub_text",
 ]

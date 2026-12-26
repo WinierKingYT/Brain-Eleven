@@ -21,9 +21,8 @@ from typing import Any
 import unicodedata
 
 from brain_eleven.infrastructure.locking import file_lock
-from brain_eleven.runtime.capture_safety import contains_any_secret
+from brain_eleven.runtime.capture_safety import has_secret, scrub_lines
 from brain_eleven.runtime.path_safety import replace_with_retry
-from brain_eleven.runtime.secret_check import contains_secret
 
 from .frontmatter import (
     SOZ_DECISION,
@@ -54,8 +53,6 @@ SIMILAR_COMBINED_THRESHOLD = 0.60
 SIMILAR_MIN_SHARED_TOKENS = 2
 _SKIP_DIR_PREFIX = "."
 _SQL_CHUNK = 500
-_PEM_BEGIN = re.compile(r"-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----")
-_PEM_END = re.compile(r"-----END (?:[A-Z0-9 ]+ )?PRIVATE KEY-----")
 
 
 def index_db_path(vault: str | Path) -> Path:
@@ -235,30 +232,15 @@ def _infer_project(rel_path: str, frontmatter: dict[str, Any]) -> str:
 
 
 def _scrub_secret_lines(text: str, *, mark_gaps: bool = False) -> list[str]:
-    """Return safe non-empty lines, stripping PEM private-key blocks and secret lines. *mark_gaps* leaves ``""`` for a dropped line."""
-    safe_lines: list[str] = []
-    in_pem = False
-    for raw in (text or "").splitlines():
-        if _PEM_BEGIN.search(raw):
-            in_pem = True
-            continue
-        if in_pem:
-            if _PEM_END.search(raw):
-                in_pem = False
-            continue
-        stripped = raw.strip()
-        if not stripped or contains_secret(stripped):
-            if mark_gaps:
-                safe_lines.append("")
-            continue
-        safe_lines.append(stripped)
-    return safe_lines
+    """Return safe non-empty lines, stripping private-key blocks and secret lines. *mark_gaps* leaves ``""`` for an empty or dropped line."""
+    lines = [(line or "").strip() for line in scrub_lines(text)]
+    return lines if mark_gaps else [line for line in lines if line]
 
 
 def _safe_meta(value: str) -> str:
     if not value:
         return ""
-    return "[redacted]" if (contains_secret(value) or contains_any_secret(value)) else value
+    return "[redacted]" if has_secret(value) else value
 
 
 def _build_note_record(rel_path: str, mtime_ns: int, size: int, raw_bytes: bytes) -> tuple[tuple[Any, ...], list[tuple[str, str, str, int]]]:
@@ -2194,7 +2176,7 @@ def get_note_links(vault: str | Path, note_path: str | Path) -> dict[str, Any]:
 
     outgoing = [
         {
-            "target_raw": r["target_raw"],
+            "target_raw": _safe_meta(r["target_raw"]),
             "target_rel": r["target_rel"],
             "kind": r["kind"],
             "status": r["status"],
@@ -2206,7 +2188,7 @@ def get_note_links(vault: str | Path, note_path: str | Path) -> dict[str, Any]:
     backlinks = [
         {
             "src_rel": r["src_rel"],
-            "target_raw": r["target_raw"],
+            "target_raw": _safe_meta(r["target_raw"]),
             "kind": r["kind"],
             "relation": r["relation"] or "",
             "title": _shown_title(r) if r["rel_path"] else "",
@@ -2303,7 +2285,7 @@ def build_query_context(
 
     def _append_block(header: str, body_text: str, hit_meta: dict[str, Any], *, max_excerpt: int = 700) -> bool:
         nonlocal used_chars
-        if contains_secret(header):
+        if has_secret(header):
             return True
         excerpt = build_match_excerpt(body_text, q_tokens, max_chars=max_excerpt)
         if hit_meta.get("trust"):

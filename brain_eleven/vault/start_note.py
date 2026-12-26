@@ -58,7 +58,7 @@ def clean_topic(topic: str) -> str:
     text = _clip(re.sub(r"<!--|-->|%%|\[\[|\]\]", " ", topic or ""))
     if not text:
         raise ValueError("--konu cannot be empty")
-    if has_secret(text):
+    if has_secret(topic):
         raise ValueError("--konu holds a secret; write the topic without it")
     return text
 
@@ -153,12 +153,13 @@ def write_start_note(vault: str | Path, project: str, topic: str, *, similar: li
             if text.startswith("("):  # an empty card still holds its template line
                 text = ""
             head = f"- [[{link}]]{origin}{soz_suffix(_row_soz(row['frontmatter_json']))}"
-            block = [_clip(f"{head}: {text}" if text else head), *rules]
+            first = f"{head}: {text}" if text else head
+            block = [_clip(first), *rules]
             if kind == "standard":
                 taste = [_UNSAID_REASON_RE.sub("", ln) for ln in _section_lines(body, TASTE_SECTION) if ln.startswith("- ")]
                 block += [f"  {_clip(ln)}" for ln in taste[-3:]]
             # One bad source may not stop the others: the writer would refuse the whole note.
-            block = [] if has_secret(block[0]) else [ln for ln in block if not has_secret(ln)]
+            block = [] if has_secret(first) else [ln for ln in block if not has_secret(ln)]
             if block:
                 found.append(row["rel_path"])
                 section += block

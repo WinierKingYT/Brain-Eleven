@@ -7,6 +7,8 @@ from pathlib import Path
 import re
 from typing import Any
 
+from brain_eleven.runtime.capture_safety import scrub_text
+
 from .frontmatter import UNTRUSTED_LABEL, is_private, is_untrusted, label_untrusted, note_description, parse_note, validate_description, validate_soz
 from .index import sync_vault
 from .paths import is_safe_vault_file, validate_vault_root
@@ -763,7 +765,7 @@ def essence_from_body(body: str, slug: str, *, max_chars: int = DEFAULT_ESSENCE_
 
     The last line is always ``Tam kart: Bilgi/Standartlar/<slug>/Kart.md``. Returns "" when all sections are empty.
     """
-    sections = _split_card_sections(body)
+    sections = _split_card_sections(scrub_text(body))
     footer = f"Tam kart: {_card_rel(slug)}"
     parts: list[tuple[str, list[str]]] = []
     for name in ESSENCE_SECTIONS:

@@ -17,7 +17,7 @@ from pathlib import Path
 import re
 from typing import Any
 
-from brain_eleven.runtime.secret_check import contains_secret
+from brain_eleven.runtime.capture_safety import has_secret, scrub_text
 from brain_eleven.runtime.token_estimate import ConservativeTokenEstimator
 
 from .frontmatter import SOZ_DECISION, FrontmatterEditError, note_soz, relation_links, soz_section_line, validate_soz
@@ -30,6 +30,7 @@ from .index import (
     _replace_cycles,
     _resolve_link,
     _row_in_scope,
+    _safe_meta,
     find_similar_notes,
     index_db_path,
     row_is_untrusted,
@@ -172,6 +173,7 @@ def dream_prepare(
 
     scoped = [
         r for r in rows if _row_in_scope(r, project_norm=project_norm, all_projects=not proj) and not row_is_untrusted(r)
+        and not has_secret(r["rel_path"])
     ]
     session_rel = f"Projeler/{proj}/Last-Session.md" if proj else "Companion/Last-Session.md"
     questions_rel = questions_rel_path(proj)
@@ -182,9 +184,9 @@ def dream_prepare(
     for row in scoped:
         rel_fold = _norm_rel_fold(row["rel_path"])
         if rel_fold == _norm_rel_fold(session_rel):
-            sessions = _recent_session_sections(str(row["body"] or ""), since)
+            sessions = _recent_session_sections(scrub_text(row["body"]), since)
         elif rel_fold == _norm_rel_fold(questions_rel):
-            questions = str(row["body"] or "").strip()
+            questions = scrub_text(row["body"])
         elif _is_similarity_eligible(row["rel_path"], row["note_type"]):
             fm = _fm(row)
             if not _is_decision_row(row, fm):
@@ -231,10 +233,10 @@ def dream_prepare(
     if questions and _fits(questions[:2000]):
         packet["questions"] = questions[:2000]
     for row in [*decisions, *related]:
-        body = str(row["body"] or "").strip()[:_ITEM_BODY_CHARS]
+        body = scrub_text(row["body"])[:_ITEM_BODY_CHARS]
         item = {
             "rel_path": row["rel_path"],
-            "title": str(row["title"] or ""),
+            "title": _safe_meta(row["title"]),
             "sha256": row["sha256"],
             "updated_at": str(row["updated_at"] or ""),
             "tags": _tags(row),
@@ -360,7 +362,7 @@ def _load_plan(file_path: str | Path, vault_root: Path) -> dict[str, Any]:
     if not path.is_file():
         raise FileNotFoundError(f"Toparlama dosyası bulunamadı: {file_path}")
     raw = path.read_text(encoding="utf-8-sig")
-    if contains_secret(raw):
+    if has_secret(raw):
         raise ValueError("Toparlama planında olası gizli bilgi tespit edildi; reddedildi.")
     try:
         data = json.loads(raw)

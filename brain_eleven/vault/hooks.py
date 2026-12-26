@@ -24,8 +24,7 @@ import unicodedata
 import uuid
 
 from brain_eleven.projects.registry import ProjectRegistry, normalize_registry_root
-from brain_eleven.runtime.capture_safety import contains_any_secret
-from brain_eleven.runtime.secret_check import contains_secret
+from brain_eleven.runtime.capture_safety import has_secret as _is_secret_line, scrub_text as _scrub_text
 from brain_eleven.runtime.path_safety import replace_with_retry
 
 from .compact import STALE_TOPIC_DAYS, _split_sections, has_closed_topic, companion_compact, open_topic_counts
@@ -135,38 +134,10 @@ MAX_SKILL_CHARS = 800
 _AUTO_COMPACT_MAX_CHARS = 3000
 
 _HTML_COMMENT = re.compile(r"<!--[\s\S]*?-->")
-_PEM_BEGIN = re.compile(r"-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----")
-_PEM_END = re.compile(r"-----END (?:[A-Z0-9 ]+ )?PRIVATE KEY-----")
 
 
 def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
-
-
-def _scrub_text(text: str) -> str:
-    """Strip PEM private-key blocks and individual secret lines from *text*."""
-    safe: list[str] = []
-    in_pem = False
-    for raw in (text or "").splitlines():
-        has_begin = bool(_PEM_BEGIN.search(raw))
-        has_end = bool(_PEM_END.search(raw))
-        if has_begin and has_end:
-            continue
-        if has_begin:
-            in_pem = True
-            continue
-        if in_pem:
-            if has_end:
-                in_pem = False
-            continue
-        if contains_secret(raw) or contains_any_secret(raw):
-            continue
-        safe.append(raw)
-    return "\n".join(safe).strip()
-
-
-def _is_secret_line(text: str) -> bool:
-    return bool(contains_secret(text) or contains_any_secret(text))
 
 
 def _context_budget(client: str, max_chars: int) -> tuple[int, Callable[[str], int]]:

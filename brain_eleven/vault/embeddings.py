@@ -18,8 +18,7 @@ from typing import Any, Callable
 import unicodedata
 import urllib.parse
 
-from brain_eleven.runtime.capture_safety import contains_any_secret
-from brain_eleven.runtime.secret_check import contains_secret
+from brain_eleven.runtime.capture_safety import has_secret, scrub_lines
 from brain_eleven.runtime.path_safety import replace_with_retry
 
 from .frontmatter import extract_title, is_private, parse_note
@@ -49,8 +48,6 @@ DEFAULT_SYNC_BATCH_SIZE = 4
 EMBED_CONFIG_FILENAME = "embedding.json"
 
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "::1", "localhost"})
-_PEM_BEGIN = re.compile(r"-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----")
-_PEM_END = re.compile(r"-----END (?:[A-Z0-9 ]+ )?PRIVATE KEY-----")
 _SENTINEL = object()
 
 EmbedFn = Callable[[list[str], str, int | None, float], list[list[float]]]
@@ -292,25 +289,7 @@ def call_ollama_embed(
 
 
 def _scrub_body_keep_paragraphs(text: str) -> str:
-    """Strip PEM private keys and secret lines while preserving blank paragraph separators."""
-    safe_lines: list[str] = []
-    in_pem = False
-    for raw in (text or "").splitlines():
-        if _PEM_BEGIN.search(raw):
-            in_pem = True
-            continue
-        if in_pem:
-            if _PEM_END.search(raw):
-                in_pem = False
-            continue
-        stripped = raw.rstrip()
-        if not stripped.strip():
-            safe_lines.append("")
-            continue
-        if contains_secret(stripped) or contains_any_secret(stripped):
-            continue
-        safe_lines.append(stripped.strip())
-    return "\n".join(safe_lines)
+    return "\n".join(line.strip() for line in scrub_lines(text) if line is not None)
 
 
 def _trim_chunk(text: str, max_chars: int = EMBED_MAX_CHUNK_CHARS) -> str:
@@ -342,7 +321,7 @@ def _split_long_paragraph(para: str, max_chars: int = EMBED_MAX_CHUNK_CHARS) -> 
 
 def chunk_note_for_embedding(title: str, body: str) -> list[str]:
     """Return 1 title+first-paragraph chunk plus up to 3 body chunks (<= 800 chars each)."""
-    safe_title = "" if (contains_secret(title) or contains_any_secret(title)) else (title or "").strip()
+    safe_title = "" if has_secret(title or "") else (title or "").strip()
     scrubbed = _scrub_body_keep_paragraphs(body)
     raw_paras = [p.strip() for p in re.split(r"\n\s*\n+", scrubbed) if p.strip()]
     # Skip duplicating leading `# Title` paragraph if it only repeats safe_title

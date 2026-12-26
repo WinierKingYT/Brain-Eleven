@@ -494,9 +494,9 @@ def parse_transcript_jsonl(
             changed_files.append(clean_name)
 
     def _add_error(err: str) -> None:
-        clean_err = _clean_line(err)[:200]
-        if clean_err and not _has_secret(clean_err) and clean_err not in tool_errors:
-            tool_errors.append(clean_err)
+        clean_err = _clean_line(err)
+        if clean_err and not _has_secret(clean_err) and clean_err[:200] not in tool_errors:
+            tool_errors.append(clean_err[:200])
 
     def _flush_turn() -> None:
         nonlocal current_user, current_assistant_final
