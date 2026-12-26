@@ -175,6 +175,11 @@ def save_version(vault_root: Path, clean_rel: str, data: bytes, action: str, *, 
     return version
 
 
+def newest_version_ns(vault_root: Path, clean_rel: str) -> int:
+    versions = _versions(_history_dir(vault_root, clean_rel))
+    return versions[-1][0] if versions else 0
+
+
 def keep_outside_change(vault_root: Path, clean_rel: str, data: bytes, seen_ns: int, *, deleted: bool = False) -> None:
     """Save the text a note had at *seen_ns*, before it was changed or deleted outside Brain-Eleven.
 

@@ -192,3 +192,19 @@ def test_mcp_undo_sees_hand_changes_and_a_folder_that_was_away(vault, tmp_path):
     (tmp_path / "uzakta").rename(vault / "Bilgi/Kavramlar")
     assert server._call_tool("brain_note_restore", {"path": REL})["status"] == "RESTORED"
     assert "ilk hâl" in (vault / REL).read_text(encoding="utf-8")
+
+
+def test_a_clock_set_back_keeps_the_order(vault, monkeypatch):
+    import time
+    from types import SimpleNamespace
+
+    import brain_eleven.vault.index as index
+
+    _edit(vault, "# Not\n\nB\n")
+    _edit(vault, "# Not\n\nC\n")
+    back = SimpleNamespace(**{**vars(time), "time_ns": lambda: time.time_ns() - 3600 * 10**9})
+    monkeypatch.setattr(index, "time", back)
+    for text in ("elle1", "elle2"):
+        _hand(vault, f"# Not\n\n{text}\n")
+        sync_vault(vault)
+    assert _texts(vault) == ["elle1", "C", "B", "hâl"]

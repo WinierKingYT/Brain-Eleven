@@ -495,7 +495,7 @@ def _keep_last_seen(conn: sqlite3.Connection, vault_root: Path, only: tuple[str,
     Note locks are not taken here: a writer holds its lock while it waits for this transaction. When the copy
     fails, the row stays for the next sync. Keyed without letter case, like the history folders.
     """
-    from .history import keep_outside_change
+    from .history import keep_outside_change, newest_version_ns
 
     if only is not None:
         fold = _norm_rel_fold(only[0])
@@ -519,7 +519,9 @@ def _keep_last_seen(conn: sqlite3.Connection, vault_root: Path, only: tuple[str,
         return data if hashlib.sha256(data).hexdigest() == sha else None  # it changed just now; the next sync sees it
 
     def _put(fold: str, rel: str, sha: str, data: bytes) -> None:
-        conn.execute("INSERT OR REPLACE INTO last_seen VALUES (?, ?, ?, ?, ?)", (fold, rel, sha, time.time_ns(), data))
+        # Never before the versions saved so far, even when the clock was set back.
+        seen_ns = max(time.time_ns(), newest_version_ns(vault_root, rel) + 1)
+        conn.execute("INSERT OR REPLACE INTO last_seen VALUES (?, ?, ?, ?, ?)", (fold, rel, sha, seen_ns, data))
 
     for row in rows:
         fold = row["fold"]
