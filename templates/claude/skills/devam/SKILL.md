@@ -21,10 +21,13 @@ Kullanıcı "kaldığın yerden sürdür, önerini uygula" diyor. Eklediği söz
 
 ## Ne zaman durup sorulur
 
-`/devam` şu adımlara onay sayılmaz. Adımı ve etkisini düz cümleyle yaz, açık bir "evet" bekle:
+`/devam` geri alınamayan ya da dışarıyı etkileyen hiçbir adıma onay sayılmaz. Adımı ve etkisini
+düz cümleyle yaz, açık bir "evet" bekle. Özellikle:
 
 - silme ya da geri getirilemeyen üzerine yazma (dosya, not, dal, veri),
 - yayınlama ve dışarıya gönderme (sürüm yayını, herkese açık içerik, mesaj, e-posta),
+- ana dala birleştirme ya da push, canlıya alma, kurulum (birleştirme için kullanıcı `/birlestir` yazar;
+  kullanıcı bu iş için önceden açıkça izin verdiyse o izin ve şartları geçerlidir),
 - para ya da ücretli kota harcama, yeni hesap,
 - `force push`, git geçmişini yeniden yazma, ayar ya da izin gevşetme,
 - senin adına verilemeyecek seçim: beğeni ya da kullanıcıya açıkça sorulmuş, cevabı bekleyen soru.

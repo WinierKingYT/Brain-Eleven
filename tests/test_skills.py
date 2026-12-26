@@ -82,4 +82,4 @@ def test_short_commands_are_owner_typed_and_talk_only_ones_cannot_edit_files():
         assert "$ARGUMENTS" in body, name
         assert ("\ndisallowed-tools: Edit, Write, NotebookEdit" in head) == (name in ("durum", "konus")), name
     devam = (SKILL_TEMPLATES / "devam" / "SKILL.md").read_text(encoding="utf-8")
-    assert all(word in devam for word in ("silme", "yayınlama", "para", "onay sayılmaz"))
+    assert all(word in devam for word in ("silme", "yayınlama", "para", "birleştirme", "hiçbir adıma onay sayılmaz"))

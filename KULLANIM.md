@@ -43,7 +43,7 @@ Claude Code'da kendin yazdığın kısa komutlar (ajan bunları kendiliğinden a
 
 | Komut | Ne yapar |
 |---|---|
-| `/devam` | kaldığı yeri bulur, önerilen işi yapar; silme, yayınlama ve para harcamada sorar |
+| `/devam` | kaldığı yeri bulur, önerilen işi yapar; silme, birleştirme, yayınlama ve para harcamada sorar |
 | `/durum` | ne bitti, ne kaldı, sırada ne var; hiçbir şeyi değiştirmez |
 | `/birlestir` | testler yeşilse ve başka bir ajan incelediyse birleştirir |
 | `/konus` | yalnız konuşur; sen "yap" diyene kadar hiçbir şeyi değiştirmez |

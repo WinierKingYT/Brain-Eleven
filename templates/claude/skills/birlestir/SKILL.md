@@ -12,6 +12,7 @@ Kullanıcı bu işin birleştirilmesini istiyor. Hangi PR olduğunu ya da ek ist
 
 1. **PR'ı bul.** Verilen numara, yoksa bu konuşmanın ya da çalışılan dalın PR'ı. PR yoksa projenin
    kurallarına göre commit, push ve PR yap; yalnız bu işin dosyalarını ekle. Birden çok aday varsa sor.
+   PR varken yerelde commit'lenmemiş ya da itilmemiş iş kaldıysa önce onu PR'a kat.
 2. **Testler.** PR'ın son commit'indeki bütün kontroller bitmiş ve başarılı olmalı. Sürüyorsa bekle.
    Hiç kontrol yoksa projenin testlerini kendin çalıştır ve bunu söyle; test de yoksa dur, sor.
 3. **İnceleme.** Kodu yazmamış bir ajan son commit'e bakıp "birleştir" demiş olmalı. Demediyse taze

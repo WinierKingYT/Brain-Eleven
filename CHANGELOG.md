@@ -22,7 +22,7 @@ Paket kayıtlarına (PyPI vb.) yayın yapılmaz.
 2.19 modelleme dersleri yalnız kasaya yazıldı, kod sürümü çıkmadı.
 
 - **Kısa komutlar:** Claude Code'da `/devam`, `/durum`, `/birlestir`, `/konus`. Eleven'ın en sık yazdığı isteklerden seçildi; yalnız o yazınca çalışır.
-- `/devam` silme, yayınlama ve para harcama gibi geri alınamayan adımlarda yine sorar. `/durum` ve `/konus` sırasında dosya düzenleme araçları kapalıdır.
+- `/devam` silme, birleştirme, yayınlama ve para harcama gibi geri alınamayan adımlarda yine sorar. `/durum` ve `/konus` yazıldığı turda dosya düzenleme araçları kapalıdır (`Bash` açık kalır).
 
 ## [2.18.0] - 2026-12-26
 
