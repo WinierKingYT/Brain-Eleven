@@ -142,7 +142,6 @@ def codex_skill_files(home: str | Path | None, vault: str | Path) -> dict[str, t
             "`brain_standard_load`. `recap` için projenin `NEXT.md` ve `Last-Session.md` dosyalarını oku. Karşılığı olmayan yazma komutunda dur, kullanıcıya söyle.\n"
         )
         if name in SHORT_COMMANDS:
-            # Listed first: uninstall then finds the skill folder empty after SKILL.md.
             targets[f"codex/{name}/openai.yaml"] = (
                 root / name / "agents" / "openai.yaml",
                 "policy:\n  allow_implicit_invocation: false\n",
@@ -211,6 +210,9 @@ def uninstall_skills(recorded: dict[str, Any]) -> list[str]:
     for name, item in (recorded or {}).items():
         path = Path(item["path"])
         try:
+            owner = recorded.get(name.rpartition("/")[0]) if name.endswith("/openai.yaml") else None
+            if owner and Path(owner["path"]).is_file() and _sha(Path(owner["path"]).read_text(encoding="utf-8")) != owner["sha256"]:
+                continue  # that skill stays (another vault's or the owner's edit), so its setting stays too
             if path.is_file() and _sha(path.read_text(encoding="utf-8")) == item["sha256"]:
                 path.unlink()
                 removed.append(name)
@@ -522,7 +524,12 @@ def install(
                 )
                 for key in codex_targets
             }
-            codex_skills, codex_skipped = _write_owned(codex_targets, known)
+            codex_skills, codex_skipped = _write_owned({k: v for k, v in codex_targets.items() if k.count("/") == 1}, known)
+            # The owner's own skill of the same name must not be hidden by our openai.yaml.
+            policies = {k: v for k, v in codex_targets.items() if k.count("/") == 2 and k.rpartition("/")[0] not in codex_skipped}
+            policy_files, policy_skipped = _write_owned(policies, known)
+            # Listed first: uninstall then finds the skill folder empty after SKILL.md.
+            codex_skills, codex_skipped = {**policy_files, **codex_skills}, codex_skipped + policy_skipped
             manifest["skills"].update(codex_skills)
             _write_json(manifest_path, manifest)
         else:

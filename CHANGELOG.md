@@ -26,8 +26,9 @@ Paket kayıtlarına (PyPI vb.) yayın yapılmaz.
 ## [2.22.0] - 2026-12-26
 
 - **Codex eşitlendi:** `install --client codex` (ya da `kur.ps1 -Codex`) 11 beceriyi `~/.agents/skills` altına da kurar. Kısa komutlar Codex'te `$devam`, `$durum`, `$birlestir`, `$konus` diye yazılır ve kendiliğinden açılmaz.
-- Codex Python'u çalıştırmayı engellerse beceriler aynı işi `brain_eleven` MCP araçlarıyla yapar; standart kartları da böyle gelir.
+- Codex Python'u çalıştırmayı engellerse beceriler aynı işi `brain_eleven` MCP araçlarıyla yapar (bu sunucu Codex'te ayrıca tanımlı olmalı, kurulum eklemez); standart kartları da böyle gelir.
 - `$durum` ve `$konus` Codex'te dosya düzenlemeyi yalnız talimatla yasaklar; Claude Code'daki araç kilidi orada yoktur.
+- `beyin` ve `beyin-yakala` becerilerinin açıklama satırı bozuk yazılmıştı; ajan ne zaman kullanacağını göremiyordu. Claude Code ve Codex için düzeldi.
 - Sonraki güncellemeler Codex becerilerini de yeniler. Senin değiştirdiğin beceri dosyasına dokunulmaz.
 
 ## [2.21.0] - 2026-12-26
