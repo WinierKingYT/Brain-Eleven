@@ -447,7 +447,9 @@ def write_learning(
             cur_scope = str(current["frontmatter"].get("scope") or "").strip()
             cur_project = normalize_turkish(str(current["frontmatter"].get("project") or "").strip())
             foreign = cur_project and cur_scope.lower() != "shared" and cur_project != normalize_turkish((project or "").strip())
-            if foreign or str(current["frontmatter"].get("validity") or "").strip().lower() == "rejected":
+            # A lesson kept to one project may not be added to a note every project reads.
+            widens = target_scope == "project" and (cur_scope.lower() == "shared" or not cur_project)
+            if foreign or widens or str(current["frontmatter"].get("validity") or "").strip().lower() == "rejected":
                 rel_path = next_path()  # nobody would find the lesson there, or it would open another project's note
                 continue
             if clean_soz == SOZ_DECISION != note_soz(current["frontmatter"]) and not clean_title.endswith(decision_suffix):

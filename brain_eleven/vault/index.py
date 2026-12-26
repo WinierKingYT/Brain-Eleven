@@ -2018,6 +2018,13 @@ def build_match_excerpt(body: str, query_tokens: list[str], *, max_chars: int = 
     return _render(chosen)
 
 
+def origin_suffix(note_project: str, project: str | None) -> str:
+    """Text added after a note's heading when a shared lesson comes from another project than *project*."""
+    if not note_project or not project or normalize_turkish(note_project) == normalize_turkish(project):
+        return ""
+    return f" · başka projeden: {note_project}"
+
+
 def _row_in_scope(
     row: sqlite3.Row,
     *,
@@ -2244,7 +2251,7 @@ def build_query_context(
     primary_selected: list[dict[str, Any]] = []
     for hit in hits:
         link_target = re.sub(r"\.md$", "", hit["rel_path"], flags=re.IGNORECASE)
-        header = f"### [[{link_target}]] ({hit['title']}){soz_suffix(hit.get('soz', ''))}"
+        header = f"### [[{link_target}]] ({hit['title']}){soz_suffix(hit.get('soz', ''))}{origin_suffix(hit.get('project', ''), project)}"
         hit_meta = {k: v for k, v in hit.items() if k != "body"}
         older = older_by_hit.get(hit["rel_path"]) or []
         if older:

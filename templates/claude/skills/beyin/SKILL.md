@@ -104,6 +104,8 @@ yaparken ekin sonuna `- Söz: ajanın çıkarımı` satırı koy (`learn` bunu k
   sürüm yazılmazsa son hâl gelir. Yolsuz `note-history` silinen notları listeler.
 - Yanlış veya eskimiş bir notu `note-read` + `note-edit` ile düzelt ya da
   frontmatter'ına `"validity": "rejected"` yaz; bağlama bir daha girmez.
+- Tek projede kilitli (`scope: project`) ders her projede geçerliyse başlık ve metnini genelleştir, sonra
+  `note-edit --frontmatter '{"scope":"shared"}'`. Müşteri projesinin dersini açma.
 - Bağlama ve aramaya hiç girmemesi gereken özel notlara `"visibility": "private"`
   ekle.
 - Sır, parola, token, özel anahtar veya tam yerel dosya yolu asla yazma (yazıcı

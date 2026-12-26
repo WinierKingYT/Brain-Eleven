@@ -17,6 +17,7 @@ geçemez (`tests/test_v2_status_file.py`): biten işin ayrıntısı PR'da ve
 
 ## Şu an (2026-12-26)
 
+- **Sürüm 2.16.0:** projeler arası ders aktarımı; genel ders kendi projesinde kilitli kalmaz. Kasanın kopyasında başka projeden sorulan 7 sorudan ders gelen 2'den 6'ya çıktı, gereksiz not değişmedi.
 - **Sürüm 2.15.0:** stil hafızası; Eleven'ın beğenisi, nedeni ve nedenin kimin sözü olduğu kartla sonraki işe gider. Temiz oturum sınavı (köy demircisi) geçti: ajan tam kartı okudu, farkı kendisi yazdı; 2.14.1 gerekmedi.
 - **Sürüm 2.14.0:** standart kartındaki teknikler ve öğrenilen farklar artık sonraki işe ulaşır (öğrenme döngüsü). Kör NPC denemesi PR'da; tek deneme, kanıt değil.
 - **Sürüm 2.12.11:** not yazarken elle yazılan satır kaybolmaz; gizlilik ve şifre süzgeci sıkılaştı (hata avı 2).
@@ -41,10 +42,9 @@ geçemez (`tests/test_v2_status_file.py`): biten işin ayrıntısı PR'da ve
 
 Eleven'ın verdiği sıra (26 Aralık). Her biri ayrı PR, önce kısa plan:
 
-1. 2.16 projeler arası ders aktarımı
-2. 2.17 yeni proje başlatma (eski karar, stil ve hatalardan başlangıç dosyası)
-3. 2.18 sadeleştirme (kullanılmayan komutlar)
-4. 2.19 Jane
+1. 2.17 yeni proje başlatma (eski karar, stil ve hatalardan başlangıç dosyası)
+2. 2.18 sadeleştirme (kullanılmayan komutlar)
+3. 2.19 Jane
 
 2.13.0 (anlamca arama) bu sırayı beklemez: 7 kullanım günü dolunca başlar.
 

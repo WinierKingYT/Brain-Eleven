@@ -757,6 +757,7 @@ def mine_prepare(
     }
 
 
+_SHAREABLE_KINDS = ("lesson", "mistake", "technique")  # a decision or a question belongs to its project
 _MIN_OWNER_EVIDENCE_CHARS = 4  # "evet" counts, a stray letter does not
 _OWNER_LINE = re.compile(r"\[Kullanıcı \d+\] ")
 
@@ -808,8 +809,14 @@ def _validate_apply_items(raw_payload: Any, job_project: str) -> list[dict[str, 
             soz = validate_soz(item.get("soz"))
         except ValueError as exc:
             raise ValueError(f"Öğe #{idx} {exc}") from None
+        scope = _clean_line(str(item.get("scope") or "project")).lower()
+        if scope not in ("project", "shared"):
+            raise ValueError(f"Öğe #{idx} geçersiz scope: {scope!r}")
+        if scope == "shared" and kind not in _SHAREABLE_KINDS:
+            raise ValueError(f"Öğe #{idx}: `scope: shared` yalnız {', '.join(_SHAREABLE_KINDS)} için")
         validated.append(
             {
+                "scope": scope,
                 "soz": soz,
                 "kind": kind,
                 "title": title,
@@ -937,8 +944,13 @@ def mine_apply(
             candidates.append({"standard": c_res["slug"], "title": it["title"], "path": c_res["trials_path"]})
             continue
 
+        client_project = bool(item_proj) and reg.is_client_project(item_proj)
         similar = find_similar_notes(vault_root, it["title"], it["body"], project=item_proj, limit=1)
         cur = note_read(vault_root, similar[0]["rel_path"]) if similar else None
+        if cur is not None and client_project and (
+            str(cur["frontmatter"].get("scope") or "").strip().lower() == "shared" or not cur["frontmatter"].get("project")
+        ):
+            cur = None  # other projects read that note; a client project's evidence may not go there
         # The owner's decision goes into another decision note or its own, never into a note of someone else's.
         if cur is not None and (soz != SOZ_DECISION or note_soz(cur["frontmatter"]) == SOZ_DECISION):
             target_rel = cur["path"]
@@ -964,7 +976,8 @@ def mine_apply(
                 client=effective_client,
                 author=miner_author,
                 mined_from=session_hash,
-                scope="project" if item_proj else "shared",
+                # A client project's lesson never leaves it, whatever the miner asked for.
+                scope="project" if item_proj and (it["scope"] != "shared" or client_project) else "shared",
                 log_daily=False,
                 soz=soz,
             )

@@ -30,7 +30,7 @@ from brain_eleven.runtime.path_safety import replace_with_retry
 
 from .compact import STALE_TOPIC_DAYS, _split_sections, has_closed_topic, companion_compact, open_topic_counts
 from .frontmatter import decode_note_bytes, is_private, is_untrusted, parse_note, read_note_text, soz_suffix
-from .index import HOOK_SYNC_INTERVAL_S, build_match_excerpt, index_db_path, search_notes, sync_vault, sync_vault_if_needed, term_spread
+from .index import HOOK_SYNC_INTERVAL_S, build_match_excerpt, index_db_path, origin_suffix, search_notes, sync_vault, sync_vault_if_needed, term_spread
 from .paths import is_safe_vault_file, is_v2_vault, state_dir_for_vault, validate_vault_root
 from .session_fit import (
     CORE,
@@ -1559,7 +1559,7 @@ def prompt_candidates(
             yield {**found, "outcome": "secret"}
             continue
         safe_title = "[redacted]" if _is_secret_line(hit["title"]) else hit["title"]
-        header_line = f"### [[{link_target}]] ({safe_title}){soz_suffix(hit.get('soz', ''))}"
+        header_line = f"### [[{link_target}]] ({safe_title}){soz_suffix(hit.get('soz', ''))}{origin_suffix(hit.get('project', ''), project)}"
         block = f"{header_line}\n{excerpt}"
 
         sep = 2 if count else 0
