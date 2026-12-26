@@ -19,7 +19,7 @@ Paket kayıtlarına (PyPI vb.) yayın yapılmaz.
 
 ## [2.23.0] - 2026-12-26
 
-- **Tekrar yakalayıcı:** Eleven bir düzeltmeyi ya da en az 10 kelimelik bir anlatımı başka bir oturumda ikinci kez söyleyince ajan uyarılır; ajan kural önerir, onay olmadan yazmaz. Aynı konu yeniden sorulmaz, uyan kural varsa susar.
+- **Tekrar yakalayıcı:** Eleven bir düzeltmeyi ya da en az 10 kelimelik bir anlatımı (en çok 400 karakter; daha uzunu yapıştırma sayılır) en az bir saat sonra başka bir oturumda ikinci kez söyleyince ajan uyarılır; ajan kural önerir, onay olmadan yazmaz. Aynı konu yeniden sorulmaz, uyan kural varsa susar.
 - Yalnız anlamca arama çalışırken (Ollama açıkken) işler. Mesaj metni saklanmaz; durum klasöründe zaman, oturum özeti ve sayı dizisi durur (en çok 400 mesaj, 180 gün).
 - Eleven'ın 598 gerçek mesajı sırayla oynatıldı: 8 uyarı, 5'i yerinde. Eşikler aynı mesajlara bakılarak seçildi, sonuç iyimser olabilir.
 
