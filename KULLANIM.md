@@ -38,7 +38,7 @@ Ajana doğal dille söyleyebileceklerin (beceriler):
 | "beyin çalışmıyor" | `beyin-doktor` | sorunu bulur, durumu kısa özetle anlatır |
 | "beynimi güncelle" | `beyin-guncelle` | kodu günceller, gerekirse geri alır |
 
-Claude Code'da kendin yazdığın kısa komutlar (ajan bunları kendiliğinden açmaz; ardına söz ekleyebilirsin,
+Kendin yazdığın kısa komutlar; Codex'te `/` yerine `$` yazılır, ör. `$devam` (ajan bunları kendiliğinden açmaz; ardına söz ekleyebilirsin,
 örneğin `/konus menü nasıl olsun`):
 
 | Komut | Ne yapar |

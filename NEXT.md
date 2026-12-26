@@ -17,8 +17,9 @@ geçemez (`tests/test_v2_status_file.py`): biten işin ayrıntısı PR'da ve
 
 ## Şu an (2026-12-26)
 
+- **Sürüm 2.22.0:** Codex'te aynı 11 beceri ve kısa komutlar (`$devam` gibi). Geçici projede gerçek Codex ile `$durum`, `$konus`, `$devam` ve kart okuma denendi; `$birlestir` denenmedi. Kartın kendiliğinden gelmesi hâlâ `/hooks` onayını bekler.
 - **Sürüm 2.21.0:** anlamca arama ölçüldü ve ayarlandı (2.13 işi). Kasanın kopyasında 22 gerçek soruda doğru not 7'den 16'ya çıktı; alakasız not 66'da 7'den 10'a. Saklı yarıda alakasız not hedefi (4/33) tutmadı: 6/33. Eşiği saklı yarıya bakarak yeniden ayarlama. Çalışması için Ollama açık olmalı.
-- **Sürüm 2.20.0:** kısa komutlar `/devam`, `/durum`, `/birlestir`, `/konus` (Claude Code). Codex ve Antigravity'ye kurulmaz; kurulum oralara beceri yazmıyor.
+- **Sürüm 2.20.0:** kısa komutlar `/devam`, `/durum`, `/birlestir`, `/konus` (Claude Code).
 - **2.19 modelleme dersleri (kod değişmedi, sürüm numarası artmadı):** en az iki oturumda tekrar eden 6 hata ve çözümü kasada `roblox-3b-modelleme` kartında. Temiz bağlamda tek ajan tam kartı okudu (kartın yolu ve okuma maddesi görev metnindeydi); demirci dükkânının tesliminde 6 hata yok, ara turlarda üç yakın sorunu kendisi düzeltti. Tek deneme, kartsız karşılaştırma yok: kanıt değil.
 - **Sürüm 2.18.0:** hiç kullanılmamış iki komut (`measure`, `recall-probe`) kaldırıldı. `search`, `links`, `map`, `tags`, `questions`, `task-create`, `task-update` da hiç çağrılmamış ama dış sözleşmede (`contract_baseline.json`); silmek Eleven'ın kararı.
 - **Sürüm 2.17.0:** yeni proje eski karar, stil ve hatalardan seçilmiş bir başlangıç notuyla açılır (`project add --konu`).
@@ -47,12 +48,11 @@ geçemez (`tests/test_v2_status_file.py`): biten işin ayrıntısı PR'da ve
 
 Eleven'ın verdiği sıra (26 Aralık). Her biri ayrı PR, önce kısa plan:
 
-1. Codex'i eşitle: kısa komutlar ve kartlar Codex'te de çalışsın.
-2. Tekrar yakalayıcı: Eleven aynı şeyi ikinci kez anlatınca kural önerir, kendiliğinden yazmaz.
-3. Kararlarını toplama: eski oturumlardan Eleven'ın kendi karar ve fikirleri, kaynağıyla kısa liste. O onaylamadan hiçbiri onun kararı diye işaretlenmez.
-4. Not temizliği: önce var olan `beyin-toparla`, yeni kod yalnız gerekirse. Not silinmez; Eleven'ın kararını eskitmeden önce ona sorulur.
-5. Elle değişikliği geri alma: Obsidian'da elle değişen ya da silinen not da geri alınabilsin.
-6. Jane: tanım sorusu şimdilik bekler.
+1. Tekrar yakalayıcı: Eleven aynı şeyi ikinci kez anlatınca kural önerir, kendiliğinden yazmaz.
+2. Kararlarını toplama: eski oturumlardan Eleven'ın kendi karar ve fikirleri, kaynağıyla kısa liste. O onaylamadan hiçbiri onun kararı diye işaretlenmez.
+3. Not temizliği: önce var olan `beyin-toparla`, yeni kod yalnız gerekirse. Not silinmez; Eleven'ın kararını eskitmeden önce ona sorulur.
+4. Elle değişikliği geri alma: Obsidian'da elle değişen ya da silinen not da geri alınabilsin.
+5. Jane: tanım sorusu şimdilik bekler.
 
 ## Denenip alınmayanlar
 
