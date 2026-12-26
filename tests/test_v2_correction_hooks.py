@@ -4,7 +4,7 @@ from __future__ import annotations
 import pytest
 
 from brain_eleven.vault import correction_log
-from brain_eleven.vault.hooks import handle_user_prompt
+from brain_eleven.vault.hooks import HIDDEN_RULES, handle_user_prompt
 from brain_eleven.vault.init_vault import init_vault
 from brain_eleven.vault.paths import state_dir_for_vault
 
@@ -274,16 +274,13 @@ def test_ayni_anda_iki_oturum_bir_satir(env):
 
 
 def test_olcum_kaydetmez_ve_hatirlatmayi_harcamaz(env):
-    import json
-
-    from brain_eleven.runtime import recall_probe, retrieval_eval
+    from brain_eleven.runtime import retrieval_eval
 
     vault, tmp = env
     _prompt(vault, tmp)
-    q = tmp / "q.json"
-    q.write_text(json.dumps({"questions": [{"id": "1", "question": MSG, "groups": [["rapor"]]}]}), encoding="utf-8")
-    recall_probe.probe(vault, tmp / "A", questions_path=q, mode="prompt")
     retrieval_eval._run_door("hook", vault, MSG, "A", "n", 0, tmp, [])
+    handle_session_start(vault, {"session_id": "olcum", "cwd": str(tmp / "A"), "source": "startup"}, track_corrections=False)
+    assert not (state_dir_for_vault(vault) / HIDDEN_RULES).exists()
     assert [e["shown"] for e in correction_log.read_entries(vault)] == [False]
     assert _count(_ss(tmp, "s2")) == 1
 

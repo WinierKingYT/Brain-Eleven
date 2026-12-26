@@ -1,6 +1,6 @@
 ---
 name: beyin
-description: "nerede kalmıştık", "bunu kaydet", "ne biliyoruz", "son işler", "yeni proje başlat", görevler, genel bilgi ya da devir kartı yazmak gerektiğinde kullan (Brain-Eleven v2 Obsidian kasası protokolü).
+description: "nerede kalmıştık", "bunu kaydet", "ne biliyoruz", "son işler", "yeni proje başlat", genel bilgi ya da devir kartı yazmak gerektiğinde kullan (Brain-Eleven v2 Obsidian kasası protokolü).
 ---
 
 # Beyin (v2)
@@ -24,7 +24,6 @@ her zaman aşağıdaki kilitli ve hash kontrollü CLI komutlarını kullan:
 | Son işler özeti | `recap --days 7` (veya `--project "<Proje>"`) |
 | İş sonucu kaydı (receipt) | `receipt "<ne bitti>" --next "<sıradaki>" --source <göreli/yol> --client claude` |
 | Olgunlaşmamış öğrenim | `learn "<Başlık>" "<kısa öğrenim>" --project "<Proje>" --tag <etiket>` |
-| Görev aç / güncelle | `task-create "<Başlık>" --project "<Proje>"` / `task-update <id> --expected-revision <n> --status <durum>` |
 | Yeni proje başlat | `project add "<klasör>" --label "<ad>" --konu "<ne yapılacak>" --benzer "<eski proje>"` |
 | Kasa indeksini yenile | `sync` |
 | Companion arşivleme | `companion-compact` |

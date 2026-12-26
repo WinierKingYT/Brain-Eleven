@@ -110,3 +110,8 @@ def test_one_bad_source_and_a_changed_threads_note_do_not_lose_the_start_note(va
     assert "Fener iyi kararı" in body and "kotu" not in body and "<!--" not in body and len(body) < 1200
     threads = note_read(vault, "Projeler/Yeni Fener/Threads.md")["body"]
     assert threads.count("Yeni Fener/Başlangıç]]") == 1 and "Elle eklenen satır" in threads
+
+
+def test_a_secret_in_the_topic_is_refused_before_anything_is_written(vault, tmp_path, capsys):
+    code, _ = _add(vault, tmp_path, capsys, "Gizli Konu", "--konu", "fener password=Hunter2xyz9988")
+    assert code == 2 and not (vault / "Projeler/Gizli Konu").exists()

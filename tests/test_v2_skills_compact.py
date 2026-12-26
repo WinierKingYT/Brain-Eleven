@@ -97,7 +97,7 @@ def test_companion_compact_archive_before_prune_crash_safety(tmp_path, monkeypat
     monkeypatch.setattr(compact_mod, "note_edit", fail_on_source_prune)
     with pytest.raises(RuntimeError, match="simulated crash"):
         companion_compact(vault, max_chars=1200, keep_sections=2)
-    monkeypatch.undo()
+    monkeypatch.setattr(compact_mod, "note_edit", orig_note_edit)  # undo() would also drop the state folder's isolation
 
     # Archive ALREADY has the verbatim section and source wasn't corrupted
     arch = note_read(vault, "Arşiv/Last-Session-2026-11.md")

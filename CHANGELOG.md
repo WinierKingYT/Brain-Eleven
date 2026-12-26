@@ -17,6 +17,13 @@ Paket kayıtlarına (PyPI vb.) yayın yapılmaz.
 
 ## [Yayınlanmadı]
 
+## [2.18.0] - 2026-12-26
+
+- **Sadeleştirme:** hiç kullanılmamış `measure` ve `recall-probe` komutları kaldırıldı. Arama ölçümü `eval-retrieval`, haftalık durum `rapor`, tek mesajın neden not almadığı `doctor --mesaj` ile sürer.
+- `beyin` becerisi, hiç açılmamış görev komutlarını artık anlatmaz; komutların kendisi duruyor.
+- Müşteri projesinde önce birebir ad geçerlidir: yalnız simgeden oluşan etiket tanınır, müşterinin klasör adını taşıyan kendi projen müşteri sayılmaz.
+- `project add --konu` içinde şifre varsa proje kaydedilmeden reddedilir.
+
 ## [2.17.0] - 2026-12-26
 
 - **Yeni proje başlatma:** `project add <klasör> --konu "<ne yapılacak>" [--benzer "<eski proje>"]` konuya uyan eski kararları, kuralları, stil kartlarını, Eleven'ın beğenilerini ve dersleri `Projeler/<ad>/Başlangıç.md` notunda toplar. Var olan not değişmez; uyan kayıt yoksa not açılmaz. Müşteri projesinden hiçbir şey alınmaz.

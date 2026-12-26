@@ -1,11 +1,10 @@
-"""Tests for v2 install/uninstall, doctor quality checks, recall-probe, measure, locking, and CLI."""
+"""Tests for v2 install/uninstall, doctor quality checks, locking, and CLI."""
 
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 import json
 import os
-from pathlib import Path
 
 import pytest
 
@@ -13,8 +12,6 @@ from brain_eleven.__main__ import main
 from brain_eleven.infrastructure.locking import file_lock
 from brain_eleven.runtime.install import SKILLS, install, uninstall
 from brain_eleven.runtime.launcher import main as launcher_main
-from brain_eleven.runtime.measure import measure
-from brain_eleven.runtime.recall_probe import probe
 from brain_eleven.runtime.token_estimate import ConservativeTokenEstimator
 from brain_eleven.vault.doctor import doctor
 from brain_eleven.vault.init_vault import init_vault
@@ -127,53 +124,6 @@ def test_doctor_missing_vault_dirs_reports_attention(tmp_path, monkeypatch):
     assert res["vault"]["missing_dirs"]
 
 
-def test_recall_probe_bootstrap_and_prompt_modes(isolated_env):
-    vault, _, tmp = isolated_env
-    project_dir = tmp.parent / "demo_repo"
-    project_dir.mkdir()
-    note_create(
-        vault,
-        "Bilgi/Kararlar/sqlite-mimari.md",
-        content="Önbellek yerine out-of-vault SQLite FTS5 indeksi kullanılır.",
-        frontmatter={"type": "decision", "title": "SQLite FTS5 Kararı"},
-    )
-    questions_file = tmp.parent / "questions.json"
-    questions_file.write_text(
-        json.dumps(
-            {
-                "questions": [
-                    {"id": "q1", "question": "SQLite FTS5 indeksi nerede tutuluyor?", "groups": [["sqlite", "fts5"]]},
-                    {"id": "q2", "question": "Hiç yazılmamış konu", "groups": [["kuantum", "roket"]]},
-                ]
-            },
-            ensure_ascii=False,
-        ),
-        encoding="utf-8",
-    )
-
-    boot = probe(vault, project_dir, questions_path=questions_file, mode="bootstrap")
-    assert boot["mode"] == "bootstrap" and boot["of"] == 2
-    assert any(r["status"] == "NOT_IN_VAULT" for r in boot["results"])
-
-    prompt_res = probe(vault, project_dir, questions_path=questions_file, mode="prompt")
-    assert prompt_res["mode"] == "prompt"
-    q1 = next(r for r in prompt_res["results"] if r["id"] == "q1")
-    assert q1["status"] == "IN_CONTEXT"
-    assert q1["prompt_addition_chars"] > 0
-
-
-def test_measure_saves_snapshot_outside_vault(isolated_env):
-    vault, home, _ = isolated_env
-    install(vault, home=home, set_default=False)
-    snap = measure(vault, home=home, save=True)
-    saved = Path(snap["saved_to"])
-    assert saved.is_file()
-    assert state_dir_for_vault(vault) in saved.parents
-    assert vault not in saved.parents
-    assert snap["doctor_status"] == "READY"
-    assert snap["notes"]["total"] >= 4
-
-
 def test_token_estimator_and_file_lock(tmp_path):
     est = ConservativeTokenEstimator().estimate("Merhaba Dünya! Bugün test yazıyoruz.")
     assert est.count > 0
@@ -186,7 +136,7 @@ def test_token_estimator_and_file_lock(tmp_path):
     assert target.read_text(encoding="utf-8") == "ok"
 
 
-def test_cli_install_doctor_measure_recall_probe_uninstall(isolated_env, capsys):
+def test_cli_install_doctor_uninstall(isolated_env, capsys):
     vault, home, _ = isolated_env
     assert main(["--vault", str(vault), "install", "--home", str(home), "--no-default"]) == 0
     assert json.loads(capsys.readouterr().out)["status"] == "INSTALLED"
@@ -194,36 +144,10 @@ def test_cli_install_doctor_measure_recall_probe_uninstall(isolated_env, capsys)
     assert main(["--vault", str(vault), "doctor", "--home", str(home)]) == 0
     assert json.loads(capsys.readouterr().out)["status"] == "READY"
 
-    assert main(["--vault", str(vault), "measure", "--home", str(home), "--no-save"]) == 0
-    assert json.loads(capsys.readouterr().out)["doctor_status"] == "READY"
-
-    assert main(["--vault", str(vault), "recall-probe", "--mode", "prompt"]) == 0
-    assert json.loads(capsys.readouterr().out)["mode"] == "prompt"
-
     assert main(["--vault", str(vault), "uninstall", "--home", str(home)]) == 0
     assert json.loads(capsys.readouterr().out)["status"] == "UNINSTALLED"
     assert main(["--vault", str(vault), "doctor", "--home", str(home)]) == 1
     assert json.loads(capsys.readouterr().out)["status"] == "ATTENTION"
-
-
-def test_recall_probe_prompt_mode_is_repeatable(isolated_env):
-    vault, _, tmp = isolated_env
-    project_dir = tmp.parent / "demo_repo_repeat"
-    project_dir.mkdir()
-    note_create(
-        vault,
-        "Bilgi/Kararlar/tekrar.md",
-        content="Tekrarlanabilir arama sınaması için karar notu.",
-        frontmatter={"type": "decision", "title": "Tekrarlanabilir Arama"},
-    )
-    qfile = tmp.parent / "questions_repeat.json"
-    qfile.write_text(
-        json.dumps({"questions": [{"id": "r1", "question": "Tekrarlanabilir arama", "groups": [["tekrarlanabilir"]]}]}),
-        encoding="utf-8",
-    )
-    first = probe(vault, project_dir, questions_path=qfile, mode="prompt")
-    second = probe(vault, project_dir, questions_path=qfile, mode="prompt")
-    assert first["score"] == 1 and second["score"] == 1
 
 
 def test_recap_until_without_since_succeeds(isolated_env):
@@ -347,7 +271,6 @@ def test_install_migrates_unmodified_v15_hooks_skills_and_commands_while_preserv
 
 
 def test_b2_install_adds_async_instructions_loaded_and_doctor_shows_usage(isolated_env):
-    from brain_eleven.runtime.measure import measure
     from brain_eleven.vault.standard_usage import record_usage
 
     vault, home, _ = isolated_env
@@ -365,8 +288,7 @@ def test_b2_install_adds_async_instructions_loaded_and_doctor_shows_usage(isolat
     assert report["standard_usage"]["lines"] == [
         "roblox-sahne: 1 enjeksiyon, 0 okuma, 0 kural yüklemesi, 0 deneme (orchestra: 1 okuma)"
     ]
-    snap = measure(vault, home=home, save=False)
-    assert snap["standard_usage"]["events_total"] == 2
+    assert report["standard_usage"]["events_total"] == 2
 
 
 def test_b12_install_codex_hooks_idempotent_uninstall_and_doctor(isolated_env, capsys):

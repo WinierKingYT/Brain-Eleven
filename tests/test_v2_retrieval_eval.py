@@ -118,7 +118,7 @@ def test_g18_owner_note_parser_stale_metrics_leak_and_history_compare(tmp_path, 
     assert _is_scope_leak("Bilgi/Kavramlar/WalNot.md", "alpha", {"beta"}, scope_map) is False
 
 
-def test_g18_fixture_gate_and_contract_and_recall_probe(capsys):
+def test_g18_fixture_gate_and_contract(capsys):
     capsys.readouterr()
     assert main(["eval-retrieval", "--set", "fixture", "--json"]) == 0
     out = json.loads(capsys.readouterr().out)
@@ -130,22 +130,6 @@ def test_g18_fixture_gate_and_contract_and_recall_probe(capsys):
     by_name = {c["name"]: c for c in contract["commands"]}
     assert "eval-retrieval" in by_name
     assert "--compare" in by_name["eval-retrieval"]["flags"]
-
-    # recall-probe remains working on fixture_vault
-    assert (
-        main(
-            [
-                "--vault",
-                "evals/retrieval/fixture_vault",
-                "recall-probe",
-                "--mode",
-                "bootstrap",
-            ]
-        )
-        == 0
-    )
-    probe_out = json.loads(capsys.readouterr().out)
-    assert probe_out["mode"] == "bootstrap"
 
 
 def test_no_answer_set_file_shape():

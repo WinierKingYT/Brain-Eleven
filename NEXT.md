@@ -17,6 +17,7 @@ geçemez (`tests/test_v2_status_file.py`): biten işin ayrıntısı PR'da ve
 
 ## Şu an (2026-12-26)
 
+- **Sürüm 2.18.0:** hiç kullanılmamış iki komut (`measure`, `recall-probe`) kaldırıldı. `search`, `links`, `map`, `tags`, `questions`, `task-create`, `task-update` da hiç çağrılmamış ama dış sözleşmede (`contract_baseline.json`); silmek Eleven'ın kararı.
 - **Sürüm 2.17.0:** yeni proje eski karar, stil ve hatalardan seçilmiş bir başlangıç notuyla açılır (`project add --konu`).
 - **Sürüm 2.16.0:** projeler arası ders aktarımı; genel ders kendi projesinde kilitli kalmaz. Kasanın kopyasında başka projeden sorulan 7 sorudan ders gelen 2'den 6'ya çıktı, gereksiz not değişmedi.
 - **Sürüm 2.15.0:** stil hafızası; Eleven'ın beğenisi, nedeni ve nedenin kimin sözü olduğu kartla sonraki işe gider. Temiz oturum sınavı (köy demircisi) geçti: ajan tam kartı okudu, farkı kendisi yazdı; 2.14.1 gerekmedi.
@@ -43,8 +44,7 @@ geçemez (`tests/test_v2_status_file.py`): biten işin ayrıntısı PR'da ve
 
 Eleven'ın verdiği sıra (26 Aralık). Her biri ayrı PR, önce kısa plan:
 
-1. 2.18 sadeleştirme (kullanılmayan komutlar)
-2. 2.19 Jane
+1. 2.19 Jane
 
 2.13.0 (anlamca arama) bu sırayı beklemez: 7 kullanım günü dolunca başlar.
 
@@ -60,8 +60,6 @@ Aynı şeyi yeniden denemeden önce bak; yeni veri yoksa sonuç değişmez.
 
 ## Açık konular
 
-- `recall-probe` soruları var olan kayıtlardan seçildi (kolay); zor soru eklemek
-  sahibin kararı.
 - `map` profilinde ajanın doğru konu notunu kendiliğinden açıp açmadığı ölçülmedi.
 - Canlı doğrulanmayanlar: alt klasörde gerçek oturum, fiziksel Ctrl+Alt+B.
 - Luna (Hermes) kotası açılınca etiketli sette ölçülecek.

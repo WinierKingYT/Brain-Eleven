@@ -53,7 +53,7 @@ When running skills from outside the Brain-Eleven repo, install editable once (`
 - **Standards:** `standard-init`, `standard-list`, `standard-load`, `standard-rules`, `standard-record`
 - **Upkeep:** `mine` (session mining), `compile-candidates`/`compile-prepare`/`compile-apply`, `dream prepare/apply` (weekly tidy), `rapor [--days 7] [--ozet]` (weekly hook and note report; `--ozet` prints the Turkish page instead of JSON)
 - **Search quality & extras:** `eval-retrieval --set fixture|hard|standard|vault`, `exam build` (freezes real questions from `Hafıza-Sınavı.md` and answered `Açık-Sorular` into a dev/holdout exam outside the vault; `--set vault` then uses it), `embed enable --auto` (optional local Ollama vectors; `install` turns auto mode on and SessionStart keeps vectors current in the background), `mcp` / `mcp-config` (stdlib MCP server)
-- **Installation & health:** `install [--client codex]`, `uninstall`, `doctor`, `recall-probe`, `measure`, `project add|liste|arsivle|geri-al|tasi`, `contract --json`
+- **Installation & health:** `install [--client codex]`, `uninstall`, `doctor`, `project add|liste|arsivle|geri-al|tasi`, `contract --json`
 
 ## Skills Installed (`~/.claude/skills/`)
 

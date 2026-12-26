@@ -53,9 +53,13 @@ def _named_in(topic: str, project: str) -> bool:
 
 def clean_topic(topic: str) -> str:
     """One short line; comment and link marks would hide or bend the rest of the note."""
+    from .writer import has_secret
+
     text = _clip(re.sub(r"<!--|-->|%%|\[\[|\]\]", " ", topic or ""))
     if not text:
         raise ValueError("--konu cannot be empty")
+    if has_secret(text):
+        raise ValueError("--konu holds a secret; write the topic without it")
     return text
 
 
