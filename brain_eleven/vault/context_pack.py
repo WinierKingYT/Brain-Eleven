@@ -26,6 +26,7 @@ from .index import (
     _shown_title,
     build_match_excerpt,
     index_db_path,
+    origin_suffix,
     row_is_untrusted,
     search_notes,
     sync_vault,
@@ -472,7 +473,8 @@ def build_context_pack(
 
             link_target = re.sub(r"\.md$", "", rel_path, flags=re.IGNORECASE)
             soz = "" if row_is_untrusted(row) else _row_soz(row["frontmatter_json"])
-            header_prefix = f"### [[{link_target}]] ({title}){soz_suffix(soz)}\n*Kaynak: [[{link_target}]]*\n\n"
+            origin = origin_suffix(row["project"] or "", proj_clean)
+            header_prefix = f"### [[{link_target}]] ({title}){soz_suffix(soz)}{origin}\n*Kaynak: [[{link_target}]]*\n\n"
             header_tok = est.estimate(header_prefix).count
             rem_sec = sec_cap - sec_used
             rem_total = usable_budget - used_tokens
@@ -516,6 +518,8 @@ def build_context_pack(
             }
             if soz:
                 item["soz"] = soz
+            if origin:
+                item["origin"] = origin
             if index:
                 desc = note_description(_parse_fm(row)) or first_meaningful_sentence(
                     "\n".join(_scrub_secret_lines(row["body"]))
@@ -553,7 +557,7 @@ def build_context_pack(
         md_lines.extend(["", f"## {_SECTION_LABELS[sec['name']]}", ""])
         for item in sec["items"]:
             link_target = re.sub(r"\.md$", "", item["rel_path"], flags=re.IGNORECASE)
-            md_lines.append(f"### [[{link_target}]] ({item['title']}){soz_suffix(item.get('soz', ''))}")
+            md_lines.append(f"### [[{link_target}]] ({item['title']}){soz_suffix(item.get('soz', ''))}{item.get('origin', '')}")
             md_lines.append(f"*Kaynak: [[{link_target}]]*")
             md_lines.append("")
             md_lines.append(item["text"])

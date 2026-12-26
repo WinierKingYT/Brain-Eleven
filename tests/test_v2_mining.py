@@ -27,6 +27,8 @@ from brain_eleven.vault import (
     note_read,
     parse_transcript_jsonl,
     state_dir_for_vault,
+    standard_init,
+    write_learning,
 )
 
 FIXTURES_DIR = Path(__file__).resolve().parent / "fixtures" / "mining"
@@ -553,7 +555,8 @@ def test_a_shared_lesson_reaches_another_project_and_names_its_origin(tmp_path: 
         return (out.get("hookSpecificOutput") or {}).get("additionalContext", "")
 
     question = "veritabanı şemasını değiştiren iki görev paralel yürür mü?"
-    assert "· başka projeden: Alfa" in ask("Beta", question)
+    answer = ask("Beta", question)
+    assert "· başka projeden" in answer and "Alfa" not in answer
     assert "yürümez" in ask("Alfa", question) and "başka projeden" not in ask("Alfa", question + " peki")
     assert "4310" not in ask("Beta", "panel kapısı sabit mi, hangi kapıda açılır?")
 
@@ -563,6 +566,21 @@ def test_a_shared_lesson_reaches_another_project_and_names_its_origin(tmp_path: 
     again = mine("Musteri", [{**schema, "body": "Şemayı değiştiren iki görev sırayla yapılır, müşteri böyle istedi."}])
     assert again["updated"] == [] and note_read(vault, again["created"][0])["frontmatter"]["scope"] == "project"
     assert note_read(vault, created[0])["sha256"] == before
+
+    # `learn` keeps a client's lesson too, and its technique does not reach a shared card
+    learned = write_learning(vault, "Zımpara ince olmalı", "Kaplama öncesi ince zımpara.", project="Musteri")
+    assert note_read(vault, learned["path"])["frontmatter"]["scope"] == "project"
+    slug = standard_init(vault, "Kaplama")["slug"]
+    tech = mine("Musteri", [{**base, "kind": "technique", "standard": slug, "title": "Astar iki kat", "body": "Astar iki kat sürülür."}])
+    assert tech["candidates"] == [] and note_read(vault, tech["created"][0])["frontmatter"]["scope"] == "project"
+
+    # a kept lesson does not join another project's shared note, a shared one is not hidden in a kept note
+    kept = mine("Beta", [{**schema, "body": "Şemayı değiştiren iki görev sırayla yapılır, Beta düzeni."}])
+    assert kept["updated"] == [] and note_read(vault, created[0])["sha256"] == before
+    port_all = mine("Alfa", [{**port, "body": "Panel 4310 kapısında açılır, her projede.", "scope": "shared"}])
+    assert port_all["updated"] == [] and note_read(vault, port_all["created"][0])["frontmatter"]["scope"] == "shared"
+    more = mine("Alfa", [{**port, "body": "Panel yine 4310 kapısında açılır."}])
+    assert more["updated"] == [created[1]]
 
     with pytest.raises(ValueError, match="shared"):
         mine("Beta", [{**schema, "kind": "decision", "scope": "shared"}])
