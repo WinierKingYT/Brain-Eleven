@@ -33,6 +33,7 @@ EMBED_CONTEXT_TIMEOUT_S = 2.0
 EMBED_HOOK_TIMEOUT_S = 0.8
 EMBED_WARM_CONNECT_TIMEOUT_S = 0.2
 EMBED_WARM_TIMEOUT_S = 1.8
+EMBED_LOAD_TIMEOUT_S = 120.0
 EMBED_KEEP_ALIVE = "30m"
 EMBED_WARM_TEXT = "warm"
 EMBED_MAX_CHUNK_CHARS = 800
@@ -40,7 +41,9 @@ EMBED_MAX_BODY_CHUNKS = 3
 RRF_K = 60
 RRF_SCALE = 100.0
 VECTOR_TOP_K = 24
-HOOK_VECTOR_MIN_SIM = 0.50
+HOOK_VECTOR_MIN_SIM = 0.48
+# A hook hit at or over this similarity needs no shared words; from the floor above up to it, some must agree (measured with bge-m3).
+HOOK_VECTOR_ALONE_SIM = 0.54
 CONTEXT_VECTOR_MIN_SIM = 0.50
 DEFAULT_SYNC_BATCH_SIZE = 4
 EMBED_CONFIG_FILENAME = "embedding.json"
@@ -602,10 +605,12 @@ def sync_embeddings(
             idx += 1
         pending_batches.append(batch_notes)
 
+    call_timeout = EMBED_LOAD_TIMEOUT_S  # the first request may have to load the model
     for batch_notes in pending_batches:
         sub_queue = [batch_notes]
         while sub_queue:
             sub = sub_queue.pop(0)
+            this_timeout, call_timeout = call_timeout, EMBED_SYNC_TIMEOUT_S
             flat_texts = [c for _, _, chunks in sub for c in chunks]
             try:
                 all_vecs = call_ollama_embed(
@@ -613,7 +618,7 @@ def sync_embeddings(
                     url=clean_url,
                     model=model,
                     dims=dims,
-                    timeout=EMBED_SYNC_TIMEOUT_S,
+                    timeout=this_timeout,
                 )
                 with closing(_connect(db_path)) as conn:
                     _ensure_schema(conn, vault_root)
@@ -794,16 +799,20 @@ def embed_backlog(vault: str | Path, cfg: dict[str, Any] | None = None) -> tuple
 
 
 def _spawn_embed_sync_process(vault_root: Path) -> None:
+    _spawn_detached(["-m", "brain_eleven", "--vault", str(Path(vault_root).resolve()), "embed", "sync", "--batch-size", "8"])
+
+
+def _spawn_detached(py_args: list[str]) -> None:
     import subprocess
     import sys
 
-    cmd = [sys.executable, "-m", "brain_eleven", "--vault", str(vault_root), "embed", "sync", "--batch-size", "8"]
+    # -P, our own cwd and no inherited PYTHONPATH: the hook runs in a project folder whose modules must not be imported.
+    cmd = [sys.executable, "-P", *py_args]
     # Hooks run through launcher.py, which puts the repo on sys.path; the child needs the same.
     pkg_root = str(Path(__file__).resolve().parents[2])
-    env = dict(os.environ)
-    env["PYTHONPATH"] = os.pathsep.join(p for p in (pkg_root, env.get("PYTHONPATH", "")) if p)
     kwargs: dict[str, Any] = {
-        "env": env,
+        "cwd": pkg_root,
+        "env": {**os.environ, "PYTHONPATH": pkg_root},
         "stdin": subprocess.DEVNULL,
         "stdout": subprocess.DEVNULL,
         "stderr": subprocess.DEVNULL,
@@ -818,6 +827,34 @@ def _spawn_embed_sync_process(vault_root: Path) -> None:
     else:
         kwargs["start_new_session"] = True
     subprocess.Popen(cmd, **kwargs)  # noqa: S603 - fixed argv, no shell
+
+
+MODEL_LOAD_STATE_FILENAME = "embed-model-load.json"
+_LOAD_MODEL_CODE = (
+    "import sys; from brain_eleven.vault.embeddings import EMBED_LOAD_TIMEOUT_S, warm_embeddings; "
+    "warm_embeddings(sys.argv[1], timeout=EMBED_LOAD_TIMEOUT_S)"
+)
+
+
+def load_model_in_background(vault: str | Path) -> bool:
+    """Load the model from a detached process; fails open.
+
+    Ollama drops a load when the request that started it closes, so a hook's short request can never load a cold model.
+    """
+    if not BACKGROUND_SYNC or _EMBED_FN_OVERRIDE is not None:
+        return False
+    try:
+        st_path = state_dir_for_vault(vault) / MODEL_LOAD_STATE_FILENAME
+        try:
+            if 0 <= time.time() - st_path.stat().st_mtime < EMBED_LOAD_TIMEOUT_S:
+                return False
+        except OSError:
+            pass
+        _atomic_write_json(st_path, {"started_at": time.time()})
+        _spawn_detached(["-c", _LOAD_MODEL_CODE, str(Path(vault).resolve())])
+        return True
+    except Exception:
+        return False
 
 
 def maybe_start_background_sync(vault: str | Path, *, now: float | None = None) -> dict[str, Any]:
@@ -1050,6 +1087,8 @@ def warm_embeddings(
         return {"status": "WARM", "sent": True, "keep_alive": keep_alive}
     except EmbedError as exc:
         if exc.reason == "timeout":
+            if timeout is None:
+                load_model_in_background(vault)
             return {"status": "WARMING", "sent": True, "keep_alive": keep_alive, "reason": "timeout"}
         return {"status": "SKIPPED", "sent": False, "reason": exc.reason}
     except Exception as exc:

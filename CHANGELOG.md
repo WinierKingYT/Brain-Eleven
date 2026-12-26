@@ -17,6 +17,14 @@ Paket kayıtlarına (PyPI vb.) yayın yapılmaz.
 
 ## [Yayınlanmadı]
 
+## [2.21.0] - 2026-12-26
+
+2.13.0 için ayrılan anlamca arama işi. Yalnız Ollama açıkken çalışır; kapalıyken arama aynıdır.
+
+- **Anlamca arama ayarlandı:** benzerliği yüksek not ortak kelime olmadan da gelir; benzerliği daha düşük not için ortak kelime de gerekir. Kasanın kopyasında 22 gerçek soruda doğru not kendiliğinden 7 yerine 16 kez geldi (saklı yarıda 9'da 5 yerine 7). Alakasız mesaja not 66'da 7'den 10'a çıktı; saklı yarıda hedef (33'te 4) tutmadı, 6 oldu. Bedeli: mesaja eklenen not metni ortalama 190 token yerine 404, süre 0,12 sn yerine 0,25 sn. ("Geldi": ilk üç not içinde.)
+- **Soğuk model yüklenir:** kısa süreli hook isteği kapanınca Ollama yüklemeyi iptal ediyordu, bu yüzden model hiç yüklenmiyordu. Artık ayrı bir süreç yükler: ilk mesaj kelimeyle aranır, model hazır olunca anlamca arama başlar.
+- Arka plandaki vektör süreçleri, açık projenin klasöründeki aynı adlı Python dosyalarını artık yüklemez.
+
 ## [2.20.0] - 2026-12-26
 
 2.19 modelleme dersleri yalnız kasaya yazıldı, kod sürümü çıkmadı.
