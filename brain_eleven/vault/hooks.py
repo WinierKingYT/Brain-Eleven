@@ -1656,7 +1656,12 @@ def handle_user_prompt(
             blocks.append(cand["block"])
             given.append((cand["rel_path"], cand["title"]))
 
-    if not blocks and not std_text:
+    repeat = None
+    if track_corrections and not payload.get("agent_id"):
+        from .repeats import repeat_line
+
+        repeat = repeat_line(vault_root, prompt, _safe_project_name(project), session_id)
+    if not blocks and not std_text and not repeat:
         return {}
     sess["injected"] = injected
     if given:
@@ -1664,10 +1669,12 @@ def handle_user_prompt(
 
         remember_prompt_hits(sess, given, payload.get("transcript_path"))
     _atomic_write_json(state_path, sess)
-    parts = [std_text] if std_text else []
+    parts = [part for part in (repeat, std_text) if part]
     if blocks:
         parts.append(PROMPT_NOTES_HEADER + "\n\n".join(blocks))
-    text = _cap_for_client("\n\n".join(parts), client, MAX_PROMPT_CHARS)
+    # The notes were fitted before the repeat line was known; it must not push out a note counted as given.
+    room = MAX_PROMPT_CHARS + (len(repeat) + 2 if repeat else 0)
+    text = _cap_for_client("\n\n".join(parts), client, room)
     return {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": text}}
 
 

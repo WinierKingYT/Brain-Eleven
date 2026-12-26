@@ -17,6 +17,7 @@ geçemez (`tests/test_v2_status_file.py`): biten işin ayrıntısı PR'da ve
 
 ## Şu an (2026-12-26)
 
+- **Sürüm 2.23.0:** tekrar yakalayıcı; aynı şey en az bir saat sonra başka oturumda ikinci kez anlatılınca ajan kural önerir, kendiliğinden yazmaz. Ollama açık olmalı. 598 gerçek mesajda 6 uyarı, 4'ü yerinde (eşik aynı veride seçildi).
 - **Sürüm 2.22.0:** Codex'te aynı 11 beceri ve kısa komutlar (`$devam` gibi). Geçici projede gerçek Codex ile `$durum`, `$konus`, `$devam` ve kart okuma denendi; `$birlestir` denenmedi. Kartın kendiliğinden gelmesi hâlâ `/hooks` onayını bekler.
 - **Sürüm 2.21.0:** anlamca arama ölçüldü ve ayarlandı (2.13 işi). Kasanın kopyasında 22 gerçek soruda doğru not 7'den 16'ya çıktı; alakasız not 66'da 7'den 10'a. Saklı yarıda alakasız not hedefi (4/33) tutmadı: 6/33. Eşiği saklı yarıya bakarak yeniden ayarlama. Çalışması için Ollama açık olmalı.
 - **Sürüm 2.20.0:** kısa komutlar `/devam`, `/durum`, `/birlestir`, `/konus` (Claude Code).
@@ -48,16 +49,16 @@ geçemez (`tests/test_v2_status_file.py`): biten işin ayrıntısı PR'da ve
 
 Eleven'ın verdiği sıra (26 Aralık). Her biri ayrı PR, önce kısa plan:
 
-1. Tekrar yakalayıcı: Eleven aynı şeyi ikinci kez anlatınca kural önerir, kendiliğinden yazmaz.
-2. Kararlarını toplama: eski oturumlardan Eleven'ın kendi karar ve fikirleri, kaynağıyla kısa liste. O onaylamadan hiçbiri onun kararı diye işaretlenmez.
-3. Not temizliği: önce var olan `beyin-toparla`, yeni kod yalnız gerekirse. Not silinmez; Eleven'ın kararını eskitmeden önce ona sorulur.
-4. Elle değişikliği geri alma: Obsidian'da elle değişen ya da silinen not da geri alınabilsin.
-5. Jane: tanım sorusu şimdilik bekler.
+1. Kararlarını toplama: eski oturumlardan Eleven'ın kendi karar ve fikirleri, kaynağıyla kısa liste. O onaylamadan hiçbiri onun kararı diye işaretlenmez.
+2. Not temizliği: önce var olan `beyin-toparla`, yeni kod yalnız gerekirse. Not silinmez; Eleven'ın kararını eskitmeden önce ona sorulur.
+3. Elle değişikliği geri alma: Obsidian'da elle değişen ya da silinen not da geri alınabilsin.
+4. Jane: tanım sorusu şimdilik bekler.
 
 ## Denenip alınmayanlar
 
 Aynı şeyi yeniden denemeden önce bak; yeni veri yoksa sonuç değişmez.
 
+- Tekrar eden düzeltmeyi ortak kelimeyle bulmak: gerçek mesajlarda 6 eşleşmenin en çok 2'si gerçek tekrardı. Bütün mesajları anlamca karşılaştırmak: çoğu "devam et", "sırada ne var".
 - Eşanlam ağırlığını 0.5 → 0.7 yapmak: farklı kelimeyle sorulan 1 soru düzeldi, zamanlı sorular 1.0 → 0.9 düştü. Asıl aday vektör arama.
 - `context-pack` not dizininin (`--index`) varsayılan açık olması: token %10'dan fazla arttı, zor sette 2 vaka kaybetti.
 - Eşit standartlarda kart başlığını da saymak: yanlış enjeksiyon 1 → 2.
