@@ -472,17 +472,23 @@ def standard_promote(vault: str | Path, slug: str, number: int) -> dict[str, Any
 
 
 def _write_taste(vault_root: Path, card_rel: str, work: str, line: str) -> None:
-    """One line per work: a new verdict replaces the older one (Denemeler.md keeps every verdict)."""
+    """One line per work: a new verdict replaces the older one (Denemeler.md keeps every verdict).
+
+    The same verdict without Eleven's reason keeps the reason he gave before: a guess never replaces his word.
+    """
     for attempt in range(5):
         cur = note_read(vault_root, card_rel)
         body = cur["body"]
+        new, given = line, line.split(" · ", 3)
         for old in _section_lines(body, TASTE_SECTION):
-            parts = old.split(" · ")
+            parts = old.split(" · ", 3)
             if len(parts) >= 4 and normalize_turkish(parts[2]) == normalize_turkish(work):
                 body = _remove_item_text(body, TASTE_SECTION, old)
+                if parts[1] == given[1] and parts[3].startswith("Eleven: ") and not given[3].startswith("Eleven: "):
+                    new = " · ".join([*given[:3], parts[3]])
         try:
             note_edit(
-                vault_root, card_rel, expected_hash=cur["sha256"], body=insert_section_lines(body, TASTE_SECTION, [line])
+                vault_root, card_rel, expected_hash=cur["sha256"], body=insert_section_lines(body, TASTE_SECTION, [new])
             )
             return
         except NoteConflictError:
@@ -539,6 +545,8 @@ def standard_record(
             raise ValueError(f"verdict must be one of {', '.join(VERDICTS)}")
         if not _require_str(source, "source").strip():
             raise ValueError("--verdict needs --source (the name of the work Eleven judged)")
+        if len(clean_reason) > 300:
+            raise ValueError("--reason is too long (max 300 characters)")
         if clean_soz and not clean_reason:
             raise ValueError("--soz needs --reason")
         if clean_reason and clean_soz.startswith("eleven-"):

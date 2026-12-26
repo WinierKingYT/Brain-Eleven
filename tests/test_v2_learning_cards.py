@@ -415,3 +415,24 @@ def test_verdict_refuses_incomplete_input_before_writing(tmp_path, extra):
     with pytest.raises(ValueError):
         standard_record(vault, slug, outcome="ilk", **extra)
     assert note_read(vault, f"Bilgi/Standartlar/{slug}/Denemeler.md")["sha256"] == before
+
+
+def test_a_verdict_without_his_reason_keeps_the_reason_eleven_gave(tmp_path):
+    vault = tmp_path / "kasa"
+    init_vault(vault)
+    slug = standard_init(vault, "NPC Kartı")["slug"]
+
+    def record(**kw):
+        standard_record(vault, slug, outcome="x", source="postacı", **kw)
+        body = note_read(vault, f"Bilgi/Standartlar/{slug}/Kart.md")["body"]
+        return [ln for ln in body.splitlines() if " · postacı · " in ln]
+
+    record(verdict="begendi", reason="yüzü sade · renkler az", soz="eleven-fikir")
+    for extra in ({}, {"reason": "renk"}):
+        lines = record(verdict="begendi", **extra)
+        assert len(lines) == 1 and lines[0].endswith("beğendi · postacı · Eleven: yüzü sade · renkler az")
+    # a changed mind does not carry the old reason over
+    lines = record(verdict="begenmedi")
+    assert len(lines) == 1 and lines[0].endswith("beğenmedi · postacı · nedenini söylemedi")
+    with pytest.raises(ValueError, match="too long"):
+        record(verdict="begendi", reason="a" * 301)

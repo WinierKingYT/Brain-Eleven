@@ -1178,6 +1178,9 @@ def main(argv: list[str] | None = None) -> int:
             elif args.command == "standard-record" and args.promote is not None:
                 from .vault.standards import standard_promote
 
+                if args.verdict or args.reason or args.soz:
+                    raise ValueError("--promote cannot be combined with --verdict, --reason or --soz")
+
                 result = standard_promote(vault, args.slug, args.promote)
             elif args.command == "standard-record":
                 from .vault import standard_record
