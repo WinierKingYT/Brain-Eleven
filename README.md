@@ -64,6 +64,7 @@ When running skills from outside the Brain-Eleven repo, install editable once (`
 - `beyin-maden` — Turn finished long sessions (mining queue) into evidence-backed decisions, lessons and open questions
 - `beyin-derle` — Compile many lessons on one topic into a single reusable checklist note
 - `beyin-toparla` — Weekly tidy: merge duplicates, retire outdated decisions (never deletes notes)
+- `/devam`, `/durum`, `/birlestir`, `/konus` — Owner-typed short commands: continue, read-only status, merge when green and reviewed, talk only
 
 ## Releases
 
