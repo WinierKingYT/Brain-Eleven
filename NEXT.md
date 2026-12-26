@@ -17,7 +17,7 @@ geçemez (`tests/test_v2_status_file.py`): biten işin ayrıntısı PR'da ve
 
 ## Şu an (2026-12-26)
 
-- **2.19 modelleme dersleri (kod değişmedi, sürüm numarası artmadı):** en az iki oturumda tekrar eden 7 hata ve çözümü kasada `roblox-3b-modelleme` kartında. Temiz bağlamda tek ajan tam kartı ilk adımda okudu, demirci dükkânında 7 hatanın hiçbiri çıkmadı, yeni bir farkı karta yazdı. Tek deneme ve kartsız karşılaştırma yok: kanıt değil.
+- **2.19 modelleme dersleri (kod değişmedi, sürüm numarası artmadı):** en az iki oturumda tekrar eden 6 hata ve çözümü kasada `roblox-3b-modelleme` kartında. Temiz bağlamda tek ajan tam kartı okudu (kartın yolu ve okuma maddesi görev metnindeydi); demirci dükkânının tesliminde 6 hata yok, ara turlarda üç yakın sorunu kendisi düzeltti. Tek deneme, kartsız karşılaştırma yok: kanıt değil.
 - **Sürüm 2.18.0:** hiç kullanılmamış iki komut (`measure`, `recall-probe`) kaldırıldı. `search`, `links`, `map`, `tags`, `questions`, `task-create`, `task-update` da hiç çağrılmamış ama dış sözleşmede (`contract_baseline.json`); silmek Eleven'ın kararı.
 - **Sürüm 2.17.0:** yeni proje eski karar, stil ve hatalardan seçilmiş bir başlangıç notuyla açılır (`project add --konu`).
 - **Sürüm 2.16.0:** projeler arası ders aktarımı; genel ders kendi projesinde kilitli kalmaz. Kasanın kopyasında başka projeden sorulan 7 sorudan ders gelen 2'den 6'ya çıktı, gereksiz not değişmedi.
