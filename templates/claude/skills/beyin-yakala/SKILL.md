@@ -1,6 +1,6 @@
 ---
 name: beyin-yakala
-description: "yakalananları işle", "gelen kutusu", "beyne attıklarım", "şunu beyne at" denince ya da Gelen/ klasörüne atılmış bağlantı, dosya veya notları işlemek gerektiğinde kullan.
+description: '"yakalananları işle", "gelen kutusu", "beyne attıklarım", "şunu beyne at" denince ya da Gelen/ klasörüne atılmış bağlantı, dosya veya notları işlemek gerektiğinde kullan.'
 ---
 
 # Beyin yakala (v2)

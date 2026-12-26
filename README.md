@@ -43,7 +43,7 @@ python -m brain_eleven --vault C:\path\to\Brain-Eleven-Kasa install
 python -m brain_eleven --vault C:\path\to\Brain-Eleven-Kasa doctor --ozet
 ```
 
-When running skills from outside the Brain-Eleven repo, install editable once (`pip install --no-build-isolation --no-deps -e .`) or run `.\kur.ps1 -Kasa <yol>` on Windows to register the repo path in Python's user site-packages (`-Guncelle` pulls updates cleanly, `-Codex` also installs the Codex hooks). `kur.ps1` ends with the `doctor --ozet` summary; a "dikkat gerekiyor" status there is not an install failure, it lists the steps left (e.g. approving hooks in Codex `/hooks`).
+When running skills from outside the Brain-Eleven repo, install editable once (`pip install --no-build-isolation --no-deps -e .`) or run `.\kur.ps1 -Kasa <yol>` on Windows to register the repo path in Python's user site-packages (`-Guncelle` pulls updates cleanly, `-Codex` also installs the Codex hooks and skills). `kur.ps1` ends with the `doctor --ozet` summary; a "dikkat gerekiyor" status there is not an install failure, it lists the steps left (e.g. approving hooks in Codex `/hooks`).
 
 ## CLI Highlights
 
@@ -64,7 +64,7 @@ When running skills from outside the Brain-Eleven repo, install editable once (`
 - `beyin-maden` — Turn finished long sessions (mining queue) into evidence-backed decisions, lessons and open questions
 - `beyin-derle` — Compile many lessons on one topic into a single reusable checklist note
 - `beyin-toparla` — Weekly tidy: merge duplicates, retire outdated decisions (never deletes notes)
-- `/devam`, `/durum`, `/birlestir`, `/konus` — Owner-typed short commands: continue, read-only status, merge when green and reviewed, talk only
+- `/devam`, `/durum`, `/birlestir`, `/konus` — Owner-typed short commands: continue, read-only status, merge when green and reviewed, talk only (in Codex: `$devam` …)
 
 ## Releases
 

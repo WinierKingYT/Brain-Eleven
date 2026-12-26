@@ -2,7 +2,7 @@
 # Notlar kasada kalır; çalışma durumu (~/.brain-eleven/state/) ve kod reposu ayrıdır.
 #   .\kur.ps1 -Kasa "C:\Yol\Brain-Eleven-Kasa"
 #   .\kur.ps1 -Kasa "C:\Yol\Brain-Eleven-Kasa" -Guncelle
-#   .\kur.ps1 -Kasa "C:\Yol\Brain-Eleven-Kasa" -Codex   (Codex hook'larını da kurar)
+#   .\kur.ps1 -Kasa "C:\Yol\Brain-Eleven-Kasa" -Codex   (Codex hook'larını ve becerilerini de kurar)
 #   .\kur.ps1 -Kasa "C:\Yol\Brain-Eleven-Kasa" -Antigravity   (Antigravity hook'unu da kurar)
 # Sonda kısa Türkçe durum özeti (doctor --ozet) ve kalan adımlar yazılır.
 param(

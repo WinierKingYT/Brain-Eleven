@@ -38,7 +38,7 @@ Ajana doğal dille söyleyebileceklerin (beceriler):
 | "beyin çalışmıyor" | `beyin-doktor` | sorunu bulur, durumu kısa özetle anlatır |
 | "beynimi güncelle" | `beyin-guncelle` | kodu günceller, gerekirse geri alır |
 
-Claude Code'da kendin yazdığın kısa komutlar (ajan bunları kendiliğinden açmaz; ardına söz ekleyebilirsin,
+Kendin yazdığın kısa komutlar; Codex'te `/` yerine `$` yazılır, ör. `$devam` (ajan bunları kendiliğinden açmaz; ardına söz ekleyebilirsin,
 örneğin `/konus menü nasıl olsun`):
 
 | Komut | Ne yapar |
@@ -47,6 +47,8 @@ Claude Code'da kendin yazdığın kısa komutlar (ajan bunları kendiliğinden a
 | `/durum` | ne bitti, ne kaldı, sırada ne var; hiçbir şeyi değiştirmez |
 | `/birlestir` | testler yeşilse ve başka bir ajan incelediyse birleştirir |
 | `/konus` | yalnız konuşur; sen "yap" diyene kadar hiçbir şeyi değiştirmez |
+
+Claude Code `/durum` ve `/konus` sırasında dosya düzenleme araçlarını kapatır; Codex'te bu yalnız talimattır.
 
 Hızlı not: `python -m brain_eleven yakala ekle "<bağlantı, dosya ya da metin>"`. Windows'ta
 `yakala kur` bunun için `Ctrl+Alt+B` kısayolu ekler.
