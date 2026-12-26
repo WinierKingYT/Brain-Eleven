@@ -18,6 +18,7 @@ import sys
 from typing import Any
 import unicodedata
 
+from brain_eleven.projects.registry import ProjectRegistry
 from brain_eleven.runtime.capture_safety import contains_any_secret
 from brain_eleven.runtime.secret_check import contains_secret
 
@@ -419,6 +420,8 @@ def write_learning(
     if clean_mined:
         validate_note_content_safe(clean_mined)
     target_scope = (scope or "shared").strip() or "shared"
+    if project and ProjectRegistry(state_dir_for_vault(vault_root) / "project-registry.json").is_client_project(project):
+        target_scope = "project"  # a client project's lesson never leaves it
     clean_trace_id = resolve_trace_id(trace_id)
 
     slug = _slug(clean_title, limit=48)
@@ -447,7 +450,11 @@ def write_learning(
             cur_scope = str(current["frontmatter"].get("scope") or "").strip()
             cur_project = normalize_turkish(str(current["frontmatter"].get("project") or "").strip())
             foreign = cur_project and cur_scope.lower() != "shared" and cur_project != normalize_turkish((project or "").strip())
-            if foreign or str(current["frontmatter"].get("validity") or "").strip().lower() == "rejected":
+            # A lesson kept to one project may not be added to a note every project reads.
+            widens = bool(project) and target_scope == "project" and (cur_scope.lower() == "shared" or not cur_project)
+            # A shared lesson would stay hidden in a kept note, or open that note's older text to every project.
+            hides = scope == "shared" == target_scope and bool(cur_project) and cur_scope.lower() != "shared"
+            if foreign or widens or hides or str(current["frontmatter"].get("validity") or "").strip().lower() == "rejected":
                 rel_path = next_path()  # nobody would find the lesson there, or it would open another project's note
                 continue
             if clean_soz == SOZ_DECISION != note_soz(current["frontmatter"]) and not clean_title.endswith(decision_suffix):

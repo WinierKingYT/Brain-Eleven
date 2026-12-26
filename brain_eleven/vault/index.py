@@ -2018,6 +2018,13 @@ def build_match_excerpt(body: str, query_tokens: list[str], *, max_chars: int = 
     return _render(chosen)
 
 
+def origin_suffix(note_project: str, project: str | None) -> str:
+    """Text added after a note's heading when a shared lesson comes from another project than *project*."""
+    if not note_project or not project or normalize_turkish(note_project) == normalize_turkish(project):
+        return ""
+    return " · başka projeden"  # no name: it may be a client's
+
+
 def _row_in_scope(
     row: sqlite3.Row,
     *,
@@ -2244,7 +2251,7 @@ def build_query_context(
     primary_selected: list[dict[str, Any]] = []
     for hit in hits:
         link_target = re.sub(r"\.md$", "", hit["rel_path"], flags=re.IGNORECASE)
-        header = f"### [[{link_target}]] ({hit['title']}){soz_suffix(hit.get('soz', ''))}"
+        header = f"### [[{link_target}]] ({hit['title']}){soz_suffix(hit.get('soz', ''))}{origin_suffix(hit.get('project', ''), project)}"
         hit_meta = {k: v for k, v in hit.items() if k != "body"}
         older = older_by_hit.get(hit["rel_path"]) or []
         if older:
@@ -2298,7 +2305,8 @@ def build_query_context(
                     src_target = re.sub(r"\.md$", "", src_rel, flags=re.IGNORECASE)
                     t_title = _shown_title(row)
                     t_soz = "" if row_is_untrusted(row) else _row_soz(row["frontmatter_json"])
-                    header = f"### [[{t_target}]] ({t_title}) *(via [[{src_target}]])*{soz_suffix(t_soz)}"
+                    origin = origin_suffix(row["project"] or "", project)
+                    header = f"### [[{t_target}]] ({t_title}) *(via [[{src_target}]])*{soz_suffix(t_soz)}{origin}"
                     hit_meta = {
                         "rel_path": t_rel,
                         "title": t_title,

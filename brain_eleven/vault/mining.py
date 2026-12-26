@@ -757,6 +757,7 @@ def mine_prepare(
     }
 
 
+_SHAREABLE_KINDS = ("lesson", "mistake", "technique")  # a decision or a question belongs to its project
 _MIN_OWNER_EVIDENCE_CHARS = 4  # "evet" counts, a stray letter does not
 _OWNER_LINE = re.compile(r"\[Kullanıcı \d+\] ")
 
@@ -808,8 +809,14 @@ def _validate_apply_items(raw_payload: Any, job_project: str) -> list[dict[str, 
             soz = validate_soz(item.get("soz"))
         except ValueError as exc:
             raise ValueError(f"Öğe #{idx} {exc}") from None
+        scope = _clean_line(str(item.get("scope") or "project")).lower()
+        if scope not in ("project", "shared"):
+            raise ValueError(f"Öğe #{idx} geçersiz scope: {scope!r}")
+        if scope == "shared" and kind not in _SHAREABLE_KINDS:
+            raise ValueError(f"Öğe #{idx}: `scope: shared` yalnız {', '.join(_SHAREABLE_KINDS)} için")
         validated.append(
             {
+                "scope": scope,
                 "soz": soz,
                 "kind": kind,
                 "title": title,
@@ -920,7 +927,9 @@ def mine_apply(
             questions.append(q_res)
             continue
 
-        if it["kind"] == "technique" and it["standard"]:
+        client_project = bool(item_proj) and reg.is_client_project(item_proj)
+        shared = not item_proj or (it["scope"] == "shared" and not client_project)
+        if it["kind"] == "technique" and it["standard"] and not client_project:
             # B10: a technique tied to a standard becomes a candidate in Denemeler.md, never a card line.
             from .standards import standard_add_candidate
 
@@ -937,8 +946,16 @@ def mine_apply(
             candidates.append({"standard": c_res["slug"], "title": it["title"], "path": c_res["trials_path"]})
             continue
 
-        similar = find_similar_notes(vault_root, it["title"], it["body"], project=item_proj, limit=1)
-        cur = note_read(vault_root, similar[0]["rel_path"]) if similar else None
+        # Evidence joins a note with the same readers: a kept lesson would leak from a shared note, a shared one
+        # would stay hidden in a kept note.
+        cur = None
+        for cand in find_similar_notes(vault_root, it["title"], it["body"], project=item_proj, limit=5):
+            note = note_read(vault_root, cand["rel_path"])
+            fm = note["frontmatter"]
+            open_to_all = not fm.get("project") and not note["path"].startswith("Projeler/")
+            if shared == (open_to_all or str(fm.get("scope") or "").strip().lower() == "shared"):
+                cur = note
+                break
         # The owner's decision goes into another decision note or its own, never into a note of someone else's.
         if cur is not None and (soz != SOZ_DECISION or note_soz(cur["frontmatter"]) == SOZ_DECISION):
             target_rel = cur["path"]
@@ -964,7 +981,7 @@ def mine_apply(
                 client=effective_client,
                 author=miner_author,
                 mined_from=session_hash,
-                scope="project" if item_proj else "shared",
+                scope="shared" if shared else "project",
                 log_daily=False,
                 soz=soz,
             )

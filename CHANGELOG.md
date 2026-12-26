@@ -17,6 +17,12 @@ Paket kayıtlarına (PyPI vb.) yayın yapılmaz.
 
 ## [Yayınlanmadı]
 
+## [2.16.0] - 2026-12-26
+
+- **Projeler arası ders aktarımı:** oturum madenciliği her dersi kendi projesine kilitliyordu. Artık genel ders, hata ve teknik `"scope": "shared"` ile bütün projelere açılır. Karar ve soru paylaşılmaz; müşteri projesinin dersi (`learn` ile yazılan da) projede kalır.
+- Başka projeden gelen notun başlığında "başka projeden" yazar.
+- Madenden çıkan ders, yalnız kapsamı aynı olan benzer nota ek kanıt olur; projede kalan ders paylaşılan nota yazılmaz.
+
 ## [2.15.0] - 2026-12-26
 
 - **Stil hafızası:** Eleven'ın beğendiği ve beğenmediği işler karta yazılır ve benzer iş açılınca ajana gider: `standard-record <slug> --source "<iş>" --verdict begendi|begenmedi`. Aynı işe yeni söz eskisinin yerine geçer; eskisi `Denemeler.md`'de kalır.

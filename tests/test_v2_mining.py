@@ -27,6 +27,8 @@ from brain_eleven.vault import (
     note_read,
     parse_transcript_jsonl,
     state_dir_for_vault,
+    standard_init,
+    write_learning,
 )
 
 FIXTURES_DIR = Path(__file__).resolve().parent / "fixtures" / "mining"
@@ -522,3 +524,70 @@ def test_a_long_first_message_does_not_hide_the_session(tmp_path: Path) -> None:
     assert "[Asistan 1] Baktım" in out["extract_text"]
     assert "Karar 7: menü mavi kalsın" in out["extract_text"]
     assert out["used_tokens"] <= out["token_cap"]
+
+
+def test_a_shared_lesson_reaches_another_project_and_names_its_origin(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    vault = _setup_vault(tmp_path, monkeypatch)
+    roots = {}
+    for label, extra in (("Alfa", []), ("Beta", []), ("Musteri", ["--client-project"])):
+        roots[label] = tmp_path / label
+        roots[label].mkdir()
+        assert main(["--vault", str(vault), "project", "add", str(roots[label]), "--label", label, *extra]) == 0
+
+    def mine(project: str, items: list[dict]) -> dict:
+        transcript = tmp_path / f"{project}.jsonl"
+        rows = [{"type": "user", "message": {"role": "user", "content": f"{project} şema görevleri paralel yürümesin {i}"}} for i in range(6)]
+        transcript.write_text("\n".join(json.dumps(r) for r in rows), encoding="utf-8")
+        enqueue_mining_job(vault, {"session_id": project + items[0]["body"], "transcript_path": str(transcript)}, project=project, client="claude")
+        job_id = mine_prepare(vault, client="claude", pick_next=True)["job"]["job_id"]
+        out = tmp_path / f"{project}.json"
+        out.write_text(json.dumps(items), encoding="utf-8")
+        return mine_apply(vault, job_id=job_id, file_path=out, client="claude")
+
+    base = {"kind": "lesson", "confidence": "high", "evidence": "şema görevleri paralel yürümesin 1"}
+    schema = {**base, "title": "Veritabanı şemasını değiştiren görevler paralel yürümez", "body": "Şemayı değiştiren iki görev sırayla yapılır."}
+    port = {**base, "title": "Panel kapısı sabit kalsın", "body": "Panel 4310 kapısında açılır."}
+    created = mine("Alfa", [{**schema, "scope": "shared"}, port])["created"]
+    assert [note_read(vault, p)["frontmatter"]["scope"] for p in created] == ["shared", "project"]
+
+    def ask(root: str, prompt: str) -> str:
+        out = dispatch_hook(vault, "claude", "UserPromptSubmit", {"session_id": root + prompt, "cwd": str(roots[root]), "prompt": prompt})
+        return (out.get("hookSpecificOutput") or {}).get("additionalContext", "")
+
+    question = "veritabanı şemasını değiştiren iki görev paralel yürür mü?"
+    answer = ask("Beta", question)
+    assert "· başka projeden" in answer and "Alfa" not in answer
+    assert "yürümez" in ask("Alfa", question) and "başka projeden" not in ask("Alfa", question + " peki")
+    assert "4310" not in ask("Beta", "panel kapısı sabit mi, hangi kapıda açılır?")
+
+    client = mine("Musteri", [{**base, "scope": "shared", "title": "Ödeme ekranı yavaş ağda donar", "body": "Zaman aşımı eklenir."}])
+    assert note_read(vault, client["created"][0])["frontmatter"]["scope"] == "project"
+    before = note_read(vault, created[0])["sha256"]
+    again = mine("Musteri", [{**schema, "body": "Şemayı değiştiren iki görev sırayla yapılır, müşteri böyle istedi."}])
+    assert again["updated"] == [] and note_read(vault, again["created"][0])["frontmatter"]["scope"] == "project"
+    assert note_read(vault, created[0])["sha256"] == before
+
+    # `learn` keeps a client's lesson too, and its technique does not reach a shared card
+    learned = write_learning(vault, "Zımpara ince olmalı", "Kaplama öncesi ince zımpara.", project="Musteri")
+    assert note_read(vault, learned["path"])["frontmatter"]["scope"] == "project"
+    slug = standard_init(vault, "Kaplama")["slug"]
+    tech = mine("Musteri", [{**base, "kind": "technique", "standard": slug, "title": "Astar iki kat", "body": "Astar iki kat sürülür."}])
+    assert tech["candidates"] == [] and note_read(vault, tech["created"][0])["frontmatter"]["scope"] == "project"
+
+    # a kept lesson does not join another project's shared note, a shared one is not hidden in a kept note
+    kept = mine("Beta", [{**schema, "body": "Şemayı değiştiren iki görev sırayla yapılır, Beta düzeni."}])
+    assert kept["updated"] == [] and note_read(vault, created[0])["sha256"] == before
+    port_all = mine("Alfa", [{**port, "body": "Panel 4310 kapısında açılır, her projede.", "scope": "shared"}])
+    assert port_all["updated"] == [] and note_read(vault, port_all["created"][0])["frontmatter"]["scope"] == "shared"
+    more = mine("Alfa", [{**port, "body": "Panel yine 4310 kapısında açılır."}])
+    assert more["updated"] == [created[1]]
+
+    # an old project note without a scope is kept too: a shared lesson of the same title does not open it
+    note_create(vault, "Bilgi/Kavramlar/tugla-islatilir.md", "# Tuğla ıslatılır\n\nAlfa'ya özel eski içerik.\n",
+                frontmatter={"title": "Tuğla ıslatılır", "type": "learning", "project": "Alfa"}, allow_similar=True)
+    brick = mine("Alfa", [{**base, "scope": "shared", "title": "Tuğla ıslatılır", "body": "Örmeden önce tuğla ıslatılır."}])
+    assert brick["updated"] == [] and brick["created"] != ["Bilgi/Kavramlar/tugla-islatilir.md"]
+    assert "scope" not in note_read(vault, "Bilgi/Kavramlar/tugla-islatilir.md")["frontmatter"]
+
+    with pytest.raises(ValueError, match="shared"):
+        mine("Beta", [{**schema, "kind": "decision", "scope": "shared"}])
