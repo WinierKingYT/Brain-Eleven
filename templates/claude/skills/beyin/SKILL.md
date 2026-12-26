@@ -78,6 +78,7 @@ her zaman aşağıdaki kilitli ve hash kontrollü CLI komutlarını kullan:
    - Kartta `paths` varsa projede `standard-rules --project-dir <proje> --exclude` dosya türüne bağlı kural üretir; Codex için `--format agents` AGENTS.md bloğunu basar.
    - Yeni standart açmak: `standard-init "<Ad>" --domain "<Alan>" --reference "<Yol/URL>"`
    - Örnekten öğrenmek (model, çizim, bileşen, arayüz): örneği ölç; oran, sayı, açı, renk sayısı ve sırayı Teknikler'e yaz, örneğin kendi içeriğini yazma. Birden çok örnek varsa hepsinde aynı kalanı al. Kural ve sayı ilk cümlede dursun: sonraki ajana yalnız o gider. Kartı 2.000 karakterlik öze sığdır.
+   - Beğeni (görsel, arayüz, metin): Eleven beğendiğini ya da beğenmediğini söyleyince `standard-record <slug> --outcome "<ne oldu>" --source "<işin adı>" --verdict begendi|begenmedi`. Nedenini o söylediyse `--reason "<onun sözü>" --soz eleven-fikir`; söylemediyse ya boş bırak ya da tahminini `--soz` olmadan yaz, kart onu "ajanın tahmini" diye ayırır. Bu türün kartı yoksa önce `standard-init` ile iki üç ayırt edici etiketle aç. Tek beğeniden teknik ya da kontrol maddesi yazma.
    - Deneme sonucu ve fark kaydetmek: `standard-record <slug> --outcome "<sonuç>" --mode with_card --tokens <sayı> --turns <tur> --diff-note "<fark>"` (`--source "<kaynak>"`; eski bir farkın yerine geçiyorsa `--supersedes <no>`, eskisi `Denemeler.md`'ye taşınır). Aday farkı karta almak: `standard-record <slug> --promote <no>`. `standard-list --json` kartın `tools` listesini (araç yolu + tek satır açıklama) verir.
 
 ## Kimin Sözü (`soz`)

@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 from typing import Any
 
-from .frontmatter import UNTRUSTED_LABEL, is_private, is_untrusted, label_untrusted, note_description, parse_note, validate_description
+from .frontmatter import UNTRUSTED_LABEL, is_private, is_untrusted, label_untrusted, note_description, parse_note, validate_description, validate_soz
 from .index import sync_vault
 from .paths import is_safe_vault_file, validate_vault_root
 from .search_text import normalize_turkish
@@ -311,6 +311,8 @@ def standard_list(vault: str | Path) -> dict[str, Any]:
 LEARNED_SECTION = "Öğrenilen Farklar"
 RETIRED_SECTION = "Eskiyen Farklar"
 CANDIDATE_SECTION = "Aday Farklar"
+TASTE_SECTION = "Eleven'ın Beğenisi"
+VERDICTS = {"begendi": "beğendi", "begenmedi": "beğenmedi"}
 
 
 def _section_bounds(lines: list[str], heading: str) -> tuple[int, int] | None:
@@ -469,6 +471,31 @@ def standard_promote(vault: str | Path, slug: str, number: int) -> dict[str, Any
     return {"status": "PROMOTED", "slug": std_slug, "card_path": card_rel, "item": item}
 
 
+def _write_taste(vault_root: Path, card_rel: str, work: str, line: str) -> None:
+    """One line per work: a new verdict replaces the older one (Denemeler.md keeps every verdict).
+
+    The same verdict without Eleven's reason keeps the reason he gave before: a guess never replaces his word.
+    """
+    for attempt in range(5):
+        cur = note_read(vault_root, card_rel)
+        body = cur["body"]
+        new, given = line, line.split(" · ", 3)
+        for old in _section_lines(body, TASTE_SECTION):
+            parts = old.split(" · ", 3)
+            if len(parts) >= 4 and normalize_turkish(parts[2]) == normalize_turkish(work):
+                body = _remove_item_text(body, TASTE_SECTION, old)
+                if parts[1] == given[1] and parts[3].startswith("Eleven: ") and not given[3].startswith("Eleven: "):
+                    new = " · ".join([*given[:3], parts[3]])
+        try:
+            note_edit(
+                vault_root, card_rel, expected_hash=cur["sha256"], body=insert_section_lines(body, TASTE_SECTION, [new])
+            )
+            return
+        except NoteConflictError:
+            if attempt == 4:
+                raise
+
+
 def standard_record(
     vault: str | Path,
     slug: str,
@@ -481,8 +508,14 @@ def standard_record(
     diff_note: str = "",
     source: str = "",
     supersedes: int | None = None,
+    verdict: str = "",
+    reason: str = "",
+    soz: str = "",
 ) -> dict[str, Any]:
     """Append a trial evaluation to Denemeler.md and optionally fold diff_note into Kart.md.
+
+    *verdict* (2.15.0): Eleven liked or disliked the work named by *source*; one line per work goes to the card's
+    "Eleven'ın Beğenisi". *soz* says whose word *reason* is; without it the reason is written as the agent's guess.
 
     B10: the card line is ``- YYYY-MM-DD · <kaynak> · <fark>`` added at the end of "Öğrenilen Farklar"
     (existing items stay as they are). ``supersedes=N`` moves item N of that section out of the card into
@@ -504,7 +537,26 @@ def standard_record(
             raise ValueError("--supersedes needs --diff-note (the item that replaces it)")
         if isinstance(supersedes, bool) or not isinstance(supersedes, int) or supersedes < 1:
             raise ValueError("supersedes must be an item number >= 1")
-    for piece in (clean_outcome, clean_feedback, clean_diff, clean_source):
+    clean_reason = _single_line(_require_str(reason, "reason"))
+    clean_soz = validate_soz(soz)
+    taste_line = ""
+    if verdict:
+        if verdict not in VERDICTS:
+            raise ValueError(f"verdict must be one of {', '.join(VERDICTS)}")
+        if not _require_str(source, "source").strip():
+            raise ValueError("--verdict needs --source (the name of the work Eleven judged)")
+        if len(clean_reason) > 300:
+            raise ValueError("--reason is too long (max 300 characters)")
+        if clean_soz and not clean_reason:
+            raise ValueError("--soz needs --reason")
+        if clean_reason and clean_soz.startswith("eleven-"):
+            why = f"Eleven: {clean_reason}"
+        else:
+            why = "nedenini söylemedi" + (f" (ajanın tahmini: {clean_reason})" if clean_reason else "")
+        taste_line = f"{VERDICTS[verdict]} · {clean_source} · {why}"
+    elif clean_reason or clean_soz:
+        raise ValueError("--reason and --soz need --verdict")
+    for piece in (clean_outcome, clean_feedback, clean_diff, clean_source, taste_line):
         if piece:
             validate_note_content_safe(piece)
 
@@ -536,6 +588,8 @@ def standard_record(
         entry_lines.append(f"- **Tur:** {turns}")
     if clean_diff:
         entry_lines.append(f"- **Öğrenilen Fark:** {clean_diff}")
+    if taste_line:
+        entry_lines.append(f"- **Beğeni:** {taste_line}")
     entry_block = "\n".join(entry_lines) + "\n"
 
     for attempt in range(5):
@@ -573,6 +627,10 @@ def standard_record(
                 if attempt == 4:
                     raise
 
+    if taste_line:
+        _write_taste(vault_root, card_rel, clean_source, f"- {now.strftime('%Y-%m-%d')} · {taste_line}")
+        card_updated = True
+
     from .records import log_daily_activity
 
     daily_status = "ok"
@@ -607,8 +665,14 @@ def standard_record(
 
 # Kaçınılacaklar comes last, so it is the first to be clipped. Learned differences and techniques are in the
 # essence because the next job gets only the essence: a lesson that stays in the card changes nothing.
-ESSENCE_SECTIONS: tuple[str, ...] = ("Kontrol Listesi", LEARNED_SECTION, "Doğrulama", "Teknikler", "Kaçınılacaklar")
+ESSENCE_SECTIONS: tuple[str, ...] = (
+    "Kontrol Listesi", TASTE_SECTION, LEARNED_SECTION, "Doğrulama", "Teknikler", "Kaçınılacaklar",
+)
 ESSENCE_LEARNED_MAX = 5
+ESSENCE_TASTE_MAX = 3
+ESSENCE_TASTE_CHARS = 160
+_DATE_PREFIX_RE = re.compile(r"^([-*]\s+)\d{4}-\d{2}-\d{2} · ")
+_UNSAID_REASON_RE = re.compile(r" · nedenini söylemedi( \(ajanın tahmini: .*)?$")  # a guess stays in the card
 _LEARNED_PREFIX_RE = re.compile(r"^([-*]\s+)\d{4}-\d{2}-\d{2} · [^·]* · ")
 ESSENCE_LEARNED_CHARS = 240  # one long difference must not take the room of the others
 _ITEM_START_RE = re.compile(r"^(?:[-*]|\d+[.)])\s+")
@@ -673,7 +737,7 @@ def _first_sentence(text: str) -> str:
 def _essence_items(name: str, lines: list[str]) -> list[str]:
     """Items as the essence shows them: newest learned differences first, only the first sentence of a technique."""
     items = _section_items(lines)
-    if name not in (LEARNED_SECTION, "Teknikler"):
+    if name not in (LEARNED_SECTION, TASTE_SECTION, "Teknikler"):
         return items
     from brain_eleven.runtime.capture_safety import contains_any_secret
     from brain_eleven.runtime.secret_check import contains_secret
@@ -681,10 +745,17 @@ def _essence_items(name: str, lines: list[str]) -> list[str]:
     # Joined first, then checked again: a secret split over two lines is only visible in one line.
     joined = [" ".join(item.split()) for item in items]
     joined = [t for t in joined if not (contains_secret(t) or contains_any_secret(t))]
+    if name == TASTE_SECTION:
+        joined = [_UNSAID_REASON_RE.sub("", t) for t in joined]
     if name == "Teknikler":
         return [_first_sentence(t) for t in joined]
-    recent = [_LEARNED_PREFIX_RE.sub(r"\1", t) for t in reversed(joined)][:ESSENCE_LEARNED_MAX]
-    return [t if len(t) <= ESSENCE_LEARNED_CHARS else t[: ESSENCE_LEARNED_CHARS - 1].rstrip() + "…" for t in recent]
+    prefix, most, room = (
+        (_DATE_PREFIX_RE, ESSENCE_TASTE_MAX, ESSENCE_TASTE_CHARS)
+        if name == TASTE_SECTION
+        else (_LEARNED_PREFIX_RE, ESSENCE_LEARNED_MAX, ESSENCE_LEARNED_CHARS)
+    )
+    recent = [prefix.sub(r"\1", t) for t in reversed(joined)][:most]
+    return [t if len(t) <= room else t[: room - 1].rstrip() + "…" for t in recent]
 
 
 def essence_from_body(body: str, slug: str, *, max_chars: int = DEFAULT_ESSENCE_CHARS, header: str | None = None) -> str:
@@ -704,7 +775,7 @@ def essence_from_body(body: str, slug: str, *, max_chars: int = DEFAULT_ESSENCE_
     lines: list[str] = [header] if header else []
     used = sum(len(x) + 1 for x in lines) + len(footer)
     for name, items in parts:
-        title = f"### {name}"
+        title = f"### {name}" + (" (örnek, kural değil)" if name == TASTE_SECTION else "")
         if used + len(title) + 1 > max_chars:
             continue
         kept: list[str] = []

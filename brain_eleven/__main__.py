@@ -87,6 +87,9 @@ def _build_contract_payload() -> dict[str, object]:
                     "--source",
                     "--supersedes",
                     "--promote",
+                    "--verdict",
+                    "--reason",
+                    "--soz",
                 ],
             },
             {"name": "note-read", "args": ["<path>"]},
@@ -545,6 +548,9 @@ def main(argv: list[str] | None = None) -> int:
     sr_cmd.add_argument("--source", default="", help="where the difference came from (card line: date · source · fark)")
     sr_cmd.add_argument("--supersedes", type=int, default=None, help="move Öğrenilen Farklar item N to Denemeler.md")
     sr_cmd.add_argument("--promote", type=int, default=None, help="move Aday Farklar item N from Denemeler.md to the card")
+    sr_cmd.add_argument("--verdict", choices=["begendi", "begenmedi"], default="", help="Eleven's verdict on --source")
+    sr_cmd.add_argument("--reason", default="", help="why; written as the agent's guess unless --soz says otherwise")
+    sr_cmd.add_argument("--soz", default="", help="whose word --reason is: eleven-karar, eleven-fikir, ajan")
 
     mine_cmd = sub.add_parser("mine", help="prepare, apply, and report session mining jobs")
     mine_sub = mine_cmd.add_subparsers(dest="mine_action", required=True)
@@ -1172,6 +1178,9 @@ def main(argv: list[str] | None = None) -> int:
             elif args.command == "standard-record" and args.promote is not None:
                 from .vault.standards import standard_promote
 
+                if args.verdict or args.reason or args.soz:
+                    raise ValueError("--promote cannot be combined with --verdict, --reason or --soz")
+
                 result = standard_promote(vault, args.slug, args.promote)
             elif args.command == "standard-record":
                 from .vault import standard_record
@@ -1189,6 +1198,9 @@ def main(argv: list[str] | None = None) -> int:
                     diff_note=args.diff_note,
                     source=args.source,
                     supersedes=args.supersedes,
+                    verdict=args.verdict,
+                    reason=args.reason,
+                    soz=args.soz,
                 )
                 _record_standard_usage(
                     vault, "recorded", None, slug=result.get("slug") or args.slug, mode=args.mode, outcome=args.outcome

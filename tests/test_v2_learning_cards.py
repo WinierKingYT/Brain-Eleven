@@ -359,3 +359,80 @@ def test_supersede_that_dies_keeps_the_old_item_and_a_retry_retires_no_other(tmp
     assert "1. maddeye dokunulmadı" in standard_record(vault, "sis-karti", outcome="ok", diff_note="Yeni", supersedes=1)["warning"]
     assert [ln.split(" · ")[2] for ln in items(card, "Öğrenilen Farklar")] == ["İkinci", "Yeni"]
     assert len(items(trials, "Eskiyen Farklar")) == 1
+
+
+def test_verdict_keeps_whose_word_the_reason_is_and_reaches_the_essence(tmp_path):
+    from brain_eleven.vault import standards
+
+    vault = tmp_path / "kasa"
+    init_vault(vault)
+    slug = standard_init(vault, "NPC Kartı")["slug"]
+    rel = f"Bilgi/Standartlar/{slug}/Kart.md"
+
+    def taste():
+        return [ln for ln in standards._section_lines(note_read(vault, rel)["body"], "Eleven'ın Beğenisi") if ln[:2] == "- "]
+
+    standard_record(vault, slug, outcome="ilk", source="postacı", verdict="begenmedi", reason="kalabalık", soz="eleven-fikir")
+    standard_record(vault, slug, outcome="ilk", source="balıkçı", verdict="begendi")
+    standard_record(vault, slug, outcome="ilk", source="demirci", verdict="begendi", reason="siluet güçlü")
+    assert [ln.split(" · ", 1)[1] for ln in taste()] == [
+        "beğenmedi · postacı · Eleven: kalabalık",
+        "beğendi · balıkçı · nedenini söylemedi",
+        "beğendi · demirci · nedenini söylemedi (ajanın tahmini: siluet güçlü)",
+    ]
+    # an agent's own word is a guess too; a new verdict on the same work replaces the old line
+    standard_record(vault, slug, outcome="düzeldi", source="Postacı", verdict="begendi", reason="sade", soz="ajan")
+    assert len(taste()) == 3 and taste()[-1].endswith("beğendi · Postacı · nedenini söylemedi (ajanın tahmini: sade)")
+    log = note_read(vault, f"Bilgi/Standartlar/{slug}/Denemeler.md")["body"]
+    assert "**Beğeni:** beğenmedi · postacı · Eleven: kalabalık" in log
+    text = standard_essence(vault, slug)["text"]
+    assert "### Eleven'ın Beğenisi (örnek, kural değil)\n- beğendi · Postacı\n- beğendi · demirci\n" in text
+    assert "tahmini" not in text
+    # one verdict never becomes a rule
+    card = _split_by_heading(note_read(vault, rel)["body"])
+    assert "Postacı" not in card["Teknikler"] + card["Kontrol Listesi"]
+    ctx = dispatch_hook(
+        vault, "claude", "UserPromptSubmit", {"session_id": "s1", "cwd": str(tmp_path), "prompt": "yeni bir npc kartı hazırla"}
+    )["hookSpecificOutput"]["additionalContext"]
+    assert "beğendi · balıkçı" in ctx and "--verdict begendi|begenmedi" in ctx
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"verdict": "guzel", "source": "x"},
+        {"verdict": "begendi"},
+        {"reason": "sade"},
+        {"verdict": "begendi", "source": "x", "soz": "eleven-fikir"},
+        {"verdict": "begendi", "source": "x", "reason": "sade", "soz": "eleven"},
+    ],
+)
+def test_verdict_refuses_incomplete_input_before_writing(tmp_path, extra):
+    vault = tmp_path / "kasa"
+    init_vault(vault)
+    slug = standard_init(vault, "NPC Kartı")["slug"]
+    before = note_read(vault, f"Bilgi/Standartlar/{slug}/Denemeler.md")["sha256"]
+    with pytest.raises(ValueError):
+        standard_record(vault, slug, outcome="ilk", **extra)
+    assert note_read(vault, f"Bilgi/Standartlar/{slug}/Denemeler.md")["sha256"] == before
+
+
+def test_a_verdict_without_his_reason_keeps_the_reason_eleven_gave(tmp_path):
+    vault = tmp_path / "kasa"
+    init_vault(vault)
+    slug = standard_init(vault, "NPC Kartı")["slug"]
+
+    def record(**kw):
+        standard_record(vault, slug, outcome="x", source="postacı", **kw)
+        body = note_read(vault, f"Bilgi/Standartlar/{slug}/Kart.md")["body"]
+        return [ln for ln in body.splitlines() if " · postacı · " in ln]
+
+    record(verdict="begendi", reason="yüzü sade · renkler az", soz="eleven-fikir")
+    for extra in ({}, {"reason": "renk"}):
+        lines = record(verdict="begendi", **extra)
+        assert len(lines) == 1 and lines[0].endswith("beğendi · postacı · Eleven: yüzü sade · renkler az")
+    # a changed mind does not carry the old reason over
+    lines = record(verdict="begenmedi")
+    assert len(lines) == 1 and lines[0].endswith("beğenmedi · postacı · nedenini söylemedi")
+    with pytest.raises(ValueError, match="too long"):
+        record(verdict="begendi", reason="a" * 301)
