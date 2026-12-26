@@ -118,3 +118,17 @@ def test_add_reports_enrolled_status_and_keeps_project_status(tmp_path, capsys):
     assert code == 0 and res["status"] == "ENROLLED" and res["project_status"] == "active"
     code, out = _run(capsys, "--vault", str(vault), "project", "add", str(repo))
     assert json.loads(out)["status"] == "ALREADY_ENROLLED"
+
+
+def test_a_client_project_is_known_by_any_spelling_and_its_folder(tmp_path):
+    from brain_eleven.projects.registry import ProjectRegistry
+
+    reg = ProjectRegistry(tmp_path / "project-registry.json")
+    (tmp_path / "acme-web").mkdir()
+    (tmp_path / "oyun").mkdir()
+    reg.register(str(tmp_path / "acme-web"), project_label="Müşteri İş", proactive_capture=True, client_project=True)
+    reg.register(str(tmp_path / "oyun"), project_label="Oyun", proactive_capture=True)
+    for name in ("Müşteri İş", "musteri-is", "MÜŞTERİ  İŞ", "[[Müşteri İş]]", "acme_web"):
+        assert reg.is_client_project(name), name
+    for name in ("Oyun", "", "--", "Müşteri"):
+        assert not reg.is_client_project(name), name

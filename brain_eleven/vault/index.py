@@ -2305,7 +2305,8 @@ def build_query_context(
                     src_target = re.sub(r"\.md$", "", src_rel, flags=re.IGNORECASE)
                     t_title = _shown_title(row)
                     t_soz = "" if row_is_untrusted(row) else _row_soz(row["frontmatter_json"])
-                    header = f"### [[{t_target}]] ({t_title}) *(via [[{src_target}]])*{soz_suffix(t_soz)}{origin_suffix(row["project"] or "", project)}"
+                    origin = origin_suffix(row["project"] or "", project)
+                    header = f"### [[{t_target}]] ({t_title}) *(via [[{src_target}]])*{soz_suffix(t_soz)}{origin}"
                     hit_meta = {
                         "rel_path": t_rel,
                         "title": t_title,

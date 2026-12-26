@@ -452,7 +452,8 @@ def write_learning(
             foreign = cur_project and cur_scope.lower() != "shared" and cur_project != normalize_turkish((project or "").strip())
             # A lesson kept to one project may not be added to a note every project reads.
             widens = bool(project) and target_scope == "project" and (cur_scope.lower() == "shared" or not cur_project)
-            hides = scope == "shared" == target_scope and bool(cur_project) and cur_scope.lower() == "project"
+            # A shared lesson would stay hidden in a kept note, or open that note's older text to every project.
+            hides = scope == "shared" == target_scope and bool(cur_project) and cur_scope.lower() != "shared"
             if foreign or widens or hides or str(current["frontmatter"].get("validity") or "").strip().lower() == "rejected":
                 rel_path = next_path()  # nobody would find the lesson there, or it would open another project's note
                 continue
