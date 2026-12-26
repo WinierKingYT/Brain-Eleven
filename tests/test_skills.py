@@ -4,7 +4,7 @@ import re
 
 import pytest
 
-from brain_eleven.runtime.install import SKILLS, SKILL_TEMPLATES, install, render_skill, uninstall
+from brain_eleven.runtime.install import SHORT_COMMANDS, SKILLS, SKILL_TEMPLATES, install, render_skill, uninstall
 from brain_eleven.vault.init_vault import init_vault
 
 
@@ -83,3 +83,29 @@ def test_short_commands_are_owner_typed_and_talk_only_ones_cannot_edit_files():
         assert ("\ndisallowed-tools: Edit, Write, NotebookEdit" in head) == (name in ("durum", "konus")), name
     devam = (SKILL_TEMPLATES / "devam" / "SKILL.md").read_text(encoding="utf-8")
     assert all(word in devam for word in ("silme", "yayınlama", "para", "birleştirme", "hiçbir adıma onay sayılmaz"))
+
+
+def test_codex_gets_the_same_skills_in_its_own_form(v2_vault, tmp_path):
+    home = tmp_path / "home"
+    root = home / ".agents" / "skills"
+    install(v2_vault, home=home, set_default=False)
+    assert not root.exists()  # only when Codex is asked for
+    result = install(v2_vault, home=home, clients=("claude", "codex"), set_default=False)
+    assert result["codex_skills"] == sorted(SKILLS)
+    for name in SKILLS:
+        text = (root / name / "SKILL.md").read_text(encoding="utf-8")
+        assert text.startswith(f"---\nname: {name}\ndescription: ") and "{{" not in text
+        assert "`brain_context`" in text
+        assert "$ARGUMENTS" not in text and "disable-model-invocation" not in text and "disallowed-tools" not in text
+        assert not re.search(r"(?<![\w/.~-])/(devam|durum|birlestir|konus)\b", text), name
+        assert (root / name / "agents" / "openai.yaml").is_file() == (name in SHORT_COMMANDS)
+    assert "`$birlestir` yazar" in (root / "devam" / "SKILL.md").read_text(encoding="utf-8")
+
+    # A plain update refreshes them, keeps the owner's own edit, and uninstall leaves nothing else behind.
+    (root / "durum" / "SKILL.md").unlink()
+    (root / "beyin" / "SKILL.md").write_text("benim", encoding="utf-8")
+    result = install(v2_vault, home=home, set_default=False)
+    assert (root / "durum" / "SKILL.md").is_file() and result["skills_skipped_modified"] == ["codex/beyin"]
+    uninstall(v2_vault, home=home)
+    assert [p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file()] == ["beyin/SKILL.md"]
+    assert not (root / "devam").exists()

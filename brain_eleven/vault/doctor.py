@@ -475,6 +475,11 @@ def doctor(
     skills_ok = len(missing_skills) == 0
     if not skills_ok:
         advice.append(f"Missing skill(s): {', '.join(missing_skills)}; run `install`.")
+    if codex_health is not None:
+        codex_dir = home_root / ".agents" / "skills"
+        codex_health["skills_missing"] = [name for name in SKILLS if not (codex_dir / name / "SKILL.md").is_file()]
+        if codex_health["skills_missing"]:
+            advice.append("Codex'te kısa komutlar ve beceriler eksik; run `install --client claude --client codex`.")
 
     reg_path = state_dir / "project-registry.json"
     projects_count = 0
@@ -797,6 +802,7 @@ def format_doctor_summary(result: dict[str, Any]) -> str:
         else:
             codex_state = "kurulu, çalışıyor"
         lines.append(f"Codex hook'ları: {codex_state}")
+        lines.append(f"Codex becerileri: {total_skills - len(codex.get('skills_missing') or [])}/{total_skills}")
     ag_words = {"kapali": "kurulu, sen kapatmışsın", "baska_kasa": "başka bir kasaya bağlı", "dosya_bozuk": "hooks.json okunamıyor"}
     if ag_state != "eksik" or ag.get("in_use"):
         lines.append(f"Antigravity hook'ları: {ag_words.get(ag_state, ag_state)}")

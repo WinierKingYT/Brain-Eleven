@@ -65,6 +65,7 @@ SKILLS: tuple[str, ...] = (
     "durum",
     "konus",
 )
+SHORT_COMMANDS: tuple[str, ...] = ("birlestir", "devam", "durum", "konus")
 SKILL_TEMPLATES = Path(__file__).resolve().parents[2] / "templates" / "claude" / "skills"
 
 
@@ -124,6 +125,30 @@ def render_skill(name: str, vault: str | Path) -> str:
         .replace("{{VAULT_PATH}}", str(Path(vault).resolve()))
         .replace("{{REPO_PATH}}", repo_root)
     )
+
+
+def codex_skill_files(home: str | Path | None, vault: str | Path) -> dict[str, tuple[Path, str]]:
+    """The same skills for Codex: read from ``~/.agents/skills``, typed as ``$name``, hidden by ``openai.yaml``, no ``$ARGUMENTS``."""
+    root = (Path(home) if home else Path.home()) / ".agents" / "skills"
+    targets: dict[str, tuple[Path, str]] = {}
+    for name in SKILLS:
+        text = render_skill(name, vault).replace("$ARGUMENTS", "(mesajın geri kalanı)")
+        text = re.sub(r"^(?:disable-model-invocation|disallowed-tools): .*\n", "", text, flags=re.MULTILINE)
+        text = re.sub(rf"(?<![\w/.~-])/(?={'|'.join(SHORT_COMMANDS)}\b)", "$", text)
+        # Codex's sandbox may refuse to start Python; its MCP server runs outside the sandbox.
+        text = text.rstrip("\n") + (
+            "\n\n## Codex notu\n\n`brain_eleven` komutu çalışmazsa (`Erişim engellendi`) aynı işi `brain_eleven` MCP araçlarıyla yap: "
+            "`brain_context`, `brain_ask`, `brain_note_read`, `brain_note_edit`, `brain_learn`, `brain_receipt`, `brain_standard_list`, "
+            "`brain_standard_load`. `recap` için projenin `NEXT.md` ve `Last-Session.md` dosyalarını oku. Karşılığı olmayan yazma komutunda dur, kullanıcıya söyle.\n"
+        )
+        if name in SHORT_COMMANDS:
+            # Listed first: uninstall then finds the skill folder empty after SKILL.md.
+            targets[f"codex/{name}/openai.yaml"] = (
+                root / name / "agents" / "openai.yaml",
+                "policy:\n  allow_implicit_invocation: false\n",
+            )
+        targets[f"codex/{name}"] = (root / name / "SKILL.md", text)
+    return targets
 
 
 def _write_owned(targets: dict[str, tuple[Path, str]], previous: dict[str, tuple[str | None, ...]]) -> tuple[dict[str, Any], list[str]]:
@@ -486,6 +511,23 @@ def install(
         skills: dict[str, Any] = {}
         skipped: list[str] = []
         removed_cmds: list[str] = []
+        codex_targets = codex_skill_files(home, vault_root)
+        # An update without `--client codex` still refreshes the Codex skills an earlier install wrote.
+        if "codex" in clients or any(key in manifest["skills"] for key in codex_targets):
+            known: dict[str, tuple[str | None, ...]] = {
+                key: tuple(
+                    item["sha256"]
+                    for item in (manifest["skills"].get(key), (previous_manifest.get("skills") or {}).get(key))
+                    if isinstance(item, dict) and isinstance(item.get("sha256"), str)
+                )
+                for key in codex_targets
+            }
+            codex_skills, codex_skipped = _write_owned(codex_targets, known)
+            manifest["skills"].update(codex_skills)
+            _write_json(manifest_path, manifest)
+        else:
+            codex_skills, codex_skipped = {}, []
+
         if "claude" in clients:
             legacy_skills = legacy.get("skills") if isinstance(legacy.get("skills"), dict) else {}
             previous: dict[str, tuple[str | None, ...]] = {}
@@ -540,7 +582,8 @@ def install(
         "hook_trust": "CLIENT_REVIEW_REQUIRED",
         **({"codex_trust": "Codex'te `/hooks` ekranında Brain hook'larını güvenilir işaretle."} if "codex" in clients else {}),
         "skills": sorted(skills),
-        "skills_skipped_modified": skipped,
+        "skills_skipped_modified": [*skipped, *codex_skipped],
+        **({"codex_skills": sorted(k.split("/")[1] for k in codex_skills if k.count("/") == 1)} if codex_skills else {}),
         "legacy_v15_commands_removed": sorted(removed_cmds),
         "embeddings": embed_setup,
         **(
@@ -636,6 +679,7 @@ def _uninstall_core(vault: str | Path, *, home: str | Path | None = None) -> dic
         if not readable:
             root = (Path(home) if home else Path.home()) / ".claude" / "skills"
             skills = {n: {"path": str(root / n / "SKILL.md"), "sha256": _sha(render_skill(n, vault_root))} for n in SKILLS}
+            skills.update({k: {"path": str(p), "sha256": _sha(t)} for k, (p, t) in codex_skill_files(home, vault_root).items()})
         for client, item in clients.items():
             target_path = Path(item["path"]) if isinstance(item, dict) and item.get("path") else client_paths(home).get(client)
             if not target_path or not target_path.is_file():
