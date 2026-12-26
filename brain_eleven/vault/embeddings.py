@@ -960,6 +960,16 @@ def get_embed_status(vault: str | Path) -> dict[str, Any]:
     return out
 
 
+_LAST_QUERY: tuple[str, str, list[float]] | None = None
+
+
+def last_query_vector(text: str) -> tuple[str, list[float]] | None:
+    """``(model, vector)`` of the search this process just made for *text*, or None."""
+    if _LAST_QUERY is None or _LAST_QUERY[0] != text.strip():
+        return None
+    return _LAST_QUERY[1], _LAST_QUERY[2]
+
+
 def vector_search_allowed(
     conn: sqlite3.Connection,
     allowed_paths: list[str],
@@ -971,6 +981,8 @@ def vector_search_allowed(
     top_k: int = VECTOR_TOP_K,
 ) -> tuple[list[tuple[str, float]], dict[str, Any]]:
     """Score *allowed_paths* by max chunk cosine similarity against *query*; fail open."""
+    global _LAST_QUERY
+    _LAST_QUERY = None
     if not cfg.get("enabled"):
         return [], {"vector": "off", "vector_reason": cfg.get("config_error") or "disabled"}
     clean_query = (query or "").strip()
@@ -1017,6 +1029,7 @@ def vector_search_allowed(
     except Exception as exc:
         return [], {"vector": "off", "vector_reason": type(exc).__name__}
 
+    _LAST_QUERY = (clean_query, model, q_vecs[0])
     q_arr = array("f", q_vecs[0])
     q_norm = math.sqrt(_DOT_FN(q_arr, q_arr))
     if q_norm <= 0.0:
