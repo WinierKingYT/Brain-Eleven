@@ -927,7 +927,9 @@ def mine_apply(
             questions.append(q_res)
             continue
 
-        if it["kind"] == "technique" and it["standard"]:
+        client_project = bool(item_proj) and reg.is_client_project(item_proj)
+        shared = not item_proj or (it["scope"] == "shared" and not client_project)
+        if it["kind"] == "technique" and it["standard"] and not client_project:
             # B10: a technique tied to a standard becomes a candidate in Denemeler.md, never a card line.
             from .standards import standard_add_candidate
 
@@ -944,13 +946,15 @@ def mine_apply(
             candidates.append({"standard": c_res["slug"], "title": it["title"], "path": c_res["trials_path"]})
             continue
 
-        client_project = bool(item_proj) and reg.is_client_project(item_proj)
-        similar = find_similar_notes(vault_root, it["title"], it["body"], project=item_proj, limit=1)
-        cur = note_read(vault_root, similar[0]["rel_path"]) if similar else None
-        if cur is not None and client_project and (
-            str(cur["frontmatter"].get("scope") or "").strip().lower() == "shared" or not cur["frontmatter"].get("project")
-        ):
-            cur = None  # other projects read that note; a client project's evidence may not go there
+        # Evidence joins a note with the same readers: a kept lesson would leak from a shared note, a shared one
+        # would stay hidden in a kept note.
+        cur = None
+        for cand in find_similar_notes(vault_root, it["title"], it["body"], project=item_proj, limit=5):
+            note = note_read(vault_root, cand["rel_path"])
+            fm = note["frontmatter"]
+            if shared == (str(fm.get("scope") or "").strip().lower() == "shared" or not fm.get("project")):
+                cur = note
+                break
         # The owner's decision goes into another decision note or its own, never into a note of someone else's.
         if cur is not None and (soz != SOZ_DECISION or note_soz(cur["frontmatter"]) == SOZ_DECISION):
             target_rel = cur["path"]
@@ -976,8 +980,7 @@ def mine_apply(
                 client=effective_client,
                 author=miner_author,
                 mined_from=session_hash,
-                # A client project's lesson never leaves it, whatever the miner asked for.
-                scope="project" if item_proj and (it["scope"] != "shared" or client_project) else "shared",
+                scope="shared" if shared else "project",
                 log_daily=False,
                 soz=soz,
             )

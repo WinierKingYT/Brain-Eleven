@@ -2022,7 +2022,7 @@ def origin_suffix(note_project: str, project: str | None) -> str:
     """Text added after a note's heading when a shared lesson comes from another project than *project*."""
     if not note_project or not project or normalize_turkish(note_project) == normalize_turkish(project):
         return ""
-    return f" · başka projeden: {note_project}"
+    return " · başka projeden"  # no name: it may be a client's
 
 
 def _row_in_scope(
@@ -2305,7 +2305,7 @@ def build_query_context(
                     src_target = re.sub(r"\.md$", "", src_rel, flags=re.IGNORECASE)
                     t_title = _shown_title(row)
                     t_soz = "" if row_is_untrusted(row) else _row_soz(row["frontmatter_json"])
-                    header = f"### [[{t_target}]] ({t_title}) *(via [[{src_target}]])*{soz_suffix(t_soz)}"
+                    header = f"### [[{t_target}]] ({t_title}) *(via [[{src_target}]])*{soz_suffix(t_soz)}{origin_suffix(row["project"] or "", project)}"
                     hit_meta = {
                         "rel_path": t_rel,
                         "title": t_title,
