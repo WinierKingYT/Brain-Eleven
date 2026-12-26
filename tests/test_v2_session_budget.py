@@ -435,3 +435,12 @@ def test_a_callout_or_dot_list_keeps_its_first_line(box):
         assert "Yedek" not in text or "Bunları asla yapma" in text, limit
         seen += "Yedek" in text
     assert seen
+
+
+def test_sections_without_room_are_named_with_their_note(tmp_path, monkeypatch):
+    vault, proj = _full_vault(tmp_path)
+    monkeypatch.setattr(hooks, "_context_budget", lambda client, chars: (900, len))
+    ctx = _start(vault, proj)
+    line = ctx.splitlines()[-1]
+    assert line.startswith("Sığmayan bölümler: ") and "Film/Last-Session.md" in line and len(ctx) <= 900
+    assert "Son Oturum Devir Kartı" not in ctx.replace(line, "")

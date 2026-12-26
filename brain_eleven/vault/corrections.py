@@ -337,6 +337,23 @@ def is_correction(text: str, *, is_subagent: bool = False) -> bool:
         return False
 
 
+# "sadece X", "en fazla 3", "X olmadan": limits of the task at hand, which are no correction.
+_LIMIT_RE = re.compile(
+    r"\b(?:sadece|yalniz|yalnizca|en (?:fazla|cok|az)|sakin|asla|zorunlu|yasak|haric|disinda|olmadan|[a-z]+m[ae]d[ae]n (?:once|sonra)"
+    r"|only|never|must|do not|dont|without|at most|at least)\b"
+)
+
+
+def constraint_sentences(text: str) -> list[str]:
+    """The sentences of a request that forbid or limit something, found by wording: some are missed, some are not limits."""
+    out: list[str] = []
+    for part in re.split(r"\n+|(?<=[.!?;])\s+", text):
+        line = " ".join(_BULLET_RE.sub("", part.strip()).split())
+        if 2 <= len(line.split()) and (is_correction(line) or (len(line) <= MAX_CHARS and _LIMIT_RE.search(_normalize(line)))):
+            out.append(line)
+    return out
+
+
 def rule_hash(line: str) -> str:
     return hashlib.sha256(normalize_turkish(line.strip()).encode("utf-8")).hexdigest()[:12]
 

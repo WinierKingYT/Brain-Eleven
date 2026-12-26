@@ -399,6 +399,9 @@ def _codex_to_claude(entry: dict[str, Any], *, response_user: bool) -> dict[str,
     return None
 
 
+TYPED_REQUESTS_KEPT = 20
+
+
 def recent_requests_from_transcript(
     transcript_path: str | Path,
     *,
@@ -420,6 +423,7 @@ def recent_requests_from_transcript(
             stream.readline()  # drop the partial first line
         raw = stream.read().decode("utf-8", errors="replace")
     requests: list[str] = []
+    typed: list[str] = []
     files: list[str] = []
     response_user = '"user_message"' not in raw
     for line in raw.splitlines():
@@ -450,9 +454,11 @@ def recent_requests_from_transcript(
             if not text or text.casefold().startswith(_TRANSCRIPT_NOISE_PREFIXES):
                 continue
             requests.append(text)
+            typed.append("\n".join(t for t in texts if t.strip()))
     # The secret check is the costly part; run it only on the newest items until enough clean ones are kept
     # (B24: Stop calls this every turn). Same result as checking every item.
-    return {"requests": _newest_clean(requests, limit), "changed_files": _newest_clean(files, 8)}
+    # "typed": the newest requests with their line breaks, NOT checked for secrets.
+    return {"requests": _newest_clean(requests, limit), "changed_files": _newest_clean(files, 8), "typed": typed[-TYPED_REQUESTS_KEPT:]}
 
 
 def _newest_clean(items: list[str], limit: int) -> list[str]:

@@ -123,3 +123,90 @@ def test_b34_session_cards_are_capped(tmp_path):
     assert 0 < len(files) <= 8
     ctx = _start(vault, repo, "son")
     assert ctx.count("İş numarası") == 1
+
+
+def _compact(vault: Path, cwd: Path, sid: str, t: Path | None = None, client: str = "claude", **extra) -> str:
+    """PreCompact, then the SessionStart both clients send after it."""
+    path = {"transcript_path": str(t)} if t else {}
+    dispatch_hook(vault, client, "PreCompact", {"session_id": sid, "cwd": str(cwd), "trigger": "auto", **path, **extra})
+    return _after_compact(vault, cwd, sid, t, client)
+
+
+def _after_compact(vault: Path, cwd: Path, sid: str | None, t: Path | None = None, client: str = "claude") -> str:
+    payload = {"cwd": str(cwd), "source": "compact", **({"session_id": sid} if sid else {}), **({"transcript_path": str(t)} if t else {})}
+    return dispatch_hook(vault, client, "SessionStart", payload)["hookSpecificOutput"]["additionalContext"]
+
+
+def test_compacted_session_reads_only_its_own_card(tmp_path):
+    vault, repo, sibling = _setup(tmp_path)
+    own = _transcript(tmp_path / "a.jsonl", ["Savaş sistemini yeniden yaz"], ["savas.py"])
+    _start(vault, repo, "a")
+    _start(vault, sibling, "b")
+    dispatch_hook(vault, "claude", "PreCompact", {"session_id": "a", "cwd": str(repo), "transcript_path": str(own)})
+    _stop(vault, sibling, "b", _transcript(tmp_path / "b.jsonl", ["Envanter ekranını bitir"], []))
+    # Another session rewrites the shared handoff: this session's own card still counts.
+    handoff = vault / "Projeler" / "oyun" / "Last-Session.md"
+    handoff.parent.mkdir(parents=True, exist_ok=True)
+    handoff.write_text("---\ntype: session\n---\n# Son\n\nBaşkası yazdı.\n", encoding="utf-8")
+    ctx = _after_compact(vault, repo, "a", own)
+    assert "**Son istek:** Savaş sistemini yeniden yaz" in ctx and "savas.py" in ctx and str(own) in ctx
+    assert "Envanter ekranını bitir" not in ctx and "UNKNOWN" not in ctx
+
+
+def test_compact_without_an_own_card_says_unknown(tmp_path):
+    vault, repo, _ = _setup(tmp_path)
+    _start(vault, repo, "a")
+    _stop(vault, repo, "b", _transcript(tmp_path / "b.jsonl", ["Envanter ekranını bitir"], []))
+    # No card, no session id, an empty transcript, and the same id in the other client: none may show b's request.
+    empty = tmp_path / "bos.jsonl"
+    empty.write_text("", encoding="utf-8")
+    for ctx in (
+        _after_compact(vault, repo, "a", empty),
+        _after_compact(vault, repo, None),
+        _compact(vault, repo, "a", empty),
+        _after_compact(vault, repo, "b", client="codex"),
+    ):
+        assert "UNKNOWN" in ctx and "Envanter ekranını bitir" not in ctx
+    assert str(empty) in _after_compact(vault, repo, "a", empty)
+    # The other client's card for that id is still its own.
+    assert "Envanter ekranını bitir" in _after_compact(vault, repo, "b")
+
+
+def test_long_request_keeps_its_limits_and_says_what_was_cut(tmp_path):
+    vault, repo, _ = _setup(tmp_path)
+    filler = "Bu ekranın bütün parçaları tek tek elden geçecek ve kayıt akışı da buna göre düzenlenecek. "
+    long_request = "Ödeme ekranını düzelt. " + filler * 60 + "\n- Veritabanına asla dokunma.\n- En fazla 3 dosya değiştir."
+    t = _transcript(tmp_path / "a.jsonl", ["Sadece ödeme klasöründe çalış.", long_request, "devam"], [])
+    ctx = _compact(vault, repo, "a", t)
+    for limit in ("Veritabanına asla dokunma.", "En fazla 3 dosya değiştir.", "Sadece ödeme klasöründe çalış."):
+        assert limit in ctx
+    many = [f"Parça {i}: {'uzun ' * 25}dosyasına asla dokunma." for i in range(30)]
+    ctx = _compact(vault, repo, "m", _transcript(tmp_path / "m.jsonl", ["\n".join(many)], []))
+    shown = sum(f"Parça {i}:" in ctx.split("**Son istek:**")[0] for i in range(30))
+    assert 0 < shown < 30 and f"({30 - shown} sınır sığmadı" in ctx
+    assert "karakter, başı gösterildi" in ctx and len(ctx) <= 9500
+
+
+def test_failed_compact_says_how_many_messages_the_card_missed(tmp_path):
+    vault, repo, _ = _setup(tmp_path)
+    t = _transcript(tmp_path / "a.jsonl", ["Savaş sistemini yeniden yaz"], [])
+    _start(vault, repo, "a")
+    say = lambda text, **kw: dispatch_hook(vault, "claude", "UserPromptSubmit", {"session_id": "a", "cwd": str(repo), "prompt": text, **kw})  # noqa: E731
+    say("Savaş sistemini yeniden yaz")
+    assert "UNKNOWN" not in _compact(vault, repo, "a", t)
+    # Too short for a search, still counted; a sub-agent's prompt is not the user's.
+    say("hayır")
+    say("tamam")
+    say("alt görev", agent_id="x")
+    dispatch_hook(vault, "claude", "PreCompact", {"session_id": "a", "cwd": str(repo), "agent_id": "x", "last_prompt": "alt görevin isteği"})
+    ctx = _after_compact(vault, repo, "a", t)
+    assert "karttan sonra 2 kullanıcı mesajı" in ctx and "alt görevin isteği" not in ctx
+    # A PreCompact that reads nothing leaves the filled card alone.
+    assert "Savaş sistemini yeniden yaz" in _compact(vault, repo, "a", tmp_path / "yok.jsonl")
+
+
+def test_codex_compact_gets_its_card_at_session_start(tmp_path):
+    vault, repo, _ = _setup(tmp_path)
+    t = _transcript(tmp_path / "a.jsonl", ["Savaş sistemini yeniden yaz"], [])
+    ctx = _compact(vault, repo, "a", t, client="codex")
+    assert "## Compact Öncesi Kart (bu oturum)" in ctx and "**Son istek:** Savaş sistemini yeniden yaz" in ctx

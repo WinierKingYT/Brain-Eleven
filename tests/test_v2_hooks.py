@@ -170,7 +170,7 @@ def test_precompact_fallback_and_stop_one_time_reminder(tmp_path):
             "last_prompt": "Testleri koş",
         },
     )
-    assert "Last-Session.md" in pc["systemMessage"]
+    assert "Last-Session.md" in pc["stdout"]
 
     # Next SessionStart uses fallback card when Last-Session.md wasn't updated by agent
     ss1 = dispatch_hook(vault, "claude", "SessionStart", {"session_id": "s-after1", "cwd": str(proj)})
@@ -251,8 +251,12 @@ def test_subagent_skill_hooks_fail_open_and_launcher_cli(tmp_path, monkeypatch, 
     capsys.readouterr()
     monkeypatch.setattr(sys, "stdin", type("FakeStdin", (), {"buffer": io.BytesIO(json.dumps({"session_id": "s-cli", "cwd": str(proj)}).encode())})())
     assert launcher.main(["--vault", str(vault), "--client", "claude", "--event", "PreCompact"]) == 0
-    cli_out = json.loads(capsys.readouterr().out)
-    assert "PreCompact" in cli_out["systemMessage"]
+    # Claude hands plain stdout to its summarizer and drops systemMessage; Codex parses JSON.
+    plain = capsys.readouterr().out
+    assert plain.startswith("Brain-Eleven (PreCompact)") and "kullanıcının geçerli son isteği" in plain
+    monkeypatch.setattr(sys, "stdin", type("FakeStdin", (), {"buffer": io.BytesIO(json.dumps({"session_id": "s-cli", "cwd": str(proj)}).encode())})())
+    assert launcher.main(["--vault", str(vault), "--client", "codex", "--event", "PreCompact"]) == 0
+    assert "PreCompact" in json.loads(capsys.readouterr().out)["systemMessage"]
 
 
 def test_hook_latency_benchmark_on_100_notes(tmp_path):
@@ -498,7 +502,7 @@ def test_g1_precompact_tracks_per_project_handoff(tmp_path):
         "PreCompact",
         {"session_id": "s-pc-a", "cwd": str(proj_a), "compact_summary": "ProjeA yarım kaldı"},
     )
-    msg = pc["systemMessage"]
+    msg = pc["stdout"]
     assert "Projeler/ProjeA/Last-Session.md" in msg
     assert "Projeler/ProjeA/Threads.md" in msg
 
