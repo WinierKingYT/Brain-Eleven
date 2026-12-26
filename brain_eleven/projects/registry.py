@@ -9,6 +9,7 @@ import argparse
 from copy import deepcopy
 import json
 import os
+import re
 import secrets
 import tempfile
 from datetime import datetime, timezone
@@ -424,16 +425,23 @@ class ProjectRegistry:
         return self._mutate(mutate, expected_revision=expected_revision)
 
     def is_client_project(self, project_ref: str) -> bool:
-        """Return True if *project_ref* (project_id or Turkish-normalized label) is a client project."""
+        """Return True if *project_ref* names a client project: its id, label or root folder.
+
+        Letters and digits decide, so "Müşteri İş", "musteri-is" and "[[Müşteri İş]]" are one project.
+        """
         clean = str(project_ref or "").strip()
         if not clean or not self.path.exists():
             return False
         from brain_eleven.vault.search_text import normalize_turkish
 
-        fold = normalize_turkish(clean)
+        def fold(text: str) -> str:
+            return re.sub(r"[\W_]+", "", normalize_turkish(text))
+
+        wanted = fold(clean)
         for item in self.load()["projects"]:
-            if item.get("project_id") == clean or normalize_turkish(str(item.get("project_label") or "")) == fold:
-                return bool(item.get("client_project", False))
+            names = {fold(str(item.get("project_label") or "")), fold(re.split(r"[\\/]", str(item.get("root") or "").rstrip("\\/"))[-1])}
+            if item.get("client_project") and (item.get("project_id") == clean or (wanted and wanted in names)):
+                return True
         return False
 
     def migrate_legacy_opt_in_config(

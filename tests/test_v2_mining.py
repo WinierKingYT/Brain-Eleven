@@ -582,5 +582,12 @@ def test_a_shared_lesson_reaches_another_project_and_names_its_origin(tmp_path: 
     more = mine("Alfa", [{**port, "body": "Panel yine 4310 kapısında açılır."}])
     assert more["updated"] == [created[1]]
 
+    # an old project note without a scope is kept too: a shared lesson of the same title does not open it
+    note_create(vault, "Bilgi/Kavramlar/tugla-islatilir.md", "# Tuğla ıslatılır\n\nAlfa'ya özel eski içerik.\n",
+                frontmatter={"title": "Tuğla ıslatılır", "type": "learning", "project": "Alfa"}, allow_similar=True)
+    brick = mine("Alfa", [{**base, "scope": "shared", "title": "Tuğla ıslatılır", "body": "Örmeden önce tuğla ıslatılır."}])
+    assert brick["updated"] == [] and brick["created"] != ["Bilgi/Kavramlar/tugla-islatilir.md"]
+    assert "scope" not in note_read(vault, "Bilgi/Kavramlar/tugla-islatilir.md")["frontmatter"]
+
     with pytest.raises(ValueError, match="shared"):
         mine("Beta", [{**schema, "kind": "decision", "scope": "shared"}])
