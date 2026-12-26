@@ -135,3 +135,6 @@ def test_a_client_project_is_known_by_any_spelling_and_its_folder(tmp_path):
         assert reg.is_client_project(name), name
     for name in ("Oyun", "", "--", "Müşteri", "Web"):
         assert not reg.is_client_project(name), name
+    (tmp_path / "baska" / "oyun").mkdir(parents=True)
+    reg.register(str(tmp_path / "baska" / "oyun"), project_label="Oyun", proactive_capture=True, client_project=True)
+    assert reg.is_client_project("Oyun")

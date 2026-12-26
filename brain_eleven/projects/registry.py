@@ -440,9 +440,12 @@ class ProjectRegistry:
         projects = self.load()["projects"]
         # The exact id or label decides first: "🚀" has no letters, "Web" may also be a client's folder name.
         exact = normalize_turkish(clean)
-        for item in projects:
-            if item.get("project_id") == clean or normalize_turkish(str(item.get("project_label") or "")) == exact:
-                return bool(item.get("client_project", False))
+        hits = [
+            bool(item.get("client_project")) for item in projects
+            if item.get("project_id") == clean or normalize_turkish(str(item.get("project_label") or "")) == exact
+        ]
+        if hits:  # two projects may share a label: one client among them closes the name
+            return any(hits)
         wanted = fold(clean)
         for item in projects:
             names = {fold(str(item.get("project_label") or "")), fold(re.split(r"[\\/]", str(item.get("root") or "").rstrip("\\/"))[-1])}

@@ -4,7 +4,7 @@ from __future__ import annotations
 import pytest
 
 from brain_eleven.vault import correction_log
-from brain_eleven.vault.hooks import handle_user_prompt
+from brain_eleven.vault.hooks import HIDDEN_RULES, handle_user_prompt
 from brain_eleven.vault.init_vault import init_vault
 from brain_eleven.vault.paths import state_dir_for_vault
 
@@ -279,6 +279,8 @@ def test_olcum_kaydetmez_ve_hatirlatmayi_harcamaz(env):
     vault, tmp = env
     _prompt(vault, tmp)
     retrieval_eval._run_door("hook", vault, MSG, "A", "n", 0, tmp, [])
+    handle_session_start(vault, {"session_id": "olcum", "cwd": str(tmp / "A"), "source": "startup"}, track_corrections=False)
+    assert not (state_dir_for_vault(vault) / HIDDEN_RULES).exists()
     assert [e["shown"] for e in correction_log.read_entries(vault)] == [False]
     assert _count(_ss(tmp, "s2")) == 1
 
