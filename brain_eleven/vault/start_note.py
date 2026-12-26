@@ -147,7 +147,8 @@ def write_start_note(vault: str | Path, project: str, topic: str, *, similar: li
             rules = [f"  {_clip(ln.strip())}" for ln in body.splitlines() if ln.startswith("- ")] if row["note_type"] == "rules" else []
             if len(rules) > _RULE_LINES:
                 rules[_RULE_LINES:] = [f"  - (+{len(rules) - _RULE_LINES} kural daha notta)"]
-            text = "" if rules else note_description(_parse_fm(row)) or first_meaningful_sentence(body)
+            fm = _parse_fm(row)
+            text = "" if rules else note_description(fm) or first_meaningful_sentence(body)
             origin = f" · {row['project']}" if row["project"] else ""
             link = re.sub(r"\.md$", "", row["rel_path"], flags=re.IGNORECASE)
             if text.startswith("("):  # an empty card still holds its template line
@@ -159,7 +160,7 @@ def write_start_note(vault: str | Path, project: str, topic: str, *, similar: li
                 taste = [_UNSAID_REASON_RE.sub("", ln) for ln in _section_lines(body, TASTE_SECTION) if ln.startswith("- ")]
                 block += [f"  {_clip(ln)}" for ln in taste[-3:]]
             # One bad source may not stop the others: the writer would refuse the whole note.
-            block = [] if has_secret(first) else [ln for ln in block if not has_secret(ln)]
+            block = [] if has_secret(first) or has_secret(str(fm.get("description") or "")) else [ln for ln in block if not has_secret(ln)]
             if block:
                 found.append(row["rel_path"])
                 section += block

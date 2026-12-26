@@ -176,6 +176,7 @@ def test_no_packet_or_metadata_holds_a_secret(tmp_path, monkeypatch):
     cut = ("zıpkın bakım " * 20)[: 160 - len(secret) + 12] + secret
     notes = {
         "Bilgi/Kararlar/karar.md": f'---\ntype: decision\ntitle: "Zıpkın {secret}"\ntopic: "{secret}"\nproject: Eski\ndescription: "{cut}"\n---\n# K\n\nZıpkın bakım her ay.\n{secret}\n',
+        "Bilgi/Kararlar/temiz.md": "---\ntype: decision\n---\n# Zıpkın bakım\n\nZıpkın bakım bahar başında.\n",
         f"Bilgi/Kararlar/zıpkın pwd={MARK}Kedi12.md": "---\ntype: decision\n---\n# Zıpkın bakım\n\nZıpkın bakım gizli adlı.\n",
         "Açık-Sorular.md": f"---\ntype: open_questions\n---\n# Açık Sorular\n\n- [ ] Zıpkın bakım {SECRETS['pwd']}\n- [ ] Zıpkın bakım ne zaman?\n",
         "Projeler/Yeni/Threads.md": "---\ntype: threads\nproject: Yeni\n---\n# T\n",

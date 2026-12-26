@@ -148,14 +148,14 @@ def scrub_lines(text: str) -> list[str | None]:
             in_block = marks[-1] == "BEGIN"  # one line can close a block and open the next
         out.append(None if hidden else raw)
     if has_secret("\n".join(line for line in out if line)):
-        label = ""
+        label = -1
         for idx, line in enumerate(out):
             if not line or not line.strip():
                 continue
-            if label and _VALUE_WORD.match(line) and has_secret(f"{label}\n{line}"):
-                out[idx] = None
+            if label >= 0 and _VALUE_WORD.match(line) and has_secret(f"{lines[label]}\n{line}"):
+                out[label] = out[idx] = None  # a label left alone would read as a list item of its own
             else:
-                label = line
+                label = idx
     return out
 
 
