@@ -17,6 +17,12 @@ Paket kayıtlarına (PyPI vb.) yayın yapılmaz.
 
 ## [Yayınlanmadı]
 
+## [2.24.0] - 2026-12-26
+
+- **Elle değişikliği geri alma:** Obsidian'da elle değiştirdiğin ya da sildiğin notun önceki hâli de saklanır; "şu notu geri al" ve "silinen notları göster" onlar için de çalışır.
+- Eski hâl bir sonraki eşitlemede fark edilir (oturum başı, mesaj, geçmiş sorgusu). Arada birkaç kez değişen notun yalnız son görülen hâli kalır; hiç eşitlenmeden silinen yeni not geri gelmez. Güncellemeden sonraki ilk eşitlemeden önceki değişiklikler kapsanmaz.
+- Şifre içeren bölüm yine saklanmaz. Taşınan ya da adı değişen not silinmiş sayılmaz.
+
 ## [2.23.0] - 2026-12-26
 
 - **Tekrar yakalayıcı:** Eleven bir düzeltmeyi ya da en az 10 kelimelik bir anlatımı başka bir oturumda ikinci kez söyleyince ajan uyarılır; ajan kural önerir, onay olmadan yazmaz. Aynı konu yeniden sorulmaz, uyan kural varsa susar.

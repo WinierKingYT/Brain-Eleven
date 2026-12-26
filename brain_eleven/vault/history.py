@@ -3,7 +3,8 @@
 Before a note is edited, deleted or restored, its exact bytes are copied to
 ``<state>/history/<note digest>/<version>.md``, outside the vault. ``meta.json`` in the same folder
 holds the note path and the delete reasons. Changes made by hand in Obsidian are not seen as they
-happen; the version an agent finds there is saved before the agent changes it.
+happen; the index holds each note as last seen, and the next sync saves that text when the file differs
+or is gone. Steps between two syncs are not seen.
 """
 
 from __future__ import annotations
@@ -20,7 +21,7 @@ import uuid
 from brain_eleven.runtime.path_safety import replace_with_retry
 
 from .frontmatter import UNTRUSTED_LABEL, decode_note_bytes, extract_title, is_private, is_untrusted, parse_note
-from .index import _norm_rel_fold, get_note_links, sync_vault
+from .index import _norm_rel_fold, get_note_links, swap_last_seen, sync_vault
 from .paths import is_safe_vault_file, resolve_vault_note, state_dir_for_vault, validate_vault_root
 from .writer import (
     NoteConflictError,
@@ -174,6 +175,27 @@ def save_version(vault_root: Path, clean_rel: str, data: bytes, action: str, *, 
     return version
 
 
+def keep_outside_change(vault_root: Path, clean_rel: str, data: bytes, *, deleted: bool = False) -> None:
+    """Save the text a note had before it was changed or deleted outside Brain-Eleven, unless the newest version is that text."""
+    versions = _versions(_history_dir(vault_root, clean_rel))
+    if versions and versions[-1][2] == sha256_bytes(data)[:12]:
+        return  # our own edit or delete: the writer saved it already
+    kept: bytes | None = _redact(data) if has_secret(decode_note_bytes(data)) else data
+    if kept is None or (versions and versions[-1][2] == sha256_bytes(kept)[:12]):
+        return
+    if deleted:
+        save_version(vault_root, clean_rel, kept, "delete", reason="Brain-Eleven dışında silindi (Obsidian ya da başka program)")
+    else:
+        save_version(vault_root, clean_rel, kept, "edit", reason="Brain-Eleven dışında değişti (Obsidian ya da başka program)")
+
+
+def keep_unsynced_change(vault_root: Path, clean_rel: str, current: bytes) -> None:
+    """Before our own change: the text from before a hand change that no sync has seen yet."""
+    seen = swap_last_seen(vault_root, clean_rel, current)
+    if seen is not None:
+        keep_outside_change(vault_root, clean_rel, seen)
+
+
 def redact_version(vault_root: Path, clean_rel: str, data: bytes) -> str | None:
     """Save the old text of an edit without its secret paragraphs, so a false alarm does not lose the whole note."""
     cleaned = _redact(data)
@@ -212,6 +234,7 @@ def note_history(vault: str | Path, rel_path: str | Path) -> dict[str, Any]:
     """List the saved versions of one note, newest first."""
     vault_root = validate_vault_root(vault)
     target_path, clean_rel = resolve_vault_note(vault_root, rel_path)
+    _resync(vault_root)
     folder = _history_dir(vault_root, clean_rel)
     meta = _read_meta(folder)
     return {
@@ -245,6 +268,7 @@ def note_version_read(vault: str | Path, rel_path: str | Path, version: str | No
 def deleted_notes(vault: str | Path) -> dict[str, Any]:
     """List notes that are gone from the vault but can be restored, last removed first."""
     vault_root = validate_vault_root(vault)
+    _resync(vault_root)
     root = state_dir_for_vault(vault_root) / "history"
     found = []
     for folder in root.iterdir() if root.is_dir() else ():
@@ -295,6 +319,7 @@ def note_delete(vault: str | Path, rel_path: str | Path, *, expected_hash: str, 
         actual = sha256_bytes(data)
         if actual != expected_hash.strip():
             raise NoteConflictError(expected_hash.strip(), actual, clean_rel)
+        keep_unsynced_change(vault_root, clean_rel, data)
         version = save_version(vault_root, clean_rel, data, "delete", reason=clean_reason)
         if version is None:
             raise VaultSafetyError("Note holds a secret, so no copy can be kept; remove the secret first, then delete")
@@ -320,6 +345,7 @@ def note_restore(vault: str | Path, rel_path: str | Path, version: str | None = 
     """Bring back a saved version (default: the newest). The current text is saved first, so this can be undone too."""
     vault_root = validate_vault_root(vault)
     target_path, clean_rel = resolve_vault_note(vault_root, rel_path)
+    _resync(vault_root)  # a hand change since the last sync is what the owner wants undone
     folder = _history_dir(vault_root, clean_rel)
     digest = _lock_digest(clean_rel)
     with _lock_by_digest(vault_root, digest, label=clean_rel):

@@ -177,6 +177,11 @@ def _ensure_schema(conn: sqlite3.Connection, vault_root: Path) -> bool:
             relation TEXT NOT NULL DEFAULT '',
             PRIMARY KEY (src_rel, target_raw, kind, relation)
         );
+        CREATE TABLE IF NOT EXISTS last_seen (
+            rel_path TEXT PRIMARY KEY,
+            sha256 TEXT NOT NULL,
+            data BLOB NOT NULL
+        );
         CREATE INDEX IF NOT EXISTS idx_links_src ON links(src_rel);
         CREATE INDEX IF NOT EXISTS idx_links_target ON links(target_rel);
         CREATE TABLE IF NOT EXISTS note_terms (
@@ -477,6 +482,64 @@ def _rebuild_links_table(conn: sqlite3.Connection, vault_root: Path) -> None:
         )
 
 
+# A big vault gets its first copies over several syncs, so one hook stays short.
+_LAST_SEEN_BATCH = 500
+
+
+def _keep_last_seen(conn: sqlite3.Connection, vault_root: Path, only: str | None = None) -> None:
+    """Hold each note's exact bytes; when a file changed or vanished, its previous text goes to the note history.
+
+    Runs inside the caller's transaction, after ``notes`` is up to date. Note locks are not taken here: a writer
+    holds its lock while it waits for this transaction. A text that cannot be saved stays here for the next sync.
+    """
+    where, args = (" AND s.rel_path = ?", (only,)) if only is not None else ("", ())
+    for row in conn.execute(
+        "SELECT s.rel_path, s.sha256, s.data, n.sha256 AS now FROM last_seen s LEFT JOIN notes n ON n.rel_path = s.rel_path"
+        " WHERE (n.sha256 IS NULL OR n.sha256 != s.sha256)" + where,
+        args,
+    ).fetchall():
+        rel = row["rel_path"]
+        moved = row["now"] is None and conn.execute("SELECT 1 FROM notes WHERE sha256 = ? LIMIT 1", (row["sha256"],)).fetchone()
+        if not moved:
+            from .history import keep_outside_change
+
+            try:
+                keep_outside_change(vault_root, rel, bytes(row["data"]), deleted=row["now"] is None)
+            except OSError:
+                continue
+        conn.execute("DELETE FROM last_seen WHERE rel_path = ?", (rel,))
+    where = " AND n.rel_path = ?" if only is not None else ""
+    for row in conn.execute(
+        "SELECT n.rel_path, n.sha256 FROM notes n LEFT JOIN last_seen s ON s.rel_path = n.rel_path"
+        f" WHERE s.rel_path IS NULL{where} LIMIT {_LAST_SEEN_BATCH}",
+        args,
+    ).fetchall():
+        try:
+            data = (vault_root / row["rel_path"]).read_bytes()
+        except OSError:
+            continue
+        if hashlib.sha256(data).hexdigest() == row["sha256"]:  # else it changed just now; the next sync sees it
+            conn.execute("INSERT INTO last_seen VALUES (?, ?, ?)", (row["rel_path"], row["sha256"], data))
+
+
+def swap_last_seen(vault_root: Path, clean_rel: str, data: bytes) -> bytes | None:
+    """The note's text at the last sync or write when it is not *data*; *data* takes its place."""
+    db_path = index_db_path(vault_root)
+    if not db_path.is_file():
+        return None
+    try:
+        with closing(_connect(db_path)) as conn:
+            row = conn.execute("SELECT data FROM last_seen WHERE rel_path = ?", (clean_rel,)).fetchone()
+            if row is None or bytes(row["data"]) == data:
+                return None
+            conn.execute(
+                "UPDATE last_seen SET sha256 = ?, data = ? WHERE rel_path = ?", (hashlib.sha256(data).hexdigest(), data, clean_rel)
+            )
+            return bytes(row["data"])
+    except sqlite3.Error:
+        return None
+
+
 def update_note_in_index(vault: str | Path, abs_path: Path, rel_path: str, raw_bytes: bytes | None = None) -> None:
     """Update a single validated note inside the SQLite index immediately after a write."""
     vault_root = validate_vault_root(vault)
@@ -522,6 +585,7 @@ def update_note_in_index(vault: str | Path, abs_path: Path, rel_path: str, raw_b
                     "UPDATE links SET target_rel = ?, status = ? WHERE src_rel = ? AND target_raw = ? AND kind = ?",
                     refreshed,
                 )
+            _keep_last_seen(conn, vault_root, clean_rel)
             conn.execute("COMMIT")
         except Exception:
             conn.execute("ROLLBACK")
@@ -690,6 +754,7 @@ def _sync_vault(vault: str | Path, *, force: bool = False) -> dict[str, Any]:
             )
             if changed or cache_missing:
                 _store_implicit_replace_edges(conn)
+            _keep_last_seen(conn, vault_root)
 
             conn.execute("COMMIT")
         except Exception:
