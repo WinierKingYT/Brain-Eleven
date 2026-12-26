@@ -24,7 +24,7 @@ Son ikisi henüz ölçülmüyor. Test, PR ya da özellik sayısı başarı ölç
 
 1. **Serbest yaz, geri alınabilir olsun.** Ajanlar notları yazar, düzeltir, birleştirir ve siler; her
    değişiklik geri alınabilmelidir. *Bugünkü durum: ajanların
-   değişiklikleri `note-restore` ile geri alınır (2.8.0); Obsidian'da elle yapılanlar kaydedilmez.*
+   değişiklikleri `note-restore` ile geri alınır (2.8.0); Obsidian'da elle yapılanlar da geri alınır (2.24.0).*
 2. **Kimin sözü olduğu belli olsun.** Not, Eleven'ın kararı mı, Eleven'ın fikri mi, yoksa ajanın
    çıkarımı mı, bunu söyler. Notu ajanın yazması bunu değiştirmez. Çelişkide Eleven'ın kararı geçerlidir;
    fikir iş emri değildir. *Bugünkü durum: notun `soz` alanı bunu
