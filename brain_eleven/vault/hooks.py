@@ -1672,7 +1672,9 @@ def handle_user_prompt(
     parts = [part for part in (repeat, std_text) if part]
     if blocks:
         parts.append(PROMPT_NOTES_HEADER + "\n\n".join(blocks))
-    text = _cap_for_client("\n\n".join(parts), client, MAX_PROMPT_CHARS)
+    # The notes were fitted before the repeat line was known; it must not push out a note counted as given.
+    room = MAX_PROMPT_CHARS + (len(repeat) + 2 if repeat else 0)
+    text = _cap_for_client("\n\n".join(parts), client, room)
     return {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": text}}
 
 

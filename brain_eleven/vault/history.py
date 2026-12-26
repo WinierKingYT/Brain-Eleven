@@ -21,7 +21,7 @@ import uuid
 from brain_eleven.runtime.path_safety import replace_with_retry
 
 from .frontmatter import UNTRUSTED_LABEL, decode_note_bytes, extract_title, is_private, is_untrusted, parse_note
-from .index import _norm_rel_fold, get_note_links, swap_last_seen, sync_vault
+from .index import _norm_rel_fold, get_note_links, last_seen, sync_vault
 from .paths import is_safe_vault_file, resolve_vault_note, state_dir_for_vault, validate_vault_root
 from .writer import (
     NoteConflictError,
@@ -147,7 +147,7 @@ def merge_history(source: Path, target_root: Path) -> bool:
     return carried
 
 
-def save_version(vault_root: Path, clean_rel: str, data: bytes, action: str, *, reason: str = "") -> str | None:
+def save_version(vault_root: Path, clean_rel: str, data: bytes, action: str, *, reason: str = "", at_ns: int | None = None) -> str | None:
     """Keep *data* as an old version; the caller holds the note's lock. Return its id.
 
     Returns ``None`` when the text holds a secret: keeping it would undo the edit that removes it.
@@ -160,9 +160,9 @@ def save_version(vault_root: Path, clean_rel: str, data: bytes, action: str, *, 
     folder.mkdir(parents=True, exist_ok=True)
     versions = _versions(folder)
     sha12 = sha256_bytes(data)[:12]
-    if versions and action == "edit" and versions[-1][1:3] == ("edit", sha12):
+    if at_ns is None and versions and action == "edit" and versions[-1][1:3] == ("edit", sha12):
         return versions[-1][3].stem  # the edit after this copy was interrupted; the copy is still right
-    ns = max(time.time_ns(), versions[-1][0] + 1 if versions else 0)
+    ns = at_ns if at_ns is not None else max(time.time_ns(), versions[-1][0] + 1 if versions else 0)
     version = f"{ns:020d}-{action}-{sha12}"
     meta = _read_meta(folder)
     if meta.get("path") != clean_rel or reason:
@@ -175,25 +175,28 @@ def save_version(vault_root: Path, clean_rel: str, data: bytes, action: str, *, 
     return version
 
 
-def keep_outside_change(vault_root: Path, clean_rel: str, data: bytes, *, deleted: bool = False) -> None:
-    """Save the text a note had before it was changed or deleted outside Brain-Eleven, unless the newest version is that text."""
-    versions = _versions(_history_dir(vault_root, clean_rel))
-    if versions and versions[-1][2] == sha256_bytes(data)[:12]:
-        return  # our own edit or delete: the writer saved it already
+def keep_outside_change(vault_root: Path, clean_rel: str, data: bytes, seen_ns: int, *, deleted: bool = False) -> None:
+    """Save the text a note had at *seen_ns*, before it was changed or deleted outside Brain-Eleven.
+
+    A version of that text saved since then means a writer of ours did it. The copy goes before the versions
+    saved since, so the newest version stays the text before the last change.
+    """
     kept: bytes | None = _redact(data) if has_secret(decode_note_bytes(data)) else data
-    if kept is None or (versions and versions[-1][2] == sha256_bytes(kept)[:12]):
+    if kept is None:
         return
-    if deleted:
-        save_version(vault_root, clean_rel, kept, "delete", reason="Brain-Eleven dışında silindi (Obsidian ya da başka program)")
-    else:
-        save_version(vault_root, clean_rel, kept, "edit", reason="Brain-Eleven dışında değişti (Obsidian ya da başka program)")
+    since = [v for v in _versions(_history_dir(vault_root, clean_rel)) if v[0] >= seen_ns]
+    if {sha256_bytes(data)[:12], sha256_bytes(kept)[:12]} & {v[2] for v in since}:
+        return
+    action, what = ("delete", "silindi") if deleted else ("edit", "değişti")
+    reason = f"Brain-Eleven dışında {what} (Obsidian ya da başka program)"
+    save_version(vault_root, clean_rel, kept, action, reason=reason, at_ns=since[0][0] - 1 if since else None)
 
 
 def keep_unsynced_change(vault_root: Path, clean_rel: str, current: bytes) -> None:
     """Before our own change: the text from before a hand change that no sync has seen yet."""
-    seen = swap_last_seen(vault_root, clean_rel, current)
-    if seen is not None:
-        keep_outside_change(vault_root, clean_rel, seen)
+    seen = last_seen(vault_root, clean_rel)
+    if seen is not None and seen[0] != current:
+        keep_outside_change(vault_root, clean_rel, *seen)
 
 
 def redact_version(vault_root: Path, clean_rel: str, data: bytes) -> str | None:
@@ -230,11 +233,12 @@ def _pick(folder: Path, clean_rel: str, version: str | None) -> tuple[int, str, 
     raise ValueError(f"Unknown version for {clean_rel}: {version}")
 
 
-def note_history(vault: str | Path, rel_path: str | Path) -> dict[str, Any]:
-    """List the saved versions of one note, newest first."""
+def note_history(vault: str | Path, rel_path: str | Path, *, sync: bool = True) -> dict[str, Any]:
+    """List the saved versions of one note, newest first; ``sync=False`` when the caller has just synced."""
     vault_root = validate_vault_root(vault)
     target_path, clean_rel = resolve_vault_note(vault_root, rel_path)
-    _resync(vault_root)
+    if sync:
+        _resync(vault_root)
     folder = _history_dir(vault_root, clean_rel)
     meta = _read_meta(folder)
     return {
@@ -352,11 +356,17 @@ def note_restore(vault: str | Path, rel_path: str | Path, version: str | None = 
         recover_intents(vault_root, only_digest=digest)
         if not is_safe_vault_file(vault_root, target_path):
             raise ValueError(f"Unsafe target path: {clean_rel}")
+        current = target_path.read_bytes() if target_path.is_file() else None
+        if current is not None:
+            keep_unsynced_change(vault_root, clean_rel, current)
         item = _pick(folder, clean_rel, version)
+        if version is None and current is not None:
+            # A note that vanished for a while (moved folder, sync tool) has its present text as the newest version.
+            now12 = sha256_bytes(current)[:12]
+            item = next((v for v in reversed(_versions(folder)) if v[2] != now12), item)
         data = _load(item)
         validate_note_content_safe(decode_note_bytes(data))
         new_hash = sha256_bytes(data)
-        current = target_path.read_bytes() if target_path.is_file() else None
         res: dict[str, Any] = {"status": "RESTORED", "path": clean_rel, "version": item[3].stem, "sha256": new_hash}
         if current == data:
             return {**res, "status": "UNCHANGED"}

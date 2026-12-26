@@ -296,7 +296,7 @@ def doctor(
     fix_tags: bool = False,
 ) -> dict[str, Any]:
     """Run full v2 health check over vault layout, SQLite index, quality, and Claude hooks/skills."""
-    from brain_eleven.runtime.install import SKILLS, client_file_state, client_paths, hook_can_run
+    from brain_eleven.runtime.install import SHORT_COMMANDS, SKILLS, client_file_state, client_paths, hook_can_run
 
     vault_root = validate_vault_root(vault)
     state_dir = state_dir_for_vault(vault_root)
@@ -477,7 +477,12 @@ def doctor(
         advice.append(f"Missing skill(s): {', '.join(missing_skills)}; run `install`.")
     if codex_health is not None:
         codex_dir = home_root / ".agents" / "skills"
-        codex_health["skills_missing"] = [name for name in SKILLS if not (codex_dir / name / "SKILL.md").is_file()]
+        codex_health["skills_missing"] = [
+            name
+            for name in SKILLS
+            if not (codex_dir / name / "SKILL.md").is_file()
+            or (name in SHORT_COMMANDS and not (codex_dir / name / "agents" / "openai.yaml").is_file())
+        ]
         if codex_health["skills_missing"]:
             advice.append("Codex'te kısa komutlar ve beceriler eksik; run `install --client claude --client codex`.")
 

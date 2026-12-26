@@ -30,7 +30,7 @@ from brain_eleven.vault import (
 )
 from brain_eleven.vault.frontmatter import SOZ_LABELS, is_private, parse_note, update_frontmatter
 from brain_eleven.vault.index import _norm_rel_fold, closest_notes, note_summaries
-from brain_eleven.vault.writer import NoteNotFoundError, check_not_root_card
+from brain_eleven.vault.writer import NoteNotFoundError, check_not_root_card, sha256_bytes
 from brain_eleven.vault.paths import resolve_vault_note, validate_vault_root
 from brain_eleven.vault.search_text import normalize_turkish
 from brain_eleven.vault.standard_usage import record_usage, standard_slug_from_rel, usage_source
@@ -384,7 +384,7 @@ class BrainMcpServer:
 
     def _visible_versions(self, rel_path: str) -> Iterator[dict[str, Any]]:
         """Yield saved versions, newest first, up to the first one this server may not show."""
-        for item in note_history(self.vault_root, rel_path)["versions"]:
+        for item in note_history(self.vault_root, rel_path, sync=False)["versions"]:
             try:
                 old = note_version_read(self.vault_root, rel_path, item["version"])
                 self._assert_path_in_scope(rel_path, frontmatter=old["frontmatter"], for_read=True)
@@ -665,7 +665,13 @@ class BrainMcpServer:
         if name == "brain_note_restore":
             clean_rel = self._assert_path_in_scope(str(args.get("path") or ""))
             self._assert_current_in_scope(clean_rel)
-            old = self._assert_version_in_scope(clean_rel, args.get("version") or None)
+            version = args.get("version") or None
+            if version is None:
+                note_history(self.vault_root, clean_rel)  # sees a hand change since the last sync
+                path = resolve_vault_note(self.vault_root, clean_rel)[0]
+                now = sha256_bytes(path.read_bytes()) if path.is_file() else ""
+                version = next((v["version"] for v in self._visible_versions(clean_rel) if v["sha256"] != now), None)
+            old = self._assert_version_in_scope(clean_rel, version)
             return note_restore(self.vault_root, clean_rel, old["version"])
 
         if name == "brain_receipt":

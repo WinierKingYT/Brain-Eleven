@@ -178,8 +178,10 @@ def _ensure_schema(conn: sqlite3.Connection, vault_root: Path) -> bool:
             PRIMARY KEY (src_rel, target_raw, kind, relation)
         );
         CREATE TABLE IF NOT EXISTS last_seen (
-            rel_path TEXT PRIMARY KEY,
+            fold TEXT PRIMARY KEY,
+            rel_path TEXT NOT NULL,
             sha256 TEXT NOT NULL,
+            seen_ns INTEGER NOT NULL,
             data BLOB NOT NULL
         );
         CREATE INDEX IF NOT EXISTS idx_links_src ON links(src_rel);
@@ -486,56 +488,73 @@ def _rebuild_links_table(conn: sqlite3.Connection, vault_root: Path) -> None:
 _LAST_SEEN_BATCH = 500
 
 
-def _keep_last_seen(conn: sqlite3.Connection, vault_root: Path, only: str | None = None) -> None:
+def _keep_last_seen(conn: sqlite3.Connection, vault_root: Path, only: tuple[str, bytes] | None = None) -> None:
     """Hold each note's exact bytes; when a file changed or vanished, its previous text goes to the note history.
 
-    Runs inside the caller's transaction, after ``notes`` is up to date. Note locks are not taken here: a writer
-    holds its lock while it waits for this transaction. A text that cannot be saved stays here for the next sync.
+    Runs inside the caller's transaction, after ``notes`` is up to date; *only* is the one note just written.
+    Note locks are not taken here: a writer holds its lock while it waits for this transaction. When the copy
+    fails, the row stays for the next sync. Keyed without letter case, like the history folders.
     """
-    where, args = (" AND s.rel_path = ?", (only,)) if only is not None else ("", ())
-    for row in conn.execute(
-        "SELECT s.rel_path, s.sha256, s.data, n.sha256 AS now FROM last_seen s LEFT JOIN notes n ON n.rel_path = s.rel_path"
-        " WHERE (n.sha256 IS NULL OR n.sha256 != s.sha256)" + where,
-        args,
-    ).fetchall():
-        rel = row["rel_path"]
-        moved = row["now"] is None and conn.execute("SELECT 1 FROM notes WHERE sha256 = ? LIMIT 1", (row["sha256"],)).fetchone()
-        if not moved:
-            from .history import keep_outside_change
+    from .history import keep_outside_change
 
+    if only is not None:
+        fold = _norm_rel_fold(only[0])
+        now = {fold: (only[0], hashlib.sha256(only[1]).hexdigest())}
+        rows = conn.execute("SELECT fold, rel_path, sha256 FROM last_seen WHERE fold = ?", (fold,)).fetchall()
+    else:
+        now = {_norm_rel_fold(r["rel_path"]): (r["rel_path"], r["sha256"]) for r in conn.execute("SELECT rel_path, sha256 FROM notes")}
+        if not now:
+            return  # the whole vault is out of reach, not deleted
+        rows = conn.execute("SELECT fold, rel_path, sha256 FROM last_seen").fetchall()
+    known = {r["fold"] for r in rows}
+    appeared = {sha for fold, (_rel, sha) in now.items() if fold not in known}
+
+    def _read(rel: str, sha: str) -> bytes | None:
+        if only is not None:
+            return only[1]
+        try:
+            data = (vault_root / rel).read_bytes()
+        except OSError:
+            return None
+        return data if hashlib.sha256(data).hexdigest() == sha else None  # it changed just now; the next sync sees it
+
+    def _put(fold: str, rel: str, sha: str, data: bytes) -> None:
+        conn.execute("INSERT OR REPLACE INTO last_seen VALUES (?, ?, ?, ?, ?)", (fold, rel, sha, time.time_ns(), data))
+
+    for row in rows:
+        fold = row["fold"]
+        rel, sha = now.get(fold, (None, None))
+        if sha == row["sha256"]:
+            continue
+        data = _read(rel, sha) if rel is not None else None
+        if rel is not None and data is None:
+            continue
+        if rel is not None or row["sha256"] not in appeared:  # else it was moved or renamed
+            old = conn.execute("SELECT data, seen_ns FROM last_seen WHERE fold = ?", (fold,)).fetchone()
             try:
-                keep_outside_change(vault_root, rel, bytes(row["data"]), deleted=row["now"] is None)
+                keep_outside_change(vault_root, row["rel_path"], bytes(old["data"]), int(old["seen_ns"]), deleted=rel is None)
             except OSError:
                 continue
-        conn.execute("DELETE FROM last_seen WHERE rel_path = ?", (rel,))
-    where = " AND n.rel_path = ?" if only is not None else ""
-    for row in conn.execute(
-        "SELECT n.rel_path, n.sha256 FROM notes n LEFT JOIN last_seen s ON s.rel_path = n.rel_path"
-        f" WHERE s.rel_path IS NULL{where} LIMIT {_LAST_SEEN_BATCH}",
-        args,
-    ).fetchall():
-        try:
-            data = (vault_root / row["rel_path"]).read_bytes()
-        except OSError:
-            continue
-        if hashlib.sha256(data).hexdigest() == row["sha256"]:  # else it changed just now; the next sync sees it
-            conn.execute("INSERT INTO last_seen VALUES (?, ?, ?)", (row["rel_path"], row["sha256"], data))
+        if data is not None:
+            _put(fold, rel, sha, data)
+        else:
+            conn.execute("DELETE FROM last_seen WHERE fold = ?", (fold,))
+    for fold in [f for f in now if f not in known][:_LAST_SEEN_BATCH]:
+        rel, sha = now[fold]
+        data = _read(rel, sha)
+        if data is not None:
+            _put(fold, rel, sha, data)
 
 
-def swap_last_seen(vault_root: Path, clean_rel: str, data: bytes) -> bytes | None:
-    """The note's text at the last sync or write when it is not *data*; *data* takes its place."""
+def last_seen(vault_root: Path, clean_rel: str) -> tuple[bytes, int] | None:
+    """The note's text at the last sync or write and when that was, or None."""
     db_path = index_db_path(vault_root)
     if not db_path.is_file():
         return None
     try:
         with closing(_connect(db_path)) as conn:
-            row = conn.execute("SELECT data FROM last_seen WHERE rel_path = ?", (clean_rel,)).fetchone()
-            if row is None or bytes(row["data"]) == data:
-                return None
-            conn.execute(
-                "UPDATE last_seen SET sha256 = ?, data = ? WHERE rel_path = ?", (hashlib.sha256(data).hexdigest(), data, clean_rel)
-            )
-            return bytes(row["data"])
+            row = conn.execute("SELECT data, seen_ns FROM last_seen WHERE fold = ?", (_norm_rel_fold(clean_rel),)).fetchone()
+        return (bytes(row["data"]), int(row["seen_ns"])) if row else None
     except sqlite3.Error:
         return None
 
@@ -585,7 +604,7 @@ def update_note_in_index(vault: str | Path, abs_path: Path, rel_path: str, raw_b
                     "UPDATE links SET target_rel = ?, status = ? WHERE src_rel = ? AND target_raw = ? AND kind = ?",
                     refreshed,
                 )
-            _keep_last_seen(conn, vault_root, clean_rel)
+            _keep_last_seen(conn, vault_root, (clean_rel, data))
             conn.execute("COMMIT")
         except Exception:
             conn.execute("ROLLBACK")

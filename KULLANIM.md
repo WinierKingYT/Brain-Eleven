@@ -48,6 +48,8 @@ Kendin yazdığın kısa komutlar; Codex'te `/` yerine `$` yazılır, ör. `$dev
 | `/birlestir` | testler yeşilse ve başka bir ajan incelediyse birleştirir |
 | `/konus` | yalnız konuşur; sen "yap" diyene kadar hiçbir şeyi değiştirmez |
 
+Claude Code `/durum` ve `/konus` sırasında dosya düzenleme araçlarını kapatır; Codex'te bu yalnız talimattır.
+
 Hızlı not: `python -m brain_eleven yakala ekle "<bağlantı, dosya ya da metin>"`. Windows'ta
 `yakala kur` bunun için `Ctrl+Alt+B` kısayolu ekler.
 

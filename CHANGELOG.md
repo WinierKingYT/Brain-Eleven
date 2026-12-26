@@ -20,20 +20,21 @@ Paket kayıtlarına (PyPI vb.) yayın yapılmaz.
 ## [2.24.0] - 2026-12-26
 
 - **Elle değişikliği geri alma:** Obsidian'da elle değiştirdiğin ya da sildiğin notun önceki hâli de saklanır; "şu notu geri al" ve "silinen notları göster" onlar için de çalışır.
-- Eski hâl bir sonraki eşitlemede fark edilir (oturum başı, mesaj, geçmiş sorgusu). Arada birkaç kez değişen notun yalnız son görülen hâli kalır; hiç eşitlenmeden silinen yeni not geri gelmez. Güncellemeden sonraki ilk eşitlemeden önceki değişiklikler kapsanmaz.
-- Şifre içeren bölüm yine saklanmaz. Taşınan ya da adı değişen not silinmiş sayılmaz.
+- Eski hâl bir sonraki eşitlemede fark edilir (oturum başı, mesaj, geçmiş sorgusu). Arada birkaç kez değişen notun yalnız son görülen hâli kalır; hiç eşitlenmeden silinen yeni not geri gelmez. Güncellemeden sonraki ilk eşitlemeden (500'den çok notta birkaç eşitlemeden) önceki değişiklikler kapsanmaz.
+- Şifre içeren bölüm yine saklanmaz. İçeriği aynı kalıp taşınan ya da adı değişen not silinmiş sayılmaz; aynı anda düzenlenirse eski adıyla da listede görünür.
 
 ## [2.23.0] - 2026-12-26
 
-- **Tekrar yakalayıcı:** Eleven bir düzeltmeyi ya da en az 10 kelimelik bir anlatımı başka bir oturumda ikinci kez söyleyince ajan uyarılır; ajan kural önerir, onay olmadan yazmaz. Aynı konu yeniden sorulmaz, uyan kural varsa susar.
+- **Tekrar yakalayıcı:** Eleven bir düzeltmeyi ya da en az 10 kelimelik bir anlatımı (en çok 400 karakter; daha uzunu yapıştırma sayılır) en az bir saat sonra başka bir oturumda ikinci kez söyleyince ajan uyarılır; ajan kural önerir, onay olmadan yazmaz. Aynı konu yeniden sorulmaz, uyan kural varsa susar.
 - Yalnız anlamca arama çalışırken (Ollama açıkken) işler. Mesaj metni saklanmaz; durum klasöründe zaman, oturum özeti ve sayı dizisi durur (en çok 400 mesaj, 180 gün).
-- Eleven'ın 598 gerçek mesajı sırayla oynatıldı: 8 uyarı, 5'i yerinde. Eşikler aynı mesajlara bakılarak seçildi, sonuç iyimser olabilir.
+- Eleven'ın 598 gerçek mesajı sırayla oynatıldı: 6 uyarı, 4'ü yerinde. Eşikler aynı mesajlara bakılarak seçildi, sonuç iyimser olabilir.
 
 ## [2.22.0] - 2026-12-26
 
 - **Codex eşitlendi:** `install --client codex` (ya da `kur.ps1 -Codex`) 11 beceriyi `~/.agents/skills` altına da kurar. Kısa komutlar Codex'te `$devam`, `$durum`, `$birlestir`, `$konus` diye yazılır ve kendiliğinden açılmaz.
-- Codex Python'u çalıştırmayı engellerse beceriler aynı işi `brain_eleven` MCP araçlarıyla yapar; standart kartları da böyle gelir.
+- Codex Python'u çalıştırmayı engellerse beceriler aynı işi `brain_eleven` MCP araçlarıyla yapar (bu sunucu Codex'te ayrıca tanımlı olmalı, kurulum eklemez); standart kartları da böyle gelir.
 - `$durum` ve `$konus` Codex'te dosya düzenlemeyi yalnız talimatla yasaklar; Claude Code'daki araç kilidi orada yoktur.
+- `beyin` ve `beyin-yakala` becerilerinin açıklama satırı bozuk yazılmıştı; ajan ne zaman kullanacağını göremiyordu. Claude Code ve Codex için düzeldi.
 - Sonraki güncellemeler Codex becerilerini de yeniler. Senin değiştirdiğin beceri dosyasına dokunulmaz.
 
 ## [2.21.0] - 2026-12-26

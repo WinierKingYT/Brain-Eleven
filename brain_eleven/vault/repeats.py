@@ -15,6 +15,7 @@ from contextlib import closing
 from pathlib import Path
 
 from .corrections import _automatic, _blocked, find_similar_rule, is_correction
+from .index import _is_corrupt_error
 from .paths import state_dir_for_vault
 
 DB_NAME = "repeats.sqlite"
@@ -22,6 +23,7 @@ DB_NAME = "repeats.sqlite"
 CORRECTION_SIM = 0.72
 EXPLANATION_SIM = 0.80
 EXPLANATION_MIN_WORDS = 10
+MIN_GAP_S = 3600.0  # the same text sent again to a new window is not a second explanation
 MAX_ROWS = 400
 MAX_AGE_S = 180 * 86400.0
 
@@ -30,10 +32,12 @@ def repeat_line(vault: str | Path, prompt: str, project: str | None, session_id:
     """Remember this message's vector; a line for the agent when an earlier session has one that means the same.
 
     The vector is the one the prompt search just asked for, so this adds no model call. Asked once per subject.
+    A message over the correction limits (400 characters, 5 lines) is taken for a paste and skipped.
     """
     from .embeddings import last_query_vector
     from .hooks import _is_secret_line
 
+    path = state_dir_for_vault(vault) / DB_NAME
     try:
         if _blocked(prompt, False) or _is_secret_line(prompt) or _automatic(prompt):
             return None
@@ -52,13 +56,12 @@ def repeat_line(vault: str | Path, prompt: str, project: str | None, session_id:
         session = hashlib.sha256(session_id.encode("utf-8", "replace")).hexdigest()[:12]
         limit = CORRECTION_SIM if correction else EXPLANATION_SIM
         best_sim, best_ts, asked_before = 0.0, 0.0, False
-        path = state_dir_for_vault(vault) / DB_NAME
         path.parent.mkdir(parents=True, exist_ok=True)
         with closing(sqlite3.connect(str(path), timeout=0.2, isolation_level=None)) as conn:
             conn.execute("CREATE TABLE IF NOT EXISTS said (ts REAL, session TEXT, model TEXT, asked INTEGER, vec BLOB)")
             conn.execute("BEGIN IMMEDIATE")
             conn.execute("DELETE FROM said WHERE ts < ?", (t - MAX_AGE_S,))
-            for ts, asked, blob in conn.execute("SELECT ts, asked, vec FROM said WHERE session != ? AND model = ?", (session, model)):
+            for ts, said_in, asked, blob in conn.execute("SELECT ts, session, asked, vec FROM said WHERE model = ?", (model,)):
                 other = array("f")
                 other.frombytes(blob)
                 if len(other) != len(unit):
@@ -67,7 +70,7 @@ def repeat_line(vault: str | Path, prompt: str, project: str | None, session_id:
                 if sim < limit:
                     continue
                 asked_before = asked_before or bool(asked)
-                if sim > best_sim:
+                if sim > best_sim and said_in != session and t - ts >= MIN_GAP_S:
                     best_sim, best_ts = sim, ts
             ask = best_sim > 0.0 and not asked_before and find_similar_rule(vault, prompt, project) is None
             conn.execute("INSERT INTO said VALUES (?, ?, ?, ?, ?)", (t, session, model, int(ask or asked_before), unit.tobytes()))
@@ -81,5 +84,12 @@ def repeat_line(vault: str | Path, prompt: str, project: str | None, session_id:
             "Gerçekten aynı istek ya da açıklamaysa işin sonunda tek cümlelik bir kural öner ve kaydedilsin mi diye sor; "
             "o onaylamadan yazma. Değilse bu satırı yok say."
         )
+    except sqlite3.DatabaseError as exc:
+        if _is_corrupt_error(exc):  # only vectors are lost; the next message starts a new file
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                pass
+        return None
     except Exception:
         return None
