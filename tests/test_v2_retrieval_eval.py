@@ -394,4 +394,7 @@ def test_uzun_not_set_shape_and_cli_text(monkeypatch, capsys):
     # One question below the measured 7/22 and 14/22.
     assert dev["answer_in_hook"] >= 0.27 and dev["answer_in_excerpt"] >= 0.59
     assert dev["chars_max"] <= 3500
+    # Right note, answer section, wrong notes and later questions are counted apart.
+    assert dev["note_given_answer_missing"] == round(dev["note_in_hook"] - dev["answer_in_hook"], 4) and dev["other_notes_mean"] >= 0
+    assert dev["followup"]["cases"] == 9 and dev["followup"]["answer_in_hook"] <= dev["followup"]["note_in_hook"]
     assert "[dev] answer in hook=" in retrieval_eval.format_retrieval_eval_text(out)
