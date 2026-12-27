@@ -80,7 +80,7 @@ def test_b17_real_precompact_payload_fills_the_card(tmp_path):
         "additionalContext"
     ]
     assert "Otomatik Yedek Kart" in ctx
-    assert "**Son istek:** Windows'ta da koştur ve sonucu yaz" in ctx
+    assert "güncel olmayabilir:** Windows'ta da koştur ve sonucu yaz" in ctx
     assert "**Önceki istekler:** Kuyruk modülünü yeniden yaz · Testlere zaman aşımı ekle" in ctx
     assert "**Değişen dosyalar:** kuyruk.py, test_kuyruk.py" in ctx
     assert "sk_live_" not in ctx and "/repo/" not in ctx
@@ -93,7 +93,7 @@ def test_b17_explicit_prompt_wins_and_bad_transcript_is_ignored(tmp_path):
     t = _claude_transcript(tmp_path / "t.jsonl")
     dispatch_hook(vault, "claude", "PreCompact", {"session_id": "s1", "cwd": str(proj), "transcript_path": str(t), "last_prompt": "Elle verilen istek"})
     ctx = dispatch_hook(vault, "claude", "SessionStart", {"session_id": "s2", "cwd": str(proj)})["hookSpecificOutput"]["additionalContext"]
-    assert "**Son istek:** Elle verilen istek" in ctx
+    assert "güncel olmayabilir:** Elle verilen istek" in ctx
 
     (tmp_path / "bad.jsonl").write_bytes(b"\xff\xfe not json\n{\"type\": 1}\n")
     out = dispatch_hook(vault, "claude", "PreCompact", {"session_id": "s3", "cwd": str(proj), "transcript_path": str(tmp_path / "bad.jsonl")})

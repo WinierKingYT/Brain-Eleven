@@ -58,7 +58,7 @@ def test_b24_session_without_handoff_leaves_card_for_next_session(tmp_path):
     _stop(vault, proj, "s1", t)
     ctx = _ctx(vault, proj, "s2")
     assert "Otomatik Yedek Kart (Oturum Sonu)" in ctx
-    assert "**Son istek:** Hata mesajlarını Türkçe yap" in ctx
+    assert "güncel olmayabilir:** Hata mesajlarını Türkçe yap" in ctx
     assert "**Önceki istekler:** Ödeme ekranını yeniden yaz" in ctx
     assert "**Değişen dosyalar:** odeme.py" in ctx
 
@@ -70,7 +70,7 @@ def test_b24_last_stop_of_the_session_wins(tmp_path):
     _stop(vault, proj, "s1", _transcript(t, ["Birinci iş"], []))
     _stop(vault, proj, "s1", _transcript(t, ["Birinci iş", "İkinci iş"], ["b.py"]))
     ctx = _ctx(vault, proj, "s2")
-    assert "**Son istek:** İkinci iş" in ctx
+    assert "güncel olmayabilir:** İkinci iş" in ctx
 
 
 def test_b24_agent_written_handoff_suppresses_the_card(tmp_path):
@@ -116,7 +116,7 @@ def test_b24_keeps_same_session_precompact_summary(tmp_path):
     _stop(vault, proj, "s1", _transcript(tmp_path / "t.jsonl", ["Kuyruğu bitir"], []))
     ctx = _ctx(vault, proj, "s2")
     assert "Kuyruk tasarımı konuşuldu" in ctx
-    assert "**Son istek:** Kuyruğu bitir" in ctx
+    assert "güncel olmayabilir:** Kuyruğu bitir" in ctx
 
 
 def test_b24_secrets_and_paths_stay_out(tmp_path):

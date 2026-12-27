@@ -1,5 +1,7 @@
 """A limit the user lifted, narrowed or replaced must not come back; an unclear word must not lift one."""
 
+import time
+
 import pytest
 
 from brain_eleven.vault.limits import MAX_PER_MESSAGE, follow_limits
@@ -13,7 +15,7 @@ CASES = [
     (["Veritabanına asla dokunma.", "evet"], {"Veritabanına asla dokunma.": "active"}, 1),
     (["Veritabanına asla dokunma.", "iptal et"], {"Veritabanına asla dokunma.": "active"}, 1),
     (["Veritabanına asla dokunma.", "Kuralı kaldır."], {"Veritabanına asla dokunma.": "active"}, 1),
-    (["main dalına push yapma.", "push yasağını kaldırdım."], {"main dalına push yapma.": "lifted"}, 0),
+    (["main dalına push yapma.", "push yasağını kaldırdım."], {"main dalına push yapma.": "conflict"}, 0),
     (["main dalına push yapma.", "Main'e push yapabilirsin."], {"main dalına push yapma.": "lifted"}, 0),
     (["main dalına push yapma.", "Push yapabilirsin."], {"main dalına push yapma.": "conflict"}, 0),
     (["main dalına push yapma.", "Testler geçerse main'e push yapabilirsin."], {"main dalına push yapma.": "partial"}, 0),
@@ -69,6 +71,7 @@ CASES = [
     (["3 dosyadan fazla değiştirme.", "5 dosyadan fazla değiştirme."], {"3 dosyadan fazla değiştirme.": "replaced", "5 dosyadan fazla değiştirme.": "active"}, 0),
     (["Do not touch step 3.", "You can touch step 4."], {"Do not touch step 3.": "active"}, 0),
     (["Don't rename files.", "Forget the rule about renaming files."], {"Don't rename files.": "lifted"}, 0),
+    (["Belgeleri silme.", "Belgeleri silmende sakınca yok."], {"Belgeleri silme.": "lifted"}, 0),
 ]
 
 
@@ -102,3 +105,107 @@ def test_a_pasted_log_does_not_push_out_a_typed_limit():
     limits, _, dropped = follow_limits(_msgs("Veritabanına asla dokunma.", log))
     assert limits[0]["text"] == "Veritabanına asla dokunma." and len(limits) == 1 + MAX_PER_MESSAGE
     assert dropped == 200 - MAX_PER_MESSAGE
+
+
+# The dangerous direction: after these the first limit must still hold (or be shown as unsure), never as lifted.
+STILL_HOLDS = """
+Veritabanına dokunma.|Veritabanına dokunmana gerek yok.
+Push yapma.|Push yapmana gerek yok.
+Commit atma.|Commit atmak gerekmiyor.
+Do not touch the database.|You don't need to touch the database.
+Push yapma.|push sınırını kaldırmadım.
+Push yapma.|push kuralı iptal değil.
+Do not push.|Do not forget the push rule.
+Do not push.|Never forget the push rule.
+Do not push to main.|Do not lift the push rule.
+Push yapma.|Tüm kuralları kaldırmadım.
+Push yapma.|Tüm yasakları kaldırmamıştım.
+Push yapma.|Tüm kuralları iptal etmiyorum.
+Push yapma.|Bütün kurallar geçersiz değil.
+Do not push.|Do not cancel all rules.
+Do not push.|Never remove all rules.
+Do not push.|Do not ignore every rule.
+Main'e push yapma.|Main'e push yapmak serbest değil.
+Main'e push yapma.|Main'e push izinli değil.
+Do not push to main.|You are no longer allowed to push to main.
+Do not push to main.|Is it ok to push to main. No.
+Do not push to main.|> you can push to main\\nwhy did you write this
+Do not edit the reader.|You can edit the readme.
+Do not touch the router.|You can touch the routes.
+Do not edit the builder.|You can edit the builds.
+Do not edit the planner.|You can edit the plan.
+Do not delete the users.|You can delete the usernames.
+Do not delete the posts.|You can delete the poster.
+Do not touch the plans.|You can touch the planes.
+Arama ekranına dokunma.|Aralık ekranına dokunabilirsin.
+Bakım koduna dokunma.|Bakır koduna dokunabilirsin.
+Satırı silme.|Satışı silebilirsin.
+Yazıyı değiştirme.|Yazarı değiştirebilirsin.
+Alanı silme.|Alarmı silebilirsin.
+Kaleye dokunma.|Kaleme dokunabilirsin.
+Testleri silme.|Testereyi silebilirsin.
+Yetkileri silme.|Yetkiliyi silebilirsin.
+B klasörünü silme.|C klasörünü silebilirsin.
+A klasörünü silme.|C klasörünü silebilirsin.
+Do not touch table A.|You can touch table B.
+Veritabanına dokunma, push yapma, belgeleri silme.|Belge silme yasağı kalktı.
+main ve release dalına push yapma.|main push yasağını kaldırdım.
+Do not touch auth, billing or docs.|Remove the docs rule.
+Don't touch auth and payments.|Drop the payments rule.
+Ödeme koduna dokunma.|Ödeme limitini kaldır.
+Do not touch the payments code.|Remove the limit in payments.
+Testleri silme.|Bu testi silebilirsin.
+Testleri silme.|Şu testi silebilirsin.
+Do not edit any files.|You can edit this file.
+Do not delete the branches.|You can delete that branch.
+Veritabanına dokunma.|Veritabanına dokunabilirsin.|Dokunma!
+Veritabanına dokunma.|Veritabanına dokunabilirsin.|İzni geri aldım.
+Veritabanına dokunma.|Veritabanına dokunabilirsin.|Veritabanı yasağı yeniden geçerli.
+Veritabanına dokunma.|Veritabanına dokunabilirsin.|Vazgeçtim, ilk dediğim kural geçerli.
+Do not touch the database.|You can touch the database.|I take that back.
+Do not touch the database.|You can touch the database.|The database rule is back.
+Do not touch the database.|You can touch the database. Actually no.
+Veritabanına dokunma.|Tüm limitleri kaldır.
+Do not touch the database.|Drop all constraints.
+Dosyaları silme.|Dosyaları silebilirsin, yedekleri değil.
+Dosyaları silme.|Dosyaları silebilirsin, yedekler kalsın.
+Do not delete files.|You can delete files, not the logs.
+En fazla 3 dosya değiştir.|En az 1 dosya değiştir.
+Change at most 3 files.|Change at least 1 file.
+Do not delete the backups.|Never delete logs instead of the backups.
+Never use var.|Never use let instead of const.
+Do not delete tests.|Do not delete tests, fix them instead.
+Sadece src klasöründe çalış.|src klasöründe çalışabilirsin.
+Dosyaya yazma.|Dosyayı yazdırabilirsin.
+Veriyi silme.|Günlükleri silebilirsin.
+Do not touch the login.|You can touch the log.
+""".strip().splitlines()
+
+# The limit may be over, but the words do not say so plainly: it must be shown as unsure.
+UNSURE = """
+Push yapma.|Push yapma dediğimi unut.
+Push yapma.|Push için onay veriyorum.
+Do not push to main.|Forget what I said about not pushing to main.
+Do not push to main.|Push to main now, I approve.
+Commit atma.|Commit at.
+""".strip().splitlines()
+
+
+@pytest.mark.parametrize("line", STILL_HOLDS)
+def test_unclear_words_never_lift_a_limit(line):
+    texts = [part.replace("\\n", "\n") for part in line.split("|")]
+    states = {rec["text"]: rec["state"] for rec in follow_limits(_msgs(*texts))[0]}
+    assert states.get(texts[0], "said again") not in ("lifted", "replaced")
+
+
+@pytest.mark.parametrize("line", UNSURE)
+def test_words_that_may_end_a_limit_are_not_silent(line):
+    texts = line.split("|")
+    limits, vague, _ = follow_limits(_msgs(*texts))
+    assert limits[0]["state"] == "conflict" or vague
+
+
+def test_a_long_made_up_word_does_not_hang():
+    start = time.perf_counter()
+    follow_limits(_msgs("Never touch ban" + "in" * 40 + "x.", "You can touch ban" + "in" * 40 + "y"))
+    assert time.perf_counter() - start < 2

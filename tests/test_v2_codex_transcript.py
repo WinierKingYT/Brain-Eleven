@@ -76,7 +76,7 @@ def test_b26_codex_stop_fills_the_fallback_card(tmp_path):
     dispatch_hook(vault, "codex", "Stop", {"session_id": "abc", "cwd": str(proj), "transcript_path": str(t), "stop_hook_active": False})
     out = dispatch_hook(vault, "claude", "SessionStart", {"session_id": "c2", "cwd": str(proj)})
     ctx = out["hookSpecificOutput"]["additionalContext"]
-    assert "**Son istek:** Testlere zaman aşımı ekle" in ctx
+    assert "güncel olmayabilir:** Testlere zaman aşımı ekle" in ctx
     assert "**Değişen dosyalar:** kuyruk.py, test_kuyruk.py, README.md" in ctx
     assert "environment_context" not in ctx
 

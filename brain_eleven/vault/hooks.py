@@ -491,9 +491,12 @@ def _load_session_state(
 
 
 @contextmanager
-def _session_lock(state_path: Path) -> Iterator[None]:
-    """One writer at a time for a session's state and card. After a second it goes on unlocked: a hook must not hang."""
-    lock = file_lock(state_path, timeout=1.0, poll_interval=0.01)
+def _session_lock(state_path: Path, wait_s: float = 0.5) -> Iterator[None]:
+    """One writer at a time for a session's state and card. After *wait_s* it goes on unlocked: a hook must not hang.
+
+    shortcut: a count can still be lost when others hold the lock for longer than *wait_s*; queue the message then, if it ever happens.
+    """
+    lock = file_lock(state_path, timeout=wait_s, poll_interval=0.01)
     try:
         lock.__enter__()
     except OSError:  # also the lock's own timeout
@@ -510,7 +513,7 @@ def _save_session_state(path: Path, sess: dict[str, Any], *, keep_injected: bool
     with _session_lock(path):
         now = _read_json(path, None)
         if isinstance(now, dict):
-            if int(now.get("user_events") or 0) > int(sess.get("user_events") or 0):
+            if _count(now.get("user_events")) > _count(sess.get("user_events")):
                 sess.update({key: now[key] for key in ("user_events", "recent_events") if key in now})
             if keep_injected and isinstance(now.get("injected"), dict):
                 sess["injected"] = now["injected"]
@@ -980,6 +983,32 @@ def _prune_session_cards(cards_dir: Path, now_ns: int) -> None:
         pass
 
 
+def _count(value: Any) -> int:
+    return value if isinstance(value, int) and value > 0 else 0
+
+
+def _state_of_card(vault_root: Path, card: dict[str, Any]) -> dict[str, Any]:
+    """State of the session that wrote *card*; its file name starts with the card's hash (``_session_state_path``)."""
+    digest = str(card.get("session_hash") or "")
+    if not re.fullmatch(r"[0-9a-f]{16}", digest):
+        return {}
+    found = next((state_dir_for_vault(vault_root) / "sessions").glob(f"{digest}*.json"), None)
+    data = _read_json(found, None) if found else None
+    return data if isinstance(data, dict) else {}
+
+
+def _checked_card(card: dict[str, Any]) -> dict[str, Any]:
+    """The card with fields of a wrong type left out: a damaged one must not cost a session its whole context."""
+    for key in ("user_limits", "unclear"):
+        rows = card.get(key) if isinstance(card.get(key), list) else []
+        card[key] = [r for r in rows if isinstance(r, dict) and all(isinstance(r.get(k, ""), str) for k in ("text", "at", "state", "by", "by_at")) and r.get("text")]
+    card["user_limits"] = [r for r in card["user_limits"] if r.get("state")]
+    for key in ("marks", "limits"):
+        card[key] = [r for r in card[key] if isinstance(r, str)] if isinstance(card.get(key), list) else []
+    card.update({key: _count(card.get(key)) for key in ("user_events", "limits_dropped")})
+    return card
+
+
 def _load_session_cards(vault_root: Path, project: str | None) -> list[dict[str, Any]]:
     cards_dir = _session_cards_dir(vault_root, project)
     if not cards_dir.is_dir():
@@ -988,7 +1017,7 @@ def _load_session_cards(vault_root: Path, project: str | None) -> list[dict[str,
     for item in cards_dir.glob("*.json"):
         data = _read_json(item, None)
         if isinstance(data, dict) and isinstance(data.get("created_ns"), int):
-            cards.append(data)
+            cards.append(_checked_card(data))
     cards.sort(key=lambda d: -int(d["created_ns"]))
     return cards
 
@@ -1243,9 +1272,9 @@ def _build_session_start_response(
             if fb_data.get("summary"):
                 fb_lines.append(f"- **Yedek sıkıştırma özeti:** {fb_data['summary']}")
             if fb_data.get("last_prompt"):
-                old = fb_data.get("stale") or (
-                    fb_data is own_card and int(sess.get("user_events") or 0) > int(fb_data.get("user_events") or 0)
-                )
+                writer = sess if fb_data is own_card else _state_of_card(vault_root, fb_data)
+                seen = _count(writer.get("user_events"))
+                old = fb_data.get("stale", True) or seen > _count(fb_data.get("user_events"))
                 fb_lines.append(f"- **{'Kayıtta görülen son istek, güncel olmayabilir' if old else 'Son istek'}:** {fb_data['last_prompt']}")
             earlier = [str(x) for x in (fb_data.get("earlier_prompts") or []) if str(x).strip()]
             if earlier and fb_lines:
@@ -1629,9 +1658,9 @@ def _count_user_event(vault: str | Path, client: str, session_id: str, prompt: s
     """
     try:
         vault_root = validate_vault_root(vault)
-        with _session_lock(_session_state_path(vault_root, client, session_id)):
+        with _session_lock(_session_state_path(vault_root, client, session_id), wait_s=1.5):
             path, sess = _load_session_state(vault_root, client, session_id, None)
-            sess["user_events"] = int(sess.get("user_events") or 0) + 1
+            sess["user_events"] = _count(sess.get("user_events")) + 1
             recent = sess.get("recent_events") if isinstance(sess.get("recent_events"), list) else []
             sess["recent_events"] = [*recent, [_event_key(client, session_id, prompt), int(time.time())]][-RECENT_EVENTS_KEPT:]
             _atomic_write_json(path, sess)
@@ -1864,6 +1893,7 @@ def _write_fallback_card(
     own_prev = _read_json(sess_path, None)
     if not isinstance(own_prev, dict) or own_prev.get("session_hash") != sess_hash:
         own_prev = {}
+    own_prev = _checked_card(own_prev)
     if source == "stop" and not summary:
         # Keep a PreCompact summary written earlier in the same session (B34: even if another
         # session has written the shared card since).
@@ -1888,11 +1918,13 @@ def _write_fallback_card(
         "last_prompt": last_prompt,
         "earlier_prompts": earlier,
         "changed_files": changed_files,
-        "stale": bool(unseen or (own or {}).get("last_hidden")),
+        "user_events": user_events,
+        # Nothing proves the request is the latest: the transcript lags, was not compared, or its last message is hidden.
+        "stale": (own or {}).get("unseen") != 0 or bool((own or {}).get("last_hidden")),
     }
     # The session's own card first: it is the only one a compacted session reads. An empty one never replaces a filled
     # one, nor one read from a transcript that lags one that read further.
-    behind = unseen and own_prev.get("last_prompt") and int(own_prev.get("user_events") or 0) > user_events
+    behind = unseen and own_prev.get("last_prompt") and _count(own_prev.get("user_events")) > user_events
     if not behind and (last_prompt or summary or not own_prev.get("last_prompt")):
         try:
             own = dict(own or {})
@@ -1913,7 +1945,7 @@ def _follow_card_limits(own: dict[str, Any], prev: dict[str, Any]) -> None:
     """
     from .limits import follow_limits
 
-    old = [dict(rec) for rec in prev.get("user_limits") or [] if isinstance(rec, dict) and rec.get("text") and rec.get("state")]
+    old = [dict(rec) for rec in prev.get("user_limits") or []]
     # Cards of 2.24 and before: plain texts, newest first, without the messages that may have lifted them.
     old = old or [{"text": str(text), "at": "", "state": "active"} for text in reversed(prev.get("limits") or [])]
     marks, before = own.get("marks") or [], (prev.get("marks") or [])[-3:]
@@ -1985,7 +2017,7 @@ def _compact_card_text(card: dict[str, Any] | None, sess: dict[str, Any], transc
     head = "## Compact Öncesi Kart (bu oturum)"
     source = str((card or {}).get("transcript") or "") or (transcript.strip() if isinstance(transcript, str) else "") or "bilinmiyor"
     request = str((card or {}).get("last_request") or (card or {}).get("last_prompt") or "")
-    missed = int(sess.get("user_events") or 0) - int((card or {}).get("user_events") or 0)
+    missed = _count(sess.get("user_events")) - _count((card or {}).get("user_events"))
     if card is None or not (request or card.get("summary")):
         return (
             f"{head}\nUNKNOWN: bu oturumun kartı yok, son istek ve sınırlar bilinmiyor. Başka oturumun kartı gösterilmedi. "
@@ -2000,7 +2032,7 @@ def _compact_card_text(card: dict[str, Any] | None, sess: dict[str, Any], transc
     elif card.get("unseen") is None:
         lines.append("- Mesaj sayacı yok: son isteğin güncel olduğu doğrulanamadı.")
     if card.get("other_session"):
-        lines.append(f"- UNKNOWN: kayıtta başka oturum kimliği taşıyan {card['other_session']} mesaj var (çatal olabilir), karta alınmadı.")
+        lines.append(f"- UNKNOWN: kayıtta başka oturum kimliği taşıyan {card['other_session']} mesaj var (çatal olabilir); onlar ve içlerindeki sınırlar karta alınmadı, kayıttan bak.")
     if card.get("hidden_requests"):
         lines.append(f"- UNKNOWN: {card['hidden_requests']} istek gizli bilgi içerdiği için karta alınmadı; son istek onlardan biri olabilir.")
     if card.get("partial"):
@@ -2010,7 +2042,7 @@ def _compact_card_text(card: dict[str, Any] | None, sess: dict[str, Any], transc
         cut = _fit_text(request, COMPACT_REQUEST_CHARS)
         total = int(card.get("last_request_chars") or len(request))
         note = f" (istek {total} karakter, başı gösterildi, tamamı oturum kaydında)" if total > len(cut) else ""
-        label = "Kayıtta görülen son istek, güncel olmayabilir" if missed > 0 or card.get("stale") else "Son istek"
+        label = "Kayıtta görülen son istek, güncel olmayabilir" if missed > 0 or card.get("stale", True) else "Son istek"
         lines.append(f"- **{label}:** {cut}{note}")
     if card.get("summary"):
         lines.append(f"- **Yedek sıkıştırma özeti:** {card['summary']}")
@@ -2106,7 +2138,7 @@ def _refresh_stop_card(
             changed_files=changed_files,
             client=client,
             own=own,
-            user_events=int(sess.get("user_events") or 0),
+            user_events=_count(sess.get("user_events")),
             cwd=cwd,
             started_epoch=sess.get("started_epoch"),
         )
@@ -2158,7 +2190,7 @@ def handle_pre_compact(vault: str | Path, payload: dict[str, Any], *, client: st
             changed_files=changed_files,
             client=client,
             own=own,
-            user_events=int(sess.get("user_events") or 0),
+            user_events=_count(sess.get("user_events")),
             cwd=cwd,
         )
     if client == "claude":
