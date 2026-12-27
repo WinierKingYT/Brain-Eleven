@@ -18,7 +18,7 @@ geçemez (`tests/test_v2_status_file.py`): biten işin ayrıntısı PR'da ve
 ## Şu an (2026-12-27)
 
 - **Yayınlanmadı:** standart kartına alma ve emekli etme dersin kimliği ve okunan satırın özetiyle yapılabilir; satır değiştiyse ya da ders geri çekildiyse reddedilir. Kart özü "geçerli değil:" koşulunu kesmez. AI Asset Studio dersi kanıtsız ve bağımsız kalite sonucu olmadan karta geçmez; işaretsiz yazılırsa ayırt edilemez. Gerçek kasada denenmedi.
-- **PR bekliyor, sınır ve istek güncelliği B6:** kaldırılan ya da değişen sınır sıkıştırmadan sonra geri gelmez, belirsiz söz UNKNOWN kalır; oturum kaydı gerideyse istek güncel diye gösterilmez; mesaj sayacı kilitli. Canlı sıkıştırma hâlâ denenmedi.
+- **Birleşti (#257), sınır ve istek güncelliği B6.** Kaldırılan ya da değişen sınır sıkıştırmadan sonra geri gelmez. Belirsiz söz UNKNOWN kalır. Oturum kaydı gerideyse istek güncel diye gösterilmez. Mesaj sayacı kilitli. Canlı sıkıştırma hâlâ denenmedi.
 - **Kuruldu (#255, sürüm numarası artmadı), bağlam kalitesi B0-B4:** sıkıştırmadan sonra oturum yalnız kendi kartını okur, kart yoksa UNKNOWN yazar; uzun nottan doğru bölüm gelir, notun verilmemiş bölümü aynı oturumda gelebilir; gizli bilgi süzgeci bütün çıktılarda aynı.
 - Denenmedi: gerçek Claude ve Codex penceresinde canlı sıkıştırma. Bilinen sınır: sınırlar kelimeyle bulunur (bazısı kaçar); 200 KB yapıştırılmış kayıtta tur sonu yaklaşık 0,6-1,5 sn sürer.
 - **Sürüm 2.24.0:** Obsidian'da elle değişen ya da silinen not da `note-restore` ile geri gelir. İki eşitleme arasındaki ara adımlar görülmez.
@@ -52,9 +52,25 @@ geçemez (`tests/test_v2_status_file.py`): biten işin ayrıntısı PR'da ve
 
 ## Sırada
 
-Eleven'ın verdiği sıra (26 Aralık). Her biri ayrı PR, önce kısa plan:
+### 2.24.0’dan sonra toparlama (27 Aralık)
 
-1. Jane: tanım sorusu şimdilik bekler.
+**Önce ölç, sonra düzelt.** Sonuç tek cümleye sığacak. Örneğin “Brain, daha önce görmediği N sorunun K tanesinde doğru notu ilk üçte getirdi.” İlgisiz mesajdaki yanlış önerileri ayrıca say. Yeni özellik, komut, beceri, not alanı veya hook olayı yok. İstisnayı Eleven belirler. Yeni fikirleri burada birer satır beklet.
+
+Aşağıdaki numaralar iş sırasını gösterir. Gerçek sürümü [CHANGELOG](CHANGELOG.md) kuralları belirler. Ölçüme başlamadan önce mevcut davranışı kaydet. Her karşılaştırmada aynı koşullarda çalışan iki sürümün commit’ini, işletim sistemini, istemciyi, Ollama durumunu ve örnek sayısını belirt.
+
+1. **2.24.1 — Sınırları koru (S1).** #256 ve #257 dahil birleşen, kurulan ve yayınlanan değişiklikleri ayır. PATCH’e yalnız düzeltme girer. Vektör arama dahil eski belgeleri düzelt. Sıkıştırmada kısa yasakları, koşullu izinleri ve kaldırılan sınırları sına. Ayrı ajanın saklı 60 sınır cümlesinden en az 54’ü (%90) yakalanmalı. 60 sıradan cümlede en çok 3 yanlış alarm. Kaldırılan yasak geri gelmemeli.
+2. **2.25 — Gerçek durumu ölç.** Eleven’ın bilgisayarında kasa ve çalışma durumunun yalıtılmış kopyasında `doctor --ozet`, `rapor --ozet`, `eval-retrieval --set vault` çalıştır. Claude Code ve Codex’te gerçek sıkıştırmayı ayrı dene. Çalışmamış hook’u veya eksik kaydı “ölçülemedi” diye belirt. Tek ekranda notun verilmesi, açılması, doğru uygulanması, tekrarlanan düzeltmeler ve komut/beceri kullanımı ayrı görünsün. Ölçülenleri çalışıyor / düzeltilecek / gereksiz diye ayır. Açılmayan notu kullanılmadı sayma.
+3. **2.26 — Doğruluğu artır.** Karneye göre en çok zarar veren üç sorunu seç. Adaylar harita üretilmeden proje kararına erişim, başka kelimelerle sorulan sorular, uzun notta doğru bölüm ve ilgisiz açılış kartları. Önce aynı hatayı güncel dalda göster. Her düzeltmenin hedef sayısı iyileşmeli. Diğer doğruluk ölçüleri gerilerse değişikliği geri al. Ollama açık ve kapalı sonuçlarını karıştırma.
+4. **2.27 — Sadeleştir ve hızlandır.** Önce açılış ve mesaj başına metin miktarını, işlem süresini ve en yavaş %5’in başladığı süreyi ölç. Python açılışı ile son yazımlar günlükteki iç sürenin dışında. İlk doğru yanıta kadar beklemeyi ve geri okumaları da say. Model beklemesi, kasa taraması ve tekrarlı aramadan ölçülen en pahalı işi azalt. `main`, `build_context_pack`, `doctor` ve `search_notes` içinde gerçek tekrarı ayır. Kod ve ortalama bağlam küçülürken aynı sınavda kalite korunmalı. Kullanım görülmemesi silme gerekçesi sayılmaz. Adayları 11 Orchestration’daki `docs/tek-altyapi/SOZLESME.md` ile karşılaştır. `map` korunacak. Kaldırma listesini bir kez Eleven’a sun. v2’de komut silme.
+5. **3.0 kararı — 14 gün normal kullanım.** Yalnız hata düzelt. Not kaybı, gizli bilgi sızıntısı veya sessiz çalışma kesintisinde düzeltmeden sonra süreyi baştan başlat. Başlangıç ve son karneyi yan yana koy. README, ARCHITECTURE ve KULLANIM’ı doğrula. Onaylı geriye uyumsuz değişiklik varsa 3.0’a geç, yoksa v2’de kal. Etiket herkese açık yayını tetikler, önce Eleven’ın onayını al.
+
+Her aşamayı ayrı PR’larla yürüt. Önce kısa planı PR açıklamasına yaz. Her PR için hata düzeltme, ölçüm, sadeleştirme veya hızlandırmadan birini seç. Önce/sonra sayılarını yaz. Bağımsız inceleyen değişikliği okumadan önce kendi örneklerini hazırlayıp çalıştırır, sonra son hali denetler. Ayar ve saklı örnekleri ayır. Saklı seti yalnız sürüm sonunda bir kez aç, sonuçtan sonra aynı örneklerle yeniden puanlama yapma. Windows ve Ubuntu testleri yeşil, inceleme temiz ve dal çakışmasızsa birleştir. Force-push yok.
+
+- Gerçek kasa üzerinde deney yapma. Özel not içeriğini depoya, PR’a veya günlüklere koyma. Not kaybı, gizlilik ihlali veya kritik sınır kaybında ilerlemeyi durdur.
+- 11 Orchestration motorunu çalıştırma. En çok iki yazan ajan, `hooks.py`, `index.py` ve `__main__.py` için dosya başına tek yazar.
+- Komut silme, AMAC.md değişikliği, yayın, harcama ve geri alınamayan işler için Eleven’ın onayını al. Her sürüm sonunda en çok beş sade satırda ne düzeldiğini, sayının nasıl değiştiğini ve ne kaldığını anlat.
+
+Bekleyen fikir — Jane’in tanım sorusu şimdilik bekler.
 
 ## Denenip alınmayanlar
 
