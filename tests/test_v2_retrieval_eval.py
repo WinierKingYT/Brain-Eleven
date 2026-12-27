@@ -387,7 +387,7 @@ def test_uzun_not_set_shape_and_cli_text(monkeypatch, capsys):
 
     # The holdout part is measured by hand once per change, so the tests run dev only.
     real = retrieval_eval.evaluate_uzun_not_cases
-    monkeypatch.setattr(retrieval_eval, "evaluate_uzun_not_cases", lambda vault: real(vault, splits=("dev",)))
+    monkeypatch.setattr(retrieval_eval, "evaluate_uzun_not_cases", lambda vault, **kw: real(vault, splits=("dev",), **kw))
     assert main(["eval-retrieval", "--set", "uzun_not", "--json"]) == 0
     out = json.loads(capsys.readouterr().out)
     dev = out["sets"]["uzun_not"]["by_split"]["dev"]
