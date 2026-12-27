@@ -1003,9 +1003,9 @@ def _checked_card(card: dict[str, Any]) -> dict[str, Any]:
         rows = card.get(key) if isinstance(card.get(key), list) else []
         card[key] = [r for r in rows if isinstance(r, dict) and all(isinstance(r.get(k, ""), str) for k in ("text", "at", "state", "by", "by_at")) and r.get("text")]
     card["user_limits"] = [r for r in card["user_limits"] if r.get("state")]
-    for key in ("marks", "limits"):
+    for key in ("marks", "limits", "changed_files", "earlier_prompts"):
         card[key] = [r for r in card[key] if isinstance(r, str)] if isinstance(card.get(key), list) else []
-    card.update({key: _count(card.get(key)) for key in ("user_events", "limits_dropped")})
+    card.update({key: _count(card.get(key)) for key in ("user_events", "limits_dropped", "last_request_chars")})
     return card
 
 

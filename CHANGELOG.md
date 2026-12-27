@@ -17,7 +17,7 @@ Paket kayıtlarına (PyPI vb.) yayın yapılmaz.
 
 ## [Yayınlanmadı]
 
-- **Kaldırdığın sınır geri gelmez:** "X'e dokunma" dedikten sonra "artık dokunabilirsin" dersen sıkıştırmadan sonra eski yasak geçerli sayılmaz, kaldırıldığı ayrıca yazılır. Kısmi ya da koşullu izin sınırın yanında görünür. "Evet" ve "iptal et" gibi belirsiz sözler hiçbir sınırı kaldırmaz, UNKNOWN olarak gösterilir.
+- **Kaldırdığın sınır geri gelmez:** "X'e dokunma" dedikten sonra "artık dokunabilirsin" dersen sıkıştırmadan sonra eski yasak geçerli sayılmaz, kaldırıldığı ayrıca yazılır. Bunun için izin aynı şeyi aynı sözlerle ve tek başına söylemelidir. Kısmi, koşullu ya da başka sözlerle verilen izinde sınır kalır, yanında yeni sözün görünür. "Evet" ve "iptal et" gibi belirsiz sözler hiçbir sınırı kaldırmaz, UNKNOWN olarak gösterilir.
 - **Eski istek güncel gösterilmez:** Oturum kaydı son mesajını henüz içermiyorsa kart bunu söyler ve son isteği "güncel olmayabilir" diye verir. Ajan çalışırken yazdığın mesajlar da okunur. Aynı anda gelen mesajların sayısı artık kaybolmaz.
 - **Sıkıştırmadan sonra karışma yok:** Uzun oturum sıkıştırılınca ajan yalnız kendi oturumunun son isteğini ve senin koyduğun sınırları geri alır. Kart yoksa başka oturumunkini göstermez, UNKNOWN yazar; sığmayan ya da kaçan ne varsa sayısını ve yerini söyler.
 - Claude'da sıkıştırma özetine neyin korunacağı artık gerçekten iletilir (eski mesaj hiç okunmuyordu). Codex'te kart sıkıştırmadan sonraki açılışta gelir. Antigravity'de böyle bir olay yok.

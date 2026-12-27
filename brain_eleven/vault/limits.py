@@ -2,8 +2,8 @@
 
 Pure wording rules over one session's own messages, oldest first; nothing is stored here. When a rule cannot tell what
 a later sentence is about, the limit stays and is marked. A wrong "unknown" costs a question, a wrong "lifted" frees
-the agent to do what was forbidden: only a permission for exactly the same thing, without a negation, condition or
-pointing word, lifts a limit.
+the agent to do what was forbidden. So two comparisons: a loose one finds sentences about the same topic and can only
+mark a limit as unsure or narrowed; "lifted" and "replaced" need the same words in the same order (``_ban_words``).
 """
 
 from __future__ import annotations
@@ -20,7 +20,8 @@ _ENDED = (REPLACED, LIFTED)
 MAX_LIMITS = 40
 MAX_ENDED = 20
 MAX_UNCLEAR = 3
-MAX_PER_MESSAGE = 12  # more in one message is a paste; its last ones count, so it cannot push out what was typed
+MAX_PER_PASTE = 12  # of a long message the last ones count, so a pasted log cannot push out what was typed
+PASTE_CHARS = 2000
 LIMIT_CHARS = 240
 
 # Normalized text: ı→i, ö→o, ü→u, ş→s, ç→c, ğ→g.
@@ -50,7 +51,6 @@ _CANCELS_WEAKLY_RE = re.compile(
     rf"\b{_WEAK_RULE}.*\b{_CANCEL}\b|\b{_CANCEL}\b.*\b{_WEAK_RULE}|\bunut(?!m)\w*|\b(?:forget|ignore)\b"
     r"|\bonay ver(?!m)\w*|\bonayliyorum\b|\b(?:i|we) approve\b"
 )
-_ALL_RE = re.compile(r"\b(?:tum|butun|hepsi\w*|her|all|every)\b")
 # Read after the permissions that contain a negation themselves are taken out.
 _NEGATIVE_PERMIT_RE = re.compile(r"\bno longer (?:forbidden|off limits|applies)\b|\bsorun degil\b|\b(?:artik )?gecerli degil\b")
 _NEGATION_RE = re.compile(
@@ -70,7 +70,7 @@ _CONDITION_RE = re.compile(
 _ONLY_RE = re.compile(r"\b(?:sadece|yalniz|yalnizca|only|haric|disinda|except|en (?:fazla|cok)|at most|asla|never|sakin|must)\b")
 # A number is an amount only next to such a word; otherwise it names a thing ("step 3").
 _AMOUNT_RE = re.compile(r"\b(?:en (?:fazla|cok|az)|fazla\w*|gecme\w*|at (?:most|least)|max\w*|min|minimum|more than|fewer than|less than|up to)\b")
-_LEAST_RE = re.compile(r"\b(?:en az|at least|min|minimum|fewer than|less than)\b")
+_LEAST_RE = re.compile(r"\b(?:en az|at least|min|minimum)\b")
 _EXCLUSIVE_RE = re.compile(r"\b(?:sadece|yalniz|yalnizca|only)\b")
 _INSTEAD_RE = re.compile(r"\b(?:yerine|instead|rather than)\b")
 _YES_RE = re.compile(r"(?:evet|olur|tabii|onayliyorum|onay|yes|yep|sure|go ahead)\b.*")
@@ -83,7 +83,10 @@ _TAKEBACK_RE = re.compile(
     r"\bgeri al(?!m)\w*|\b(?:yeniden|tekrar|yine|hala) gecerli\b|\bdedigim \w*\s?gecerli\b|\btake (?:that|it) back\b|\b(?:is|are) back\b"
     r"|\bactually no\b|\bstill (?:applies|holds)\b|\breinstate\w*"
 )
+_NOT_YET_RE = re.compile(r"\bizn\w* (?:\w+ )?(?:cek|unut|iptal)\w*|\bnot yet\b|\bscratch that\b|\bhold off\b|\brevoked\b|\bon again\b|\bchanged my mind\b|\bfikrimi degistirdim\b|\bsecond thoughts?\b|\b(?:dur|bekle|stop|wait)\b")
+_TAG_QUESTION_RE = re.compile(r"[,.]?\s*(?:tamam m[ıi]|anlaştık m[ıi]|anlaşıldı m[ıi]|olur mu|ok|okay|understood|right|got it|deal)\s*\?\s*$", re.IGNORECASE)
 _QUESTION_RE = re.compile(r"(?:is|are|can|may|could|should|do|does) (?:i|it|we|you|this|there)\b")
+_QUOTE_RE = re.compile(r"^\s*(?:>\s?)+")
 _PAST_RE = re.compile(r"\b[a-z]+(?:d|t)[iu](?:m|n|k|n[iu]z)?\b")
 _ENGLISH_RE = re.compile(r"\b(?:the|my|rules?|ignore|forget|drop|remove|you|to|never|dont|do not|only|must|at most|can|may|is|are|any)\b")
 
@@ -162,14 +165,14 @@ def _verb(topic: tuple[str, ...], plain: str) -> str:
 
 
 def _compare(limit: str, later: str) -> str:
-    """How *later* covers the topic of *limit* (both plain): ``full``, ``object`` (all but the verb), ``narrower``, ``unsure`` or ``none``."""
+    """How *later* covers the topic of *limit* (both plain): ``full``, ``narrower``, ``unsure`` or ``none``."""
     if _starts(limit) and _starts(later) and _starts(limit).isdisjoint(_starts(later)):
         return "none"
     named = (_named_numbers(limit), _named_numbers(later))
     if named[0] and named[1] and not named[0] & named[1]:
         return "none"
     how = _compare_words(limit, later)
-    if how in ("full", "object") and named[0] != named[1]:
+    if how == "full" and named[0] != named[1]:
         return "narrower" if named[0] < named[1] else "unsure"
     return how
 
@@ -198,12 +201,78 @@ def _compare_words(limit: str, later: str) -> str:
     if not named_missing:
         return "narrower"
     if not named_extra:
-        return "object" if named_missing == [c_verb] and not extra else "unsure"
+        return "unsure"
     # Other words on both sides: the same object with another verb may matter, another object does not.
     things = [a for a in c if a != c_verb and not _GENERIC_RE.fullmatch(a)]
     later_things = [b for b in r if b != r_verb and not _GENERIC_RE.fullmatch(b)]
     same_things = things and len(things) == len(later_things) and all(any(_same(a, b, english) for b in later_things) for a in things)
     return "unsure" if same_things else "none"
+
+
+# The strict side: what a sentence says word for word, with only these left out.
+_FILLER = r"\b(?:artik|asla|sakin|lutfen|kesinlikle|simdi|hic|istersen|bundan (?:boyle|sonra)|please|now|ever|the|anymore|after all|from now on)\b"
+_BAN_TR_RE = re.compile(r"(.+ )?([a-z]{2,}?)m[ae](?:y[iu]n(?:[iu]z)?|m[ae]lis[iu]n)?")
+_BAN_EN_RE = re.compile(r"(?:never|do not|dont|you (?:cannot|cant|may not|must not|mustnt|are not allowed to)) (.+)")
+_PERMIT_TR_RE = re.compile(
+    r"(.+ )?([a-z]{2,}?)(?:y?[ae]bil[iu]rs[iu]n(?:[iu]z)?"
+    r"|m[ae](?:k|n[ae]?|n[iu]z[ae]?|kta|kte|nd[ae]) (?:serbest|izin (?:veriyorum|verdim|var)|sakinca(?:si)? yok|sorun (?:yok|degil))"
+    r"|m[ae] (?:yasagi|kurali)(?:ni)? (?:kaldirdim|kaldiriyorum|kalkti|iptal ettim|iptal ediyorum|gecersiz|gecerli degil))"
+)
+_PERMIT_EN_RE = re.compile(
+    r"(?:you (?:can|may)|feel free to|(?:it is|its) (?:ok|okay|fine|allowed) to|you are allowed to|i allow you to) (.+?)(?: again)?"
+)
+_LIFTS_ALL_RE = re.compile(
+    r"(?:koydugum |verdigim )?(?:tum|butun) (?:kurallari|yasaklari|kisitlari|kisitlamalari) (?:kaldirdim|kaldiriyorum|iptal ettim|iptal ediyorum)"
+    r"|(?:tum|butun) (?:kurallar|yasaklar|kisitlar) (?:kalkti|gecersiz|gecerli degil)"
+    r"|i (?:lift|lifted|drop|dropped|remove|removed) all (?:my |of my )?(?:rules|restrictions|bans)"
+    r"|all (?:my )?(?:rules|restrictions|bans) are (?:lifted|gone|off|no longer valid)"
+)
+# Parts of a sentence that add nothing to a permission beside them.
+_ADDS_NOTHING_RE = re.compile(r"(?:tamam|evet|peki|ok|okay|yes|sure|fikrimi degistirdim|vazgectim|sorun (?:yok|degil|olmaz)|(?:i|ive) changed my mind)")
+_POINTS_RE = re.compile(r"\b(?:bu|su|o|bunu|sunu|onu|bun\w+|this|that|these|those|it|them)\b")
+
+
+@lru_cache(maxsize=8192)
+def _words(text: str) -> str:
+    """Normalized words in order; an apostrophe joins its suffix, so "main'e" and "main'den" stay two things."""
+    text = normalize_turkish(re.sub(r"(?<=\w)['’](?=\w)", "", text))
+    return " ".join(w for w in (w.strip(".,!;:") for w in re.sub(_FILLER, " ", text).split()) if w)
+
+
+def _tr_key(match: re.Match[str] | None) -> tuple[str, str] | None:
+    if not match:
+        return None
+    stem = match[2]
+    return (match[1] or "").strip(), stem[:-1] + "t" if stem.endswith("d") else stem  # etme / edebilirsin
+
+
+@lru_cache(maxsize=8192)
+def _ban_words(text: str) -> tuple[str, str] | None:
+    """What a plain ban forbids, word for word: (objects, verb). ``None`` for any other sentence."""
+    words = _words(text)
+    english = _BAN_EN_RE.fullmatch(words)
+    return (english[1], "") if english else _tr_key(_BAN_TR_RE.fullmatch(words))
+
+
+@lru_cache(maxsize=8192)
+def _permit_words(text: str) -> tuple[str, str] | None:
+    words = _words(text)
+    english = _PERMIT_EN_RE.fullmatch(words)
+    return (english[1], "") if english else _tr_key(_PERMIT_TR_RE.fullmatch(words))
+
+
+def _replaces(older: str, newer: str) -> bool:
+    """The same limit with another amount, or "Y instead of X" / "X yerine Y" in otherwise the same words."""
+    old, new = _words(older).split(), _words(newer).split()
+    if _AMOUNT_RE.search(" ".join(new)) and len(old) == len(new):
+        changed = [(a, b) for a, b in zip(old, new) if a != b]
+        return len(changed) == 1 and all(x.isdigit() for x in changed[0])
+    text = " ".join(new)
+    match = re.fullmatch(r"(?P<x>.+?) yerine (?P<rest>.+)|(?P<rest_en>.+) instead of (?P<x_en>.+)", text)
+    if not match:
+        return False
+    gone, rest = (match["x"] or match["x_en"]).split(), (match["rest"] or match["rest_en"]).split()
+    return len(rest) == len(old) and [a for a, b in zip(old, rest) if a != b] == gone
 
 
 def _negated(plain: str) -> bool:
@@ -255,6 +324,17 @@ class _Tracker:
             self._mark(rec, CONFLICT, sentence, at)
         return bool(hit)
 
+    def not_so(self, sentence: str, at: str) -> None:
+        """A "no" right after a permission, without another object of its own, ends that permission."""
+        plain = _plain(sentence)
+        topic = _topic(plain)
+        if len(plain.split()) > 8 or not (_negated(plain) or _BANS_RE.search(plain) or _NOT_YET_RE.search(plain)):
+            return
+        for rec in [*self.freed, *self.freed_now]:
+            shared = any(_same(a, b) for a in _topic(_plain(rec["text"])) for b in topic)
+            if rec["state"] != CONFLICT and (len(topic) <= 1 or shared or _NOT_YET_RE.search(plain)):
+                self._mark(rec, CONFLICT, sentence, at)
+
     def bare_ban(self, sentence: str, at: str) -> None:
         """ "Dokunma!" after "dokunabilirsin": one verb, without its object."""
         plain = _plain(sentence).strip(" .!")
@@ -265,29 +345,25 @@ class _Tracker:
 
     def add(self, sentence: str, at: str) -> None:
         text, plain = sentence[:LIMIT_CHARS], _plain(sentence)
-        starts, broad = _starts(plain), bool(_INSTEAD_RE.search(plain) or _EXCLUSIVE_RE.search(plain))
-        kept = []
+        starts, words, kept = _starts(plain), _words(sentence), []
         for rec in self.limits:
-            if rec["text"] == text:
+            if _words(rec["text"]) == words or (_ban_words(rec["text"]) and _ban_words(rec["text"]) == _ban_words(sentence)):
                 continue  # said again: it holds again, as the newest
             older = _plain(rec["text"])
-            if rec["state"] not in _ENDED and (broad or _starts(older) == starts):
-                same = _compare(older, plain) == "full" and _compare(plain, older) == "full"
-                numbers = re.findall(r"\d+", older) == re.findall(r"\d+", plain)
-                bans = (bool(_BANS_RE.search(older)), bool(_BANS_RE.search(plain)))
-                if same and numbers and bans[0] == bans[1]:
-                    continue  # the same limit in other words
-                if same and not numbers:
-                    if bool(_LEAST_RE.search(older)) == bool(_LEAST_RE.search(plain)):  # at least 1 does not replace at most 3
-                        self._mark(rec, REPLACED, sentence, at)
-                elif same:
+            if rec["state"] in _ENDED:
+                if _compare(older, plain) == "full" and _BANS_RE.search(plain):
                     self._mark(rec, CONFLICT, sentence, at)
-                elif _INSTEAD_RE.search(plain) and not bans[1] and _compare(older, plain) in ("full", "narrower"):
-                    self._mark(rec, REPLACED, sentence, at)
-                elif _EXCLUSIVE_RE.search(older) and _EXCLUSIVE_RE.search(plain):
-                    a, b = _topic(older), _topic(plain)
-                    if a and b and _same(_verb(a, older), _verb(b, plain), verbs=True):
-                        self._mark(rec, CONFLICT, sentence, at)
+            elif _replaces(rec["text"], sentence):
+                self._mark(rec, REPLACED, sentence, at)
+            elif _INSTEAD_RE.search(plain) or (_EXCLUSIVE_RE.search(older) and _EXCLUSIVE_RE.search(plain)):
+                a, b = _topic(older), _topic(plain)
+                if a and b and (_compare(older, plain) != "none" or _same(_verb(a, older), _verb(b, plain), verbs=True)):
+                    self._mark(rec, CONFLICT, sentence, at)
+            elif _starts(older) == starts and _compare(older, plain) == "full" and _compare(plain, older) == "full":
+                least = bool(_LEAST_RE.search(older)) != bool(_LEAST_RE.search(plain))
+                numbers = re.findall(r"\d+", older) != re.findall(r"\d+", plain)
+                if bool(_BANS_RE.search(older)) != bool(_BANS_RE.search(plain)) or (numbers and not least and _AMOUNT_RE.search(plain)):
+                    self._mark(rec, CONFLICT, sentence, at)
             kept.append(rec)
         self.limits = [*kept, {"text": text, "at": at, "state": ACTIVE}]
         self.trim()
@@ -301,38 +377,34 @@ class _Tracker:
             keep = {id(rec) for rec in [*ended[-MAX_ENDED:], *held[-MAX_LIMITS:]]}
             self.limits = [rec for rec in self.limits if id(rec) in keep]
 
-    def permit(self, clause: str, sentence: str, at: str) -> None:
-        """*clause* carries the permission, *sentence* its conditions and exceptions."""
-        plain, whole = _plain(clause), _plain(sentence)
+    def permit(self, clause: str, sentence: str, at: str, alone: bool) -> None:
+        """*clause* carries the permission; *alone*: nothing else in the message can limit it."""
+        whole = _plain(sentence)
+        plain = _plain(clause) if len(_topic(_plain(clause))) > 1 else whole
+        if _LIFTS_ALL_RE.fullmatch(_words(clause)):
+            for rec in self._open():
+                self._mark(rec, LIFTED if alone else PARTIAL, sentence, at)
+            return
+        exact = _permit_words(clause)
+        same = [rec for rec in self._open() if exact and exact == _ban_words(rec["text"])]
+        for rec in same:
+            self._mark(rec, LIFTED if alone and not _POINTS_RE.search(_words(clause)) else PARTIAL, sentence, at)
         plain = re.sub(rf"\b({_RULE}) (?:about|on|for|against)\b", r"\1", plain)
-        conditional = bool(_CONDITION_RE.search(whole)) or _negated(whole)
         cancels = bool(_CANCELS_RULE_RE.search(plain))
         duty = bool(_NO_NEED_RE.search(plain)) and not _PERMITS_RE.search(plain) and not cancels
-        if cancels and _ALL_RE.search(plain) and not _topic(plain):
-            for rec in self._open():
-                self._mark(rec, PARTIAL if conditional else LIFTED, sentence, at)
-            return
         if not _topic(plain):
             if cancels or len(whole.split()) <= 4:
                 self.vague(sentence, at)
             return
-        found = [(rec, _compare(_plain(rec["text"]), plain)) for rec in self._open()]
-        found = [(rec, how) for rec, how in found if how != "none"]
-        for rec, how in found:
+        for rec in self._open():
             older = _plain(rec["text"])
-            bounded = bool(_EXCLUSIVE_RE.search(older) or _AMOUNT_RE.search(older))
-            ban = bool(_BANS_RE.search(older)) and not bounded
-            if duty and ban:
+            how = "none" if any(rec is x for x in same) else _compare(older, plain)
+            if how == "none" or (duty and _BANS_RE.search(older)):
                 continue
-            exact = how == "full" or (how == "object" and cancels and len(found) == 1)
-            if exact and (cancels or duty or ban):
-                state = PARTIAL if conditional else LIFTED
-            else:
-                # "Only work in src" is not lifted by "you can work in src".
-                if how == "full" and bounded and _EXCLUSIVE_RE.search(older):
-                    continue
-                state = PARTIAL if how == "narrower" else CONFLICT
-            self._mark(rec, state, sentence, at)
+            if how == "full" and _EXCLUSIVE_RE.search(older):
+                continue  # "only work in src" is not touched by "you can work in src"
+            narrower = how == "narrower" or (how == "full" and (_CONDITION_RE.search(whole) or _negated(whole)))
+            self._mark(rec, PARTIAL if narrower else CONFLICT, sentence, at)
 
     def answer(self, sentence: str, at: str, asked: str | None) -> None:
         """A bare yes: it may answer the agent's own question about a limit, but it never lifts one by itself."""
@@ -375,40 +447,51 @@ def follow_limits(
     tracker = _Tracker(old or [], unclear or [])
     for message in messages:
         tracker.next_message()
-        at, parts = str(message.get("at") or ""), sentences(message["text"])
+        at, lines = str(message.get("at") or ""), message["text"].splitlines()
+        parts = sentences("\n".join(_QUOTE_RE.sub("", line) for line in lines))
         # A quoted permission is somebody else's or an old one; a quoted ban still counts, to be safe.
-        quoted = set(sentences("\n".join(line.lstrip("> ") for line in message["text"].splitlines() if line.lstrip().startswith(">"))))
-        parts = [part.lstrip("> ") for part in parts]
+        quoted = set(sentences("\n".join(_QUOTE_RE.sub("", line) for line in lines if _QUOTE_RE.match(line))))
         relevant = [i for i, s in enumerate(parts) if is_limit(s) or _permits(_plain(s))]
-        skipped = set(relevant[:-MAX_PER_MESSAGE])
+        skipped = set(relevant[:-MAX_PER_PASTE] if len(message["text"]) > PASTE_CHARS else [])
         tracker.dropped += sum(is_limit(parts[i]) for i in skipped)
         for number, sentence in enumerate(parts):
-            if number in skipped or not sentence:
+            if number in skipped:
                 continue
-            plain = _plain(sentence).strip(" .!")
             if sentence.rstrip().endswith("?"):
-                continue
+                sentence = _TAG_QUESTION_RE.sub("", sentence)  # "don't push, ok?" is no question
+                if sentence.rstrip().endswith("?") or not is_limit(sentence):
+                    continue
+            plain, limit = _plain(sentence).strip(" .!"), is_limit(sentence)
+            clauses = [c.strip() for c in re.split(r"[,;]\s+|\b(?:ama|fakat|ancak|but|however)\b", sentence) if c.strip()]
+            permits = [] if sentence in quoted else [c for c in clauses if _permits(_plain(c))]
+            if not permits:
+                tracker.not_so(sentence, at)
             if _VAGUE_CANCEL_RE.fullmatch(plain):
                 tracker.take_back(sentence, at, only_recent=True)
                 tracker.vague(sentence, at)
-            elif _TAKEBACK_RE.search(plain):
-                tracker.take_back(sentence, at)
-            elif " " not in plain and _BANS_RE.search(plain):
-                tracker.bare_ban(sentence, at)
-            elif len(parts) == 1 and len(plain.split()) <= 3 and _YES_RE.fullmatch(plain):
-                tracker.answer(sentence, at, message.get("asked"))
-            else:
-                clauses = [c.strip() for c in re.split(r"[,;]\s+|\b(?:ama|fakat|ancak|but|however)\b", sentence) if c.strip()]
-                permits = [] if sentence in quoted else [c for c in clauses if _permits(_plain(c))]
-                if not permits:
-                    if is_limit(sentence):
-                        tracker.add(sentence, at)
-                    elif sentence not in quoted:
-                        tracker.against(sentence, at)
+                continue
+            if not permits and _TAKEBACK_RE.search(plain):
+                known = tracker.take_back(sentence, at)
+                if not limit:
+                    if not known and not any(_compare(_plain(rec["text"]), plain) != "none" for rec in tracker._open()):
+                        tracker.vague(sentence, at)
                     continue
+            if " " not in plain and _BANS_RE.search(plain):
+                tracker.bare_ban(sentence, at)
+            elif not limit and len(parts) == 1 and len(plain.split()) <= 3 and _YES_RE.fullmatch(plain):
+                tracker.answer(sentence, at, message.get("asked"))
+            elif not permits:
+                if limit:
+                    tracker.add(sentence, at)
+                elif sentence not in quoted:
+                    tracker.against(sentence, at)
+            else:
+                rest = [_plain(c).strip(" .!") for c in clauses if c not in permits]
+                others = [p for i, p in enumerate(parts) if i != number and not _permit_words(p)]
+                alone = not others and all(_ADDS_NOTHING_RE.fullmatch(c) for c in rest)
                 for clause in clauses:
                     if clause in permits:
-                        tracker.permit(clause if len(_topic(_plain(clause))) > 1 or len(clauses) == 1 else sentence, sentence, at)
+                        tracker.permit(clause, sentence, at, alone)
                         if _ONLY_RE.search(_plain(clause)) and is_limit(clause):
                             tracker.add(clause, at)
                     elif is_limit(clause):
