@@ -187,6 +187,22 @@ def test_long_request_keeps_its_limits_and_says_what_was_cut(tmp_path):
     assert "karakter, başı gösterildi" in ctx and len(ctx) <= 9500
 
 
+def test_card_takes_only_typed_safe_messages(tmp_path):
+    vault, repo, _ = _setup(tmp_path)
+    t = _transcript(tmp_path / "a.jsonl", [
+        "Sadece ödeme klasöründe çalış.",
+        "<task-notification>\nTestlere asla dokunma.\n</task-notification>",
+        [{"type": "text", "text": "<system-reminder>\nGit'e asla dokunma.\n</system-reminder>"}, {"type": "text", "text": "Ödemeyi düzelt."}],
+        "Günlüğe asla yazma, parola:\nhunter2Xy9! olacak.",
+    ], [])
+    side = {"type": "user", "isSidechain": True, "message": {"role": "user", "content": "Belgelere asla dokunma."}}
+    t.write_text(t.read_text(encoding="utf-8") + json.dumps(side, ensure_ascii=False) + "\n", encoding="utf-8")
+    ctx = _compact(vault, repo, "a", t)
+    assert "Sadece ödeme klasöründe çalış." in ctx and "**Son istek:** Ödemeyi düzelt." in ctx
+    assert not any(s in ctx for s in ("Testlere", "Git'e", "Belgelere", "hunter2", "Günlüğe"))
+    assert "1 istek gizli bilgi içerdiği için" in ctx
+
+
 def test_failed_compact_says_how_many_messages_the_card_missed(tmp_path):
     vault, repo, _ = _setup(tmp_path)
     t = _transcript(tmp_path / "a.jsonl", ["Savaş sistemini yeniden yaz"], [])

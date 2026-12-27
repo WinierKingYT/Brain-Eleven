@@ -49,7 +49,7 @@ from .session_fit import (
     text_fitter,
     topics_fitter,
 )
-from .search_text import meaningful_tokens, normalize_turkish, token_matches, tokenize
+from .search_text import is_harness_report, meaningful_tokens, normalize_turkish, token_matches, tokenize
 from .temporal import TemporalSpan, note_date, parse_temporal, strip_temporal_tokens
 from .standard_usage import record_usage, rule_file_slug, standard_slug_from_rel
 from .standards import essence_from_body, is_ambiguous_match, matching_standards, standard_list
@@ -1575,23 +1575,6 @@ def prompt_candidates(
         yield {**found, "outcome": "given", "title": safe_title, "block": block, "gate": gates[-1] if gates else None}
 
 
-# Reports the harness sends as a prompt: the agent asked for them and their words match notes by chance.
-# In real use they took about half of the note text given on messages.
-_NOT_TYPED = (
-    "<task-notification>",
-    "another claude session sent a message:",
-    "<agent-message from=",  # the same message as the hook gets it: the line above is added afterwards
-    "<cross-session-message from=",
-    "[system notification - not user input]",
-    "stop hook feedback:",
-    "this session is being continued from a previous conversation",
-)
-
-
-def is_harness_report(prompt: str) -> bool:
-    return prompt.lstrip()[:60].casefold().startswith(_NOT_TYPED)
-
-
 def _count_user_event(vault: str | Path, client: str, session_id: str, prompt: str) -> None:
     """Count every typed message, also those too short for a search, so a card can tell how many came after it.
 
@@ -1714,11 +1697,14 @@ def _transcript_card_fields(t_path: Any) -> tuple[str, list[str], list[str], dic
             from .corrections import constraint_sentences
 
             whole = _scrub_text(recent["requests"][-1])
-            limits = [s for text in reversed(recent["typed"]) for s in constraint_sentences(_scrub_text(text))]
+            # The whole message is judged, as for the requests: a key cut over two lines is not seen line by line.
+            safe = [text for text in recent["typed"] if not _is_secret_line(" ".join(text.split()))]
+            limits = [s for text in reversed(safe) for s in constraint_sentences(_scrub_text(text))]
             limits = list(dict.fromkeys(s for s in limits if not _is_secret_line(s)))
             own.update(
                 last_request=whole[:CARD_REQUEST_CHARS], last_request_chars=len(whole),
                 limits=[_fit_text(s, CARD_LIMIT_CHARS) for s in limits[:CARD_LIMITS_KEPT]], limits_total=len(limits),
+                hidden_requests=len(recent["typed"]) - len(safe),
             )
         return last, reqs[-2:], [f for f in files if f], own
     except Exception:
@@ -1808,6 +1794,8 @@ def _compact_card_text(card: dict[str, Any] | None, sess: dict[str, Any], transc
     missed = int(sess.get("user_events") or 0) - int(card.get("user_events") or 0)
     if missed > 0:
         lines.append(f"- UNKNOWN: karttan sonra {missed} kullanıcı mesajı daha görüldü, içerikleri bu kartta yok.")
+    if card.get("hidden_requests"):
+        lines.append(f"- UNKNOWN: {card['hidden_requests']} istek gizli bilgi içerdiği için karta alınmadı; son istek onlardan biri olabilir.")
     limits = [str(x) for x in card.get("limits") or []]
     shown: list[str] = []
     for text in limits:

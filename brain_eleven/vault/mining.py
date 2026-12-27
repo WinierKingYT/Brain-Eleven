@@ -30,6 +30,7 @@ from .index import (
 from .paths import state_dir_for_vault, validate_vault_root
 from .questions import ask_question
 from .records import _local_now, log_daily_activity, write_learning
+from .search_text import is_harness_report
 from .writer import note_edit, note_read
 
 MIN_USER_TURNS = 6
@@ -436,7 +437,7 @@ def recent_requests_from_transcript(
             continue
         if isinstance(entry, dict):
             entry = _codex_to_claude(entry, response_user=response_user)
-        if not isinstance(entry, dict) or entry.get("isMeta") is True or entry.get("isCompactSummary") is True:
+        if not isinstance(entry, dict) or any(entry.get(k) is True for k in ("isMeta", "isCompactSummary", "isSidechain")):
             continue
         msg = entry.get("message") if isinstance(entry.get("message"), dict) else None
         etype = str(entry.get("type") or "").strip().lower()
@@ -450,11 +451,13 @@ def recent_requests_from_transcript(
                     files.remove(clean_fn)
                 files.append(clean_fn)
         if etype == "user" or (not etype and role == "user"):
-            text = _clean_line(" ".join(t for t in texts if t.strip()))
-            if not text or text.casefold().startswith(_TRANSCRIPT_NOISE_PREFIXES):
+            # One message can hold typed text and harness blocks: only the typed ones are the user's words.
+            texts = [t for t in texts if t.strip() and not t.lstrip().casefold().startswith(_TRANSCRIPT_NOISE_PREFIXES) and not is_harness_report(t)]
+            text = _clean_line(" ".join(texts))
+            if not text:
                 continue
             requests.append(text)
-            typed.append("\n".join(t for t in texts if t.strip()))
+            typed.append("\n".join(texts))
     # The secret check is the costly part; run it only on the newest items until enough clean ones are kept
     # (B24: Stop calls this every turn). Same result as checking every item.
     # "typed": the newest requests with their line breaks, NOT checked for secrets.
