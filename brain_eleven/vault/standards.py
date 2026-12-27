@@ -422,6 +422,22 @@ def _is_aas(source: str, text: str) -> bool:
     return bool(_AAS_ID_RE.search(text)) or f"{name}-".startswith("ai-asset-studio-")
 
 
+def _aas_proof_ok(line: str) -> bool:
+    """Every field is there and filled, and the quality was judged on another asset family than the lesson's own."""
+    fields: dict[str, str] = {}
+    _, found, rest = line.partition(_AAS_FIELDS[0])
+    for name, following in zip(_AAS_FIELDS, (*_AAS_FIELDS[1:], "")):
+        if not found:
+            return False
+        fields[name], found, rest = rest.partition(following) if following else (rest, "", "")
+    fields[_AAS_FIELDS[0]] = re.split(r" (?:Hata|Başarı):", fields[_AAS_FIELDS[0]], maxsplit=1)[0]
+    if not all(re.search(r"\w", value) for value in fields.values()) or not re.search(r"sha256 [0-9a-f]{12}\b", fields[" Kanıt:"]):
+        return False
+    _, independent, judged = fields[" Kalite:"].rpartition("(bağımsız,")
+    own, judged = (normalize_turkish(v).strip(" .)") for v in (fields[" Aile:"], judged))
+    return bool(independent and judged) and own != judged
+
+
 def _check_aas_candidate(item: str, ref: int | str) -> None:
     """An AI Asset Studio lesson reaches the card only by id and with the proof its line has to carry."""
     parts = item.split(" · ", 2)
@@ -432,8 +448,7 @@ def _check_aas_candidate(item: str, ref: int | str) -> None:
     line = " ".join(item.split())
     if "Kalite: kanıtlanmadı" in line:
         raise ValueError("Bu dersin kalitesi kanıtlanmamış (teknik pilot kalite kanıtı değildir); aday olarak kalır")
-    m = _AAS_PROOF_RE.search(line)
-    if not m or normalize_turkish(m.group(1)) == normalize_turkish(m.group(2)):
+    if not _aas_proof_ok(line):
         raise ValueError(
             "AI Asset Studio dersinde geçerli değil, Geçerli, Aile, başka ailede bağımsız Kalite ve Kanıt alanları olmalı; aday olarak kalır"
         )
@@ -686,9 +701,13 @@ def standard_record(
     # A lesson that is already on the card may replace an older one; any other goes through the candidates.
     if clean_diff and _is_aas(_single_line(source), clean_diff) and not (by_id and _has_difference(learned, clean_diff)):
         raise ValueError("AI Asset Studio dersi --diff-note ile karta yazılmaz; aday olarak ekle (tools.aday), sonra --promote <kimlik> --expected-hash ile al")
+    if _AAS_ID_RE.search(taste_line):
+        raise ValueError("AI Asset Studio dersi beğeni olarak yazılmaz; aday olarak ekle (tools.aday)")
     superseded = ""
     if supersedes is not None and not replaced:
         superseded = _find_item(card_info["body"], LEARNED_SECTION, supersedes, expected_hash)  # a wrong item stops here, before anything is written
+        if by_id and superseded.split(" · ", 2)[2:] == [clean_diff]:
+            raise ValueError("Yerine geçen fark emekli edilen dersle aynı")
 
     now = _local_now()
     entry_lines = [f"## {now.strftime('%Y-%m-%d %H:%M')} · {mode}", "", f"- **Sonuç:** {clean_outcome}"]
@@ -792,11 +811,8 @@ _LEARNED_PREFIX_RE = re.compile(r"^([-*]\s+)\d{4}-\d{2}-\d{2} · [^·]* · ")
 ESSENCE_LEARNED_CHARS = 240  # one long difference must not take the room of the others
 _LESSON_ID_RE = re.compile(r"(?:[-*]\s+)?\[(aas-[0-9a-f]{10} v[1-9][0-9]*)\]")
 _AAS_ID_RE = re.compile(r"\baas-[0-9a-f]{10}\b")
-# The line AI Asset Studio's tools/aday.py writes; groups: the lesson's asset family, the family it was judged on.
-_AAS_PROOF_RE = re.compile(
-    r"; geçerli değil: [^\s.].*? Geçerli: [^\s.].*?\. Aile: ([^\s.].*?)\. Teknik: .*?"
-    r" Kalite: [^\s.].*? \(bağımsız, ([^()]+)\)\. Kaynak: .*? Kanıt: \S.* sha256 [0-9a-f]{12}\b"
-)
+# The fields AI Asset Studio's tools/aday.py writes, in its order.
+_AAS_FIELDS = ("; geçerli değil:", " Geçerli:", " Aile:", " Teknik:", " Beğeni:", " Kalite:", " Kaynak:", " Kanıt:")
 _WITHDRAWN_RE = re.compile(r"(?:[-*]\s+)?GERİ ÇEKİLDİ \[([^\]]+)\]")
 _EXCLUSION_RE = re.compile(r"geçerli değil:", re.IGNORECASE)
 _ITEM_START_RE = re.compile(r"^(?:[-*]|\d+[.)])\s+")

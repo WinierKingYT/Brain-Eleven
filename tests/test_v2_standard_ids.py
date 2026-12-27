@@ -6,6 +6,7 @@ import hashlib
 import os
 import subprocess
 import sys
+import time
 
 import pytest
 
@@ -155,12 +156,13 @@ def test_supersede_by_id_takes_the_rule_off_the_card_and_keeps_its_evidence(kasa
     assert B not in _text(kasa, "Kart.md") and _text(kasa, "Kart.md").count("· Yeni") == 1
 
 
-def test_supersede_by_the_same_text_does_not_lose_the_rule(kasa):
+def test_a_lesson_does_not_replace_itself(kasa):
     _add(kasa, A)
     standard_promote(kasa, SLUG, A, expected_hash=_hash(_line(kasa, "Denemeler.md", A)))
-    line = _line(kasa, "Kart.md", A)
-    standard_record(kasa, SLUG, outcome="ok", diff_note=line.split(" · ", 2)[2], supersedes=A, expected_hash=_hash(line))
-    assert _text(kasa, "Kart.md").count(f"[{A}]") == 1
+    line, before = _line(kasa, "Kart.md", A), _snapshot(kasa)
+    with pytest.raises(ValueError, match="aynı"):
+        standard_record(kasa, SLUG, outcome="ok", diff_note=line.split(" · ", 2)[2], supersedes=A, expected_hash=_hash(line))
+    assert _snapshot(kasa) == before
 
 
 def test_same_id_with_other_text_does_not_join_the_card(kasa):
@@ -293,6 +295,43 @@ def test_aas_candidate_without_proof_stays_a_candidate(kasa, old, new):
     with pytest.raises(ValueError, match="aday olarak kalır"):
         standard_promote(kasa, SLUG, A, expected_hash=_hash(_line(kasa, "Denemeler.md", A)))
     assert _snapshot(kasa) == before
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("bağımsız, kapı", "bağımsız, kule (taş)"),
+        ("Kalite: iyi", "Kalite: .glb iyi (7/10)"),
+        ("Aile: ev", "Aile: .glb ev (taş)"),
+        ("Geçerli: taş", "Geçerli: .glb teslimi v1.2 vb.; ..."),
+        ("değil: cam", "değil: .blend teslimi"),
+        ("Kaynak: s", "Kaynak: s (köy)"),
+        ("Kanıt: runs/a.json", "Kanıt: runs/b c.json sha256 0123456789ab, runs/a.json"),
+    ],
+)
+def test_aas_candidate_with_unusual_but_full_fields_is_promoted(kasa, old, new):
+    line = f"[{A}] Kenarı yumuşat; geçerli değil: cam. {PROOF} {EVIDENCE}"
+    assert old in line
+    standard_add_candidate(kasa, SLUG, line.replace(old, new), source="ai-asset-studio")
+    line = _line(kasa, "Denemeler.md", A)
+    assert standard_promote(kasa, SLUG, A, expected_hash=_hash(line))["item"] == line and line in _text(kasa, "Kart.md")
+
+
+def test_repeated_field_names_are_checked_quickly():
+    from brain_eleven.vault.standards import _aas_proof_ok
+
+    started = time.perf_counter()
+    assert not _aas_proof_ok(f"[{A}] x; geçerli değil: cam. " + PROOF * 2000)
+    assert time.perf_counter() - started < 1
+
+
+def test_aas_lesson_does_not_reach_the_card_as_taste(kasa):
+    before = _snapshot(kasa)
+    with pytest.raises(ValueError, match="beğeni olarak"):
+        standard_record(kasa, SLUG, outcome="ok", source="demirci", verdict="begendi", reason=f"[{A}] şunu yap", soz="eleven-fikir")
+    assert _snapshot(kasa) == before
+    standard_record(kasa, SLUG, outcome="ok", source="AI Asset Studio köyü", verdict="begendi", reason="sıcak", soz="eleven-fikir")
+    assert "sıcak" in _text(kasa, "Kart.md")
 
 
 def test_aas_candidate_is_not_promoted_by_number_or_without_an_id(kasa):
