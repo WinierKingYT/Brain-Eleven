@@ -87,6 +87,7 @@ def _build_contract_payload() -> dict[str, object]:
                     "--source",
                     "--supersedes",
                     "--promote",
+                    "--expected-hash",
                     "--verdict",
                     "--reason",
                     "--soz",
@@ -182,6 +183,14 @@ _STATUS_TR = {"active": "aktif", "archived": "arşivli"}
 # B50: commands that report on or set up a vault work on any path; every other command needs a real vault,
 # so a mistyped --vault fails clearly instead of returning empty results or writing into a random folder.
 _NO_VAULT_CHECK_COMMANDS = frozenset({"doctor", "install", "uninstall", "mcp-config"})
+
+
+def _item_ref(text: str) -> int | str:
+    """An item number, or a lesson id such as ``aas-0123456789 v1`` (checked by standards.py)."""
+    try:
+        return int(text)
+    except ValueError:
+        return text
 
 
 def _require_vault(vault: str) -> None:
@@ -538,8 +547,9 @@ def main(argv: list[str] | None = None) -> int:
     sr_cmd.add_argument("--turns", type=int, default=None)
     sr_cmd.add_argument("--diff-note", default="")
     sr_cmd.add_argument("--source", default="", help="where the difference came from (card line: date · source · fark)")
-    sr_cmd.add_argument("--supersedes", type=int, default=None, help="move Öğrenilen Farklar item N to Denemeler.md")
-    sr_cmd.add_argument("--promote", type=int, default=None, help="move Aday Farklar item N from Denemeler.md to the card")
+    sr_cmd.add_argument("--supersedes", type=_item_ref, default=None, help="move an Öğrenilen Farklar item (number or lesson id) to Denemeler.md")
+    sr_cmd.add_argument("--promote", type=_item_ref, default=None, help="move an Aday Farklar item (number or lesson id) from Denemeler.md to the card")
+    sr_cmd.add_argument("--expected-hash", default="", help="SHA-256 of the item as you read it (UTF-8, from '- ', no line end); required with a lesson id")
     sr_cmd.add_argument("--verdict", choices=["begendi", "begenmedi"], default="", help="Eleven's verdict on --source")
     sr_cmd.add_argument("--reason", default="", help="why; written as the agent's guess unless --soz says otherwise")
     sr_cmd.add_argument("--soz", default="", help="whose word --reason is: eleven-karar, eleven-fikir, ajan")
@@ -1175,7 +1185,7 @@ def main(argv: list[str] | None = None) -> int:
                 if args.verdict or args.reason or args.soz:
                     raise ValueError("--promote cannot be combined with --verdict, --reason or --soz")
 
-                result = standard_promote(vault, args.slug, args.promote)
+                result = standard_promote(vault, args.slug, args.promote, expected_hash=args.expected_hash)
             elif args.command == "standard-record":
                 from .vault import standard_record
 
@@ -1192,6 +1202,7 @@ def main(argv: list[str] | None = None) -> int:
                     diff_note=args.diff_note,
                     source=args.source,
                     supersedes=args.supersedes,
+                    expected_hash=args.expected_hash,
                     verdict=args.verdict,
                     reason=args.reason,
                     soz=args.soz,

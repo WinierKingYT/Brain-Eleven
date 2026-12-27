@@ -17,6 +17,10 @@ Paket kayıtlarına (PyPI vb.) yayın yapılmaz.
 
 ## [Yayınlanmadı]
 
+- **Doğru ders karta geçer:** `standard-record --promote` ve `--supersedes` sıra numarası yerine dersin kimliğini de alır (`"aas-0123456789 v1"`). Kimlikle çağırırken okunan satırın SHA-256 özeti (`--expected-hash`) zorunludur; satır değişmişse hiçbir şey yazılmaz. Numaralı yol çalışmaya devam eder.
+- `GERİ ÇEKİLDİ [kimlik]` satırı olan aday, numarayla da kimlikle de karta alınamaz.
+- Kart özü uzun bir dersi kısaltırken "geçerli değil:" koşulunu artık kesmez; önceden 237 karakterden uzun ilk cümlede koşulun sonu düşüyordu.
+
 ## [2.24.0] - 2026-12-26
 
 - **Elle değişikliği geri alma:** Obsidian'da elle değiştirdiğin ya da sildiğin notun önceki hâli de saklanır; "şu notu geri al" ve "silinen notları göster" onlar için de çalışır.
