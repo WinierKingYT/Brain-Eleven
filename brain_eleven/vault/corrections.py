@@ -344,10 +344,20 @@ _LIMIT_RE = re.compile(
 )
 
 
+MAX_SCAN_CHARS = 12_000  # (tahmin) of one message; every Stop runs this over the last messages
+_FENCED_RE = re.compile(r"^(`{3,}|~{3,}).*?^\1", re.DOTALL | re.MULTILINE)
+_LOG_LINE_RE = re.compile(r"\s*\[?(?:\d{4}-\d\d-\d\d[T ]\d|\d\d:\d\d:\d\d|(?:INFO|WARN(?:ING)?|ERROR|DEBUG|TRACE)\b)")
+
+
 def constraint_sentences(text: str) -> list[str]:
     """The sentences of a request that forbid or limit something, found by wording: some are missed, some are not limits."""
+    text = _FENCED_RE.sub("\n", text)
+    if len(text) > MAX_SCAN_CHARS:  # a pasted log or file: the request itself is at the start or the end
+        text = f"{text[:MAX_SCAN_CHARS // 2]}\n{text[-MAX_SCAN_CHARS // 2:]}"
     out: list[str] = []
     for part in re.split(r"\n+|(?<=[.!?;])\s+", text):
+        if _LOG_LINE_RE.match(part):
+            continue
         line = " ".join(_BULLET_RE.sub("", part.strip()).split())
         if 2 <= len(line.split()) and (is_correction(line) or (len(line) <= MAX_CHARS and _LIMIT_RE.search(_normalize(line)))):
             out.append(line)

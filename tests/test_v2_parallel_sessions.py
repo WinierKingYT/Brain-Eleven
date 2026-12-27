@@ -226,3 +226,44 @@ def test_codex_compact_gets_its_card_at_session_start(tmp_path):
     t = _transcript(tmp_path / "a.jsonl", ["Savaş sistemini yeniden yaz"], [])
     ctx = _compact(vault, repo, "a", t, client="codex")
     assert "## Compact Öncesi Kart (bu oturum)" in ctx and "**Son istek:** Savaş sistemini yeniden yaz" in ctx
+
+
+def test_limits_survive_a_long_transcript_and_commands_are_requests(tmp_path):
+    vault, repo, _ = _setup(tmp_path)
+    t = _transcript(tmp_path / "a.jsonl", ["Asla main dalına push yapma."], [])
+    _stop(vault, repo, "a", t)
+    log = "\n".join(f"2026-12-01 10:00:{i % 60:02d} only retry {i}, never mind" for i in range(100))
+    rows = [{"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "x" * 300_000}]}},
+            {"type": "user", "message": {"role": "user", "content": log + "\nBu kaydı incele."}},
+            {"type": "user", "message": {"role": "user", "content": "<command-message>jane</command-message>\n<command-name>/jane</command-name>\n<command-args>sürümü hazırla, etiketi asla itme</command-args>"}}]
+    with t.open("a", encoding="utf-8") as out:
+        out.write("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows))
+    ctx = _compact(vault, repo, "a", t)
+    assert "  - Asla main dalına push yapma." in ctx and "tamamı taranmadı" in ctx
+    assert "**Son istek:** /jane sürümü hazırla, etiketi asla itme" in ctx and "  - 2026-12-01" not in ctx
+
+
+def test_message_counted_while_stop_works_is_not_lost(tmp_path, monkeypatch):
+    from brain_eleven.vault import hooks, mining
+
+    vault, repo, _ = _setup(tmp_path)
+    say = lambda: dispatch_hook(vault, "claude", "UserPromptSubmit", {"session_id": "a", "cwd": str(repo), "prompt": "tamam"})  # noqa: E731
+    say()
+    monkeypatch.setattr(mining, "enqueue_mining_job", lambda *a, **kw: say())
+    _stop(vault, repo, "a", _transcript(tmp_path / "a.jsonl", ["Savaş sistemini yeniden yaz"], []))
+    assert hooks._load_session_state(vault, "claude", "a", None)[1]["user_events"] == 2
+
+
+def test_resume_finds_the_card_of_the_older_version(tmp_path):
+    from brain_eleven.vault import hooks
+
+    vault, repo, _ = _setup(tmp_path)
+    for sid, text in (("a", "Savaş sistemini yeniden yaz"), ("b", "Envanter ekranını bitir")):
+        _stop(vault, repo, sid, _transcript(tmp_path / f"{sid}.jsonl", [text], []))
+    path = hooks._session_card_path(vault, "oyun", hooks._session_hash("claude", "a"))
+    card = json.loads(path.read_text(encoding="utf-8"))
+    del card["client"]
+    card["session_hash"] = __import__("hashlib").sha256(b"a").hexdigest()[:16]
+    path.unlink()
+    hooks._session_card_path(vault, "oyun", card["session_hash"]).write_text(json.dumps(card), encoding="utf-8")
+    assert "**Son istek:** Savaş sistemini yeniden yaz" in _start(vault, repo, "a", source="resume")

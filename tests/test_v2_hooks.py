@@ -1024,6 +1024,10 @@ def test_given_record_holds_no_note_text_and_stays_small(tmp_path):
 def test_only_whole_pieces_count_as_given():
     from brain_eleven.vault.given import given_pieces, record_given
 
+    twins: dict = {}
+    text = "- Süre 5\n- Süre 5.5 saniye olmalı\n"
+    record_given(twins, "n.md", "s", text, "- Süre 5.5 saniye olmalı")
+    assert given_pieces(twins, "n.md", "s", text) == {"- Süre 5.5 saniye olmalı"}
     body = "## A\n\nBirinci cümle burada. İkinci cümle şurada.\n\n- madde\n\n## B\n\n- madde\n"
     for text, expected in (
         ("Birinci cümle burada. İkinci cümle şur…", {"Birinci cümle burada."}),

@@ -203,3 +203,33 @@ def test_no_packet_or_metadata_holds_a_secret(tmp_path, monkeypatch):
     assert MARK not in (vault / "Projeler/Yeni/Başlangıç.md").read_text(encoding="utf-8")
     with pytest.raises(ValueError, match="secret"):
         clean_topic("zıpkın " * 35 + secret)
+
+
+def test_hidden_heading_and_key_forms_leave_nothing_behind(tmp_path):
+    from brain_eleven.runtime.capture_safety import scrub_text
+    from brain_eleven.vault.mining import _extract_claude_blocks
+
+    body = "## Eski sunucu\n- Kapatıldı.\n## Yeni sunucu password: Hunter2xyz99\n- Yedek her gece."
+    for text in (scrub_text(body), build_match_excerpt(body, ["yedek"])):
+        assert "- Kapatıldı.\n## [redacted]\n- Yedek her gece." in text
+    assert scrub_text("Önce\npassword:\nCorrectHorseBattery\nSonra") == "Önce\nSonra"
+    putty = "Önce\nPuTTY-User-Key-File-3: ssh-ed25519\nPrivate-Lines: 2\nQUJDREVGR0hJSktMTU5PUFFS\nU1RVVldYWVo=\nSonra"
+    assert "QUJDREVG" not in scrub_text(putty) and "U1RV" not in scrub_text(putty) and scrub_text(putty).endswith("Sonra")
+    _, errors, _ = _extract_claude_blocks([{"type": "tool_result", "is_error": True, "content": "x " * 95 + SECRETS["bearer"]}])
+    assert errors[0].endswith(SECRETS["bearer"][-6:])  # whole here, so the later check can see it
+
+
+def test_tags_and_links_with_a_secret_stay_out_of_the_packets(tmp_path, monkeypatch):
+    from brain_eleven.vault.compilations import compile_prepare
+
+    monkeypatch.setenv("BRAIN_ELEVEN_STATE_DIR", str(tmp_path / "state"))
+    vault = tmp_path / "kasa"
+    init_vault(vault)
+    key = "ghp_" + "aB3dE5fG7hJ9" * 3
+    for i in range(3):
+        path = vault / f"Bilgi/Kavramlar/k{i}.md"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f"---\ntype: lesson\ntitle: Kap {i}\ntags: [docker, {key}]\n---\n\nKap dersi {i}. [[{key}]] [[yok-{i}]]\n", encoding="utf-8")
+    sync_vault(vault)
+    for out in (compile_prepare(vault, tag="docker"), dream_prepare(vault, days=99999)):
+        assert "docker" in json.dumps(out) and key not in json.dumps(out)

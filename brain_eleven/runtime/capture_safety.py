@@ -131,29 +131,39 @@ def has_secret(text: str) -> bool:
 _KEY_BLOCK_MARK = re.compile(r"-----(BEGIN|END) (?:[A-Z0-9 ]+ )?PRIVATE KEY(?: BLOCK)?-----")
 # A label alone on its line ("password:") hides its value on the next one. Only a value-like word counts, so
 # "password:" above "minimum_length: 12" stays.
-_VALUE_WORD = re.compile(r"\s*(?=\S*\d)(?=\S*[^\W\d_])\S{8,}")
+_VALUE_WORD = re.compile(r"\s*(?:(?=\S*\d)(?=\S*[^\W\d_])\S{8,}|[^\s:]{12,}\s*$)")
+_PUTTY_KEY = re.compile(r"\s*Private-Lines:\s*(\d+)")
+_HEADING = re.compile(r"\s*(#{1,6})\s")
+
+
+def _hidden_line(raw: str) -> str | None:
+    """A hidden heading leaves an empty one: without it the text below would read as part of the section above."""
+    head = _HEADING.match(raw)
+    return f"{head[1]} [redacted]" if head else None
 
 
 def scrub_lines(text: str) -> list[str | None]:
-    """The lines of *text*, with ``None`` in place of each line of a private-key block or with a secret."""
+    """The lines of *text*, with ``None`` in place of each line of a private-key block or with a secret (a heading: ``# [redacted]``)."""
     lines = (text or "").splitlines()
     if not _KEY_BLOCK_MARK.search(text or "") and not has_secret(text or ""):
         return list(lines)  # one look at the whole text: a hit in a line is always a hit here too
     out: list[str | None] = []
     in_block = False
+    putty_lines = 0
     for raw in lines:
         marks = _KEY_BLOCK_MARK.findall(raw)
-        hidden = in_block or bool(marks) or has_secret(raw)
+        in_key = in_block or bool(marks) or putty_lines > 0
+        putty_lines = int(found[1]) if (found := _PUTTY_KEY.match(raw)) else max(0, putty_lines - 1)
         if marks:
             in_block = marks[-1] == "BEGIN"  # one line can close a block and open the next
-        out.append(None if hidden else raw)
+        out.append(None if in_key or found else _hidden_line(raw) if has_secret(raw) else raw)
     if has_secret("\n".join(line for line in out if line)):
         label = -1
         for idx, line in enumerate(out):
             if not line or not line.strip():
                 continue
             if label >= 0 and _VALUE_WORD.match(line) and has_secret(f"{lines[label]}\n{line}"):
-                out[label] = out[idx] = None  # a label left alone would read as a list item of its own
+                out[label], out[idx] = _hidden_line(lines[label]), None  # a label left alone would read as a list item of its own
             else:
                 label = idx
     return out

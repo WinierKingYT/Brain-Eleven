@@ -309,7 +309,7 @@ def _extract_claude_blocks(blocks: Any) -> tuple[list[str], list[str], list[str]
             if blk.get("is_error") is True:
                 rc = blk.get("content")
                 err_txt = rc if isinstance(rc, str) else json.dumps(rc, ensure_ascii=False)
-                clean_err = _clean_line(err_txt)[:200]
+                clean_err = _clean_line(err_txt)  # clipped later, after the secret check
                 if clean_err:
                     errors.append(clean_err)
     return texts, errors, files
@@ -403,6 +403,17 @@ def _codex_to_claude(entry: dict[str, Any], *, response_user: bool) -> dict[str,
 TYPED_REQUESTS_KEPT = 20
 
 
+_COMMAND_RE = re.compile(r"<command-(name|args)>(.*?)</command-\1>", re.DOTALL)
+
+
+def _typed_command(text: str) -> str:
+    """``/name arguments`` as the user typed it; a command without arguments stays noise."""
+    if not text.lstrip().startswith("<command-"):
+        return text
+    parts = {name: value.strip() for name, value in _COMMAND_RE.findall(text)}
+    return f"{parts.get('name', '')} {parts['args']}".strip() if parts.get("args") else text
+
+
 def recent_requests_from_transcript(
     transcript_path: str | Path,
     *,
@@ -451,6 +462,7 @@ def recent_requests_from_transcript(
                     files.remove(clean_fn)
                 files.append(clean_fn)
         if etype == "user" or (not etype and role == "user"):
+            texts = [_typed_command(t) for t in texts]
             # One message can hold typed text and harness blocks: only the typed ones are the user's words.
             texts = [t for t in texts if t.strip() and not t.lstrip().casefold().startswith(_TRANSCRIPT_NOISE_PREFIXES) and not is_harness_report(t)]
             text = _clean_line(" ".join(texts))
@@ -461,7 +473,7 @@ def recent_requests_from_transcript(
     # The secret check is the costly part; run it only on the newest items until enough clean ones are kept
     # (B24: Stop calls this every turn). Same result as checking every item.
     # "typed": the newest requests with their line breaks, NOT checked for secrets.
-    return {"requests": _newest_clean(requests, limit), "changed_files": _newest_clean(files, 8), "typed": typed[-TYPED_REQUESTS_KEPT:]}
+    return {"requests": _newest_clean(requests, limit), "changed_files": _newest_clean(files, 8), "typed": typed[-TYPED_REQUESTS_KEPT:], "partial": size > max_bytes}
 
 
 def _newest_clean(items: list[str], limit: int) -> list[str]:

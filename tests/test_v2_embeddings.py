@@ -622,4 +622,4 @@ def test_chunk_section_never_guesses_a_place_or_a_heading():
         last = chunk_section("Ev", body, len(chunks) - 1, len(chunks))
         assert "Pompa" in last and "hunter2" not in last and not last.startswith(bad)
     near = f"Giriş.\n\n## Çit\n\n{FILL}\n\n## parola=hunter2Xy9!\n\nPompa kilerde."
-    assert "\n…\n\nPompa kilerde." in chunk_section("Ev", near, 1, 2)
+    assert "\n## [redacted]\n\nPompa kilerde." in chunk_section("Ev", near, 1, 2)

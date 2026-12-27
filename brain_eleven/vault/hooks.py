@@ -486,6 +486,17 @@ def _load_session_state(
     return path, data
 
 
+def _save_session_state(path: Path, sess: dict[str, Any], *, keep_injected: bool = False) -> None:
+    """Write the state, keeping messages counted (and, with *keep_injected*, notes given) by a hook that ran meanwhile."""
+    now = _read_json(path, None)
+    if isinstance(now, dict):
+        if int(now.get("user_events") or 0) > int(sess.get("user_events") or 0):
+            sess.update({key: now[key] for key in ("user_events", "last_user_event") if key in now})
+        if keep_injected and isinstance(now.get("injected"), dict):
+            sess["injected"] = now["injected"]
+    _atomic_write_json(path, sess)
+
+
 def _read_public_note(vault_root: Path, rel_path: str) -> dict[str, Any] | None:
     """The note, or ``None`` when hooks may not give it (private, rejected, or untrusted outside text)."""
     candidate = vault_root / rel_path
@@ -1145,6 +1156,10 @@ def _build_session_start_response(
     own_hash = _session_hash(client, session_id)
     session_cards = _load_session_cards(vault_root, companion_proj)
     own_card = next((card for card in session_cards if card.get("session_hash") == own_hash), None)
+    if own_card is None and not compacted:
+        # Cards written before 2.25 hold no client and hash the session id alone.
+        older = hashlib.sha256(session_id.encode("utf-8")).hexdigest()[:16]
+        own_card = next((card for card in session_cards if "client" not in card and card.get("session_hash") == older), None)
     if compacted:
         # Near the top, so a full vault cannot push it out. Without an id the "own" card could be anybody's.
         card = own_card if payload.get("session_id") else None
@@ -1339,7 +1354,7 @@ def _build_session_start_response(
                 record_given(injected, rel, note["sha256"], note["body"], shown, essence=essence)
 
     sess["injected"] = injected
-    _atomic_write_json(state_path, sess)
+    _save_session_state(state_path, sess)
     if track_corrections:
         _record_hidden_rules(vault_root, client, project or "", sum(getattr(text, "hidden", 0) for text in texts))
 
@@ -1532,7 +1547,7 @@ def prompt_candidates(
         rel_path = hit["rel_path"]
         sha = hit["sha256"]
         found = {"rel_path": rel_path, "sha256": sha, "score": hit["score"]}
-        if rel_path == std_path:
+        if rel_path == std_path and std_text:
             continue
         if full:
             yield {**found, "outcome": "full"}
@@ -1689,13 +1704,13 @@ def handle_user_prompt(
         if shown:
             record_given(injected, cand["rel_path"], cand["sha256"], cand["body"], shown, whole=shown == cand["excerpt"])
     sess["injected"] = injected
-    _atomic_write_json(state_path, sess)
+    _save_session_state(state_path, sess)
     return {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": text}}
 
 
 CARD_REQUEST_CHARS = 2000
 CARD_LIMIT_CHARS = 240
-CARD_LIMITS_KEPT = 20
+CARD_LIMITS_KEPT = 60
 
 
 def _transcript_card_fields(t_path: Any) -> tuple[str, list[str], list[str], dict[str, Any]]:
@@ -1714,13 +1729,14 @@ def _transcript_card_fields(t_path: Any) -> tuple[str, list[str], list[str], dic
         reqs = [r for r in reqs if r]
         last = reqs.pop() if reqs else ""
         files = [_fit_text(_scrub_text(f), 80) for f in recent["changed_files"]]
-        own: dict[str, Any] = {"transcript": t_path.strip()}
+        own: dict[str, Any] = {"transcript": t_path.strip(), "partial": bool(recent.get("partial"))}
         if last:
-            from .corrections import constraint_sentences
+            from .corrections import MAX_SCAN_CHARS, constraint_sentences
 
             whole = _scrub_text(recent["requests"][-1])
             # The whole message is judged, as for the requests: a key cut over two lines is not seen line by line.
             safe = [text for text in recent["typed"] if not _is_secret_line(" ".join(text.split()))]
+            own["partial"] = own["partial"] or any(len(text) > MAX_SCAN_CHARS for text in safe)
             limits = [s for text in reversed(safe) for s in constraint_sentences(_scrub_text(text))]
             limits = list(dict.fromkeys(s for s in limits if not _is_secret_line(s)))
             own.update(
@@ -1791,7 +1807,13 @@ def _write_fallback_card(
     # The session's own card first: it is the only one a compacted session reads. An empty one never replaces a filled one.
     if last_prompt or summary or not own_prev.get("last_prompt"):
         try:
-            own_card = {**card, **(own or {}), "user_events": user_events, "where": _where_label(cwd), "started_ns": min(started_ns, now_ns)}
+            own = dict(own or {})
+            # The transcript is read from its end only: limits seen at an earlier stop stay.
+            merged = list(dict.fromkeys([*own.get("limits", []), *(own_prev.get("limits") or [])]))
+            if merged:
+                own["limits"] = merged[:CARD_LIMITS_KEPT]
+                own["limits_total"] = max(len(merged), int(own.get("limits_total") or 0), int(own_prev.get("limits_total") or 0))
+            own_card = {**card, **own, "user_events": user_events, "where": _where_label(cwd), "started_ns": min(started_ns, now_ns)}
             _atomic_write_json(sess_path, own_card)
             _prune_session_cards(sess_path.parent, now_ns)
         except OSError:
@@ -1818,6 +1840,8 @@ def _compact_card_text(card: dict[str, Any] | None, sess: dict[str, Any], transc
         lines.append(f"- UNKNOWN: karttan sonra {missed} kullanıcı mesajı daha görüldü, içerikleri bu kartta yok.")
     if card.get("hidden_requests"):
         lines.append(f"- UNKNOWN: {card['hidden_requests']} istek gizli bilgi içerdiği için karta alınmadı; son istek onlardan biri olabilir.")
+    if card.get("partial"):
+        lines.append("- Oturum kaydının tamamı taranmadı: bazı sınırlar burada olmayabilir.")
     limits = [str(x) for x in card.get("limits") or []]
     shown: list[str] = []
     for text in limits:
@@ -2081,7 +2105,7 @@ def handle_stop_or_end(vault: str | Path, event: str, payload: dict[str, Any], *
 
     try:
         if _refresh_stop_card(vault_root, payload, project, cwd, sess, session_id, client):
-            _atomic_write_json(state_path, sess)
+            _save_session_state(state_path, sess, keep_injected=True)
     except Exception:
         pass
 
@@ -2091,7 +2115,7 @@ def handle_stop_or_end(vault: str | Path, event: str, payload: dict[str, Any], *
             from .note_usage import track_note_usage
 
             counts = track_note_usage(sess, payload.get("transcript_path"))
-            _atomic_write_json(state_path, sess)
+            _save_session_state(state_path, sess, keep_injected=True)
             if counts:
                 from .hook_events import record_note_usage
 
@@ -2124,7 +2148,7 @@ def handle_stop_or_end(vault: str | Path, event: str, payload: dict[str, Any], *
         return {}
     msg = "Brain-Eleven: " + " ".join(parts)
     sess["stop_reminded"] = True
-    _atomic_write_json(state_path, sess)
+    _save_session_state(state_path, sess, keep_injected=True)
     if event == "Stop":
         return {"decision": "block", "reason": msg, "systemMessage": msg}
     return {"systemMessage": msg}

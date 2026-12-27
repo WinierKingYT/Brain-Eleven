@@ -664,11 +664,11 @@ def evaluate_uzun_not_cases(
                 (vault_root / rel_path).parent.mkdir(parents=True, exist_ok=True)
                 (vault_root / rel_path).write_text(body, encoding="utf-8")
             sync_vault(vault_root)
-            if embed_config is not None:
+            if embed_config is not None and embed_config.get("enabled", True):
                 from brain_eleven.vault.embeddings import enable_embeddings, sync_embeddings
                 from brain_eleven.vault.frontmatter import extract_title, parse_note
 
-                enable_embeddings(vault_root, **embed_config)
+                enable_embeddings(vault_root, **{k: v for k, v in embed_config.items() if k in ("model", "dims", "url")})
                 out["embed"] = {k: v for k, v in sync_embeddings(vault_root).items() if k in ("status", "embedded_notes", "failed_notes")}
                 parsed = [(rel_path, *parse_note(text)) for rel_path, text in bodies.items()]
                 out["embed"]["coverage"] = embedding_coverage([(extract_title(rel, fm, body), body) for rel, fm, body in parsed])

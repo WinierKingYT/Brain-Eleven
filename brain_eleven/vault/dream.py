@@ -239,7 +239,7 @@ def dream_prepare(
             "title": _safe_meta(row["title"]),
             "sha256": row["sha256"],
             "updated_at": str(row["updated_at"] or ""),
-            "tags": _tags(row),
+            "tags": [t for t in _tags(row) if not has_secret(t)],
             "recent": row["rel_path"] in recent_paths,
             "own_project": bool(proj) and normalize_turkish(str(row["project"] or "")) == project_norm,
             "body": body,
@@ -350,7 +350,7 @@ def _flag_candidates(
             linked.add(src)
             linked.add(tgt)
         elif src in included and status != "resolved":
-            broken.append({"source": src, "target": str(row["target_raw"] or ""), "status": str(status)})
+            broken.append({"source": src, "target": _safe_meta(str(row["target_raw"] or "")), "status": str(status)})
     orphans = [rel for rel, item in included.items() if item["recent"] and rel not in linked]
     return {"conflicts": conflicts, "duplicates": duplicates, "orphans": orphans, "broken_links": broken}
 

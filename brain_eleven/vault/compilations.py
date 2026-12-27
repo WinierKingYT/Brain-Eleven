@@ -331,8 +331,8 @@ def compile_prepare(
             "title": _safe_meta(row["title"]),
             "sha256": row["sha256"],
             "updated_at": str(row["updated_at"] or ""),
-            "tags": canonicalize_tags(vault_root, _parse_str_list(row["tags_json"]), dict_data=tag_dict),
-            "links": _parse_str_list(row["links_json"]),
+            "tags": [t for t in canonicalize_tags(vault_root, _parse_str_list(row["tags_json"]), dict_data=tag_dict) if not has_secret(t)],
+            "links": [link for link in _parse_str_list(row["links_json"]) if not has_secret(link)],
             "body": scrub_text(row["body"]),
         }
         tok = est.estimate(f"{item['title']}\n{item['rel_path']}\n{item['body']}").count + 16

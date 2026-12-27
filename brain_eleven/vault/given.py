@@ -8,6 +8,7 @@ piece. No note text is stored. It says what the hook printed, not that the host 
 from __future__ import annotations
 
 from collections import Counter
+from functools import lru_cache
 import hashlib
 import re
 from typing import Any
@@ -23,9 +24,10 @@ def _flat(text: str) -> str:
     return " ".join(text.split())
 
 
-def _pieces(body: str) -> list[str]:
+@lru_cache(maxsize=8)
+def _pieces(body: str) -> tuple[str, ...]:
     found = _excerpt_pieces(_scrub_secret_lines(body, mark_gaps=True), 700)
-    return [_flat(text) for _, text in found if not re.match(r"#{1,6}\s", text)]
+    return tuple(_flat(text) for _, text in found if not re.match(r"#{1,6}\s", text))
 
 
 def _digest(text: str) -> str:
@@ -58,9 +60,12 @@ def record_given(given: dict[str, Any], rel_path: str, sha: str, body: str, text
     seen = set(old.get("pieces", []))
     before = len(seen)
     flat = _flat(text)
-    for piece, count in Counter(pieces).items():
-        # A text the note holds twice counts only when both were printed.
-        if piece in flat and len(re.findall(rf"(?<!\w){re.escape(piece)}(?!\w)", flat)) >= count:
+    # Longest first, each taken out when found: "- Süre 5" is no part of a printed "- Süre 5.5 saniye".
+    for piece, count in sorted(Counter(pieces).items(), key=lambda item: -len(item[0])):
+        if piece not in flat:
+            continue
+        flat, found = re.subn(rf"(?<!\w){re.escape(piece)}(?!\w)", "\0", flat)
+        if found >= count:  # a text the note holds twice counts only when both were printed
             seen.update(n for n, other in enumerate(pieces) if other == piece)
     cuts = list(old.get("cuts", []))
     if whole and len(seen) == before:
