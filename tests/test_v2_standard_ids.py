@@ -159,6 +159,64 @@ def test_supersede_by_the_same_text_does_not_lose_the_rule(kasa):
     assert _text(kasa, "Kart.md").count(f"[{A}]") == 1
 
 
+def test_same_id_with_other_text_does_not_join_the_card(kasa):
+    _add(kasa, A)
+    standard_promote(kasa, SLUG, 1)
+    _add(kasa, A, "Düzeltilmiş metin")
+    before = _snapshot(kasa)
+    with pytest.raises(ValueError, match="başka metinle"):
+        standard_promote(kasa, SLUG, A, expected_hash=_hash(_line(kasa, "Denemeler.md", A)))
+    assert _snapshot(kasa) == before
+
+
+@pytest.mark.parametrize("written", [False, True])
+def test_supersede_by_id_can_be_retried_after_a_crash(kasa, monkeypatch, written):
+    from brain_eleven.vault import standards
+
+    for lesson in (A, B):
+        _add(kasa, lesson)
+        standard_promote(kasa, SLUG, 1)
+    digest, real = _hash(_line(kasa, "Kart.md", A)), standards.note_edit
+
+    def edit(root, rel, **kw):
+        if rel.endswith("Kart.md"):
+            if written:
+                real(root, rel, **kw)
+            raise RuntimeError("öldü")
+        return real(root, rel, **kw)
+
+    monkeypatch.setattr(standards, "note_edit", edit)
+    with pytest.raises(RuntimeError):
+        standard_record(kasa, SLUG, outcome="ok", diff_note="Yeni", supersedes=A, expected_hash=digest)
+    monkeypatch.setattr(standards, "note_edit", real)
+    standard_record(kasa, SLUG, outcome="ok", diff_note="Yeni", supersedes=A, expected_hash=digest)
+    card = _text(kasa, "Kart.md")
+    assert A not in card and B in card and card.count("· Yeni") == 1
+    assert _text(kasa, "Denemeler.md").count("yerine: Yeni") == 1
+
+
+def test_supersede_by_id_stops_when_the_line_changes_midway(kasa, monkeypatch):
+    from brain_eleven.vault import standards
+
+    _add(kasa, A)
+    standard_promote(kasa, SLUG, 1)
+    digest, real = _hash(_line(kasa, "Kart.md", A)), standards._edit_trials_section
+
+    def edit(*args):
+        real(*args)
+        _file(kasa, "Kart.md").write_text(_text(kasa, "Kart.md").replace("yumuşat;", "keskinleştir;"), encoding="utf-8")
+
+    monkeypatch.setattr(standards, "_edit_trials_section", edit)
+    with pytest.raises(ValueError, match="bu sırada değişti"):
+        standard_record(kasa, SLUG, outcome="ok", diff_note="Yeni", supersedes=A, expected_hash=digest)
+    assert "keskinleştir" in _text(kasa, "Kart.md") and "· Yeni" not in _text(kasa, "Kart.md")
+
+
+def test_essence_exclusion_does_not_end_at_an_abbreviation():
+    body = f"## Öğrenilen Farklar\n\n- 2026-12-27 · s · [{A}] {'k' * 250}; geçerli değil: cam vd. Şeffaf yüzeyler. Hata: uzun.\n"
+    assert "cam vd. Şeffaf yüzeyler." in essence_from_body(body, SLUG)
+
+
 def test_cli_takes_an_id_or_a_number(kasa, capsys):
     _add(kasa, A)
     _add(kasa, B)

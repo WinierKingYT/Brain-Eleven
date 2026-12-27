@@ -500,6 +500,9 @@ def standard_promote(vault: str | Path, slug: str, ref: int | str, *, expected_h
         card_cur = note_read(vault_root, card_rel)
         if _remove_item_text(card_cur["body"], LEARNED_SECTION, item) != card_cur["body"]:
             break  # already there: an earlier run stopped before the candidate was removed
+        lesson = _lesson_id(item)
+        if lesson and any(_lesson_id(ln) == lesson for ln in _section_lines(card_cur["body"], LEARNED_SECTION)):
+            raise ValueError(f"[{lesson}] kartta başka metinle var; önce --supersedes ile emekli et ya da sürümü artır")
         try:
             note_edit(
                 vault_root,
@@ -744,7 +747,7 @@ _WITHDRAWN_RE = re.compile(r"(?:[-*]\s+)?GERİ ÇEKİLDİ \[([^\]]+)\]")
 _EXCLUSION_RE = re.compile(r"geçerli değil:", re.IGNORECASE)
 _ITEM_START_RE = re.compile(r"^(?:[-*]|\d+[.)])\s+")
 _SENTENCE_END_RE = re.compile(r"[.!?]\s+(?=(?:\*\*)?[A-ZÇĞİÖŞÜ])")
-_NOT_SENTENCE_END_RE = re.compile(r"^(?:[-*]\s+(?:\[[ xX]\]\s*)?)?\d+$|(?:^|[\s(])(?:örn|vb|vs|bkz|yak|yakl|min|maks|max|no)$", re.IGNORECASE)
+_NOT_SENTENCE_END_RE = re.compile(r"^(?:[-*]\s+(?:\[[ xX]\]\s*)?)?\d+$|(?:^|[\s(])(?:örn|vb|vd|vs|bkz|yak|yakl|min|maks|max|no)$", re.IGNORECASE)
 DEFAULT_ESSENCE_CHARS = 2000
 _PLACEHOLDER_RE = re.compile(r"^\s*(?:[-*]\s*(?:\[[ xX]\]\s*)?)?\([^()]*\)\s*$")
 
