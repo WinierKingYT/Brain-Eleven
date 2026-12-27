@@ -17,6 +17,12 @@ Paket kayıtlarına (PyPI vb.) yayın yapılmaz.
 
 ## [Yayınlanmadı]
 
+- **Sıkıştırmadan sonra karışma yok:** Uzun oturum sıkıştırılınca ajan yalnız kendi oturumunun son isteğini ve senin koyduğun sınırları geri alır. Kart yoksa başka oturumunkini göstermez, UNKNOWN yazar; sığmayan ya da kaçan ne varsa sayısını ve yerini söyler.
+- Claude'da sıkıştırma özetine neyin korunacağı artık gerçekten iletilir (eski mesaj hiç okunmuyordu). Codex'te kart sıkıştırmadan sonraki açılışta gelir. Antigravity'de böyle bir olay yok.
+- **Doğru bölüm:** Yalnız anlamca bulunan uzun nottan ilk satırlar değil, eşleşen bölüm gelir. Not değiştiyse eski anlam kaydı sayılmaz.
+- **Aynı notun başka bölümü:** Bir notun bir parçası verildi diye geri kalanı oturum boyunca susturulmaz; verilen cümle de yinelenmez.
+- **Gizli bilgi:** Şifre, anahtar ve oturum bilgisi süzgeci arama, bağlam, özet ve başlık dahil bütün çıktılarda aynı iki denetimi kullanır; anahtar bloğu notun kalanını yutmaz.
+
 ## [2.24.0] - 2026-12-26
 
 - **Elle değişikliği geri alma:** Obsidian'da elle değiştirdiğin ya da sildiğin notun önceki hâli de saklanır; "şu notu geri al" ve "silinen notları göster" onlar için de çalışır.
