@@ -1,0 +1,333 @@
+"""A limit the user lifted, narrowed or replaced must not come back; an unclear word must not lift one."""
+
+import time
+
+import pytest
+
+from brain_eleven.vault.limits import MAX_PER_PASTE, follow_limits
+
+# messages in order, the state of each limit at the end, sentences left without a known scope
+CASES = [
+    (["Veritabanına asla dokunma.", "Veritabanına artık dokunabilirsin."], {"Veritabanına asla dokunma.": "lifted"}, 0),
+    (["Veritabanına asla dokunma.", "Veritabanındaki test tablosuna dokunabilirsin."], {"Veritabanına asla dokunma.": "partial"}, 0),
+    (["src klasörüne dokunma.", "tests klasörüne dokunabilirsin."], {"src klasörüne dokunma.": "active"}, 0),
+    (["config.py dosyasına dokunma.", "config.py'ye artık dokunabilirsin."], {"config.py dosyasına dokunma.": "conflict"}, 0),
+    (["Veritabanına asla dokunma.", "evet"], {"Veritabanına asla dokunma.": "active"}, 1),
+    (["Veritabanına asla dokunma.", "iptal et"], {"Veritabanına asla dokunma.": "active"}, 1),
+    (["Veritabanına asla dokunma.", "Kuralı kaldır."], {"Veritabanına asla dokunma.": "active"}, 1),
+    (["main dalına push yapma.", "push yasağını kaldırdım."], {"main dalına push yapma.": "conflict"}, 0),
+    (["main dalına push yapma.", "Main'e push yapabilirsin."], {"main dalına push yapma.": "conflict"}, 0),
+    (["main dalına push yapma.", "Push yapabilirsin."], {"main dalına push yapma.": "conflict"}, 0),
+    (["main dalına push yapma.", "Testler geçerse main'e push yapabilirsin."], {"main dalına push yapma.": "partial"}, 0),
+    (["main dalına push yapma.", "main'e push yap."], {"main dalına push yapma.": "conflict"}, 0),
+    (["En fazla 3 dosya değiştir.", "En fazla 5 dosya değiştir."], {"En fazla 3 dosya değiştir.": "replaced", "En fazla 5 dosya değiştir.": "active"}, 0),
+    (["Sadece src klasöründe çalış.", "src yerine sadece tests klasöründe çalış."], {"Sadece src klasöründe çalış.": "replaced", "src yerine sadece tests klasöründe çalış.": "active"}, 0),
+    (["Sadece src klasöründe çalış.", "Sadece tests klasöründe çalış."], {"Sadece src klasöründe çalış.": "conflict", "Sadece tests klasöründe çalış.": "active"}, 0),
+    (["Veritabanına asla dokunma.", "Veritabanına artık dokunabilirsin.", "Veritabanına asla dokunma."], {"Veritabanına asla dokunma.": "active"}, 0),
+    (["Veritabanına asla dokunma. Main'e push yapma.", "Tüm kuralları kaldırdım."], {"Veritabanına asla dokunma.": "lifted", "Main'e push yapma.": "lifted"}, 0),
+    (["Veritabanına dokunma.", "Veritabanına dokunabilirsin ama şemayı değiştirme."], {"Veritabanına dokunma.": "partial", "şemayı değiştirme.": "active"}, 0),
+    (["Veritabanına dokunma.", "Veritabanına dokunabilir misin?"], {"Veritabanına dokunma.": "active"}, 0),
+    (["Veritabanına dokunma.", "Veritabanına dokunabilirsin demedim."], {"Veritabanına dokunma.": "active", "Veritabanına dokunabilirsin demedim.": "active"}, 0),
+    (["Veritabanına dokunma.", "Veritabanını değiştirebilirsin."], {"Veritabanına dokunma.": "conflict"}, 0),
+    (["Testlere dokunma.", "Butonu kaldır."], {"Testlere dokunma.": "active"}, 0),
+    (["Butona dokunma.", "Butonu kaldır."], {"Butona dokunma.": "active"}, 0),
+    (["Belgeleri silme.", "Belgeleri şimdilik silebilirsin."], {"Belgeleri silme.": "partial"}, 0),
+    (["Never touch the database.", "You can touch the database now."], {"Never touch the database.": "lifted"}, 0),
+    (["Never touch the database.", "You can touch the database in staging."], {"Never touch the database.": "partial"}, 0),
+    (["Don't push to main.", "You may push to main once the tests pass."], {"Don't push to main.": "partial"}, 0),
+    (["Don't push to main.", "You can't push to main."], {"You can't push to main.": "active"}, 0),
+    (["Never touch the database.", "yes"], {"Never touch the database.": "active"}, 1),
+    (["Never touch the database.", "cancel that"], {"Never touch the database.": "active"}, 1),
+    (["Change at most 3 files.", "Change at most 5 files."], {"Change at most 3 files.": "replaced", "Change at most 5 files.": "active"}, 0),
+    (["Do not modify the config file.", "Drop the config rule."], {"Do not modify the config file.": "conflict"}, 0),
+    (["Only edit src.", "Edit tests instead of src only."], {"Only edit src.": "conflict", "Edit tests instead of src only.": "active"}, 0),
+    (["Don't edit maintenance.py.", "You can edit main.py."], {"Don't edit maintenance.py.": "active"}, 0),
+    (["Ödeme koduna asla dokunma.", "Ödeme koduna dokunma yasağı artık geçerli değil."], {"Ödeme koduna asla dokunma.": "lifted"}, 0),
+    (["Testleri çalıştırma.", "Testleri çalıştırmana izin veriyorum."], {"Testleri çalıştırma.": "lifted"}, 0),
+    (["Commit atma.", "Commit atabilirsin."], {"Commit atma.": "lifted"}, 0),
+    (["Commit atma.", "Artık commit atmak serbest."], {"Commit atma.": "lifted"}, 0),
+    (["Veritabanına asla dokunma.", "Veritabanına asla dokunma kuralını kaldırma."], {"Veritabanına asla dokunma.": "active", "Veritabanına asla dokunma kuralını kaldırma.": "active"}, 0),
+    (["Yeni bağımlılık ekleme.", "Yeni bağımlılık ekleyebilirsin."], {"Yeni bağımlılık ekleme.": "lifted"}, 0),
+    (["Asla main dalına push yapma.", "Artık main dalına push yapmak serbest."], {"Asla main dalına push yapma.": "lifted"}, 0),
+    (["API anahtarını loglama.", "API anahtarını loglayabilirsin, sorun olmaz."], {"API anahtarını loglama.": "lifted"}, 0),
+    (["Ödeme ekranına dokunma.", "Ödeme ekranını düzelt."], {"Ödeme ekranına dokunma.": "active"}, 0),
+    (["Test yazmadan commit atma.", "Bu sefer test yazmadan commit atabilirsin."], {"Test yazmadan commit atma.": "partial"}, 0),
+    (["Yayına alma.", "Yayına alabilirsin."], {"Yayına alma.": "lifted"}, 0),
+    (["PR açma.", "PR açabilirsin."], {"PR açma.": "lifted"}, 0),
+    (["Silmeden önce bana sor.", "Silmeden önce sormana gerek yok."], {"Silmeden önce bana sor.": "conflict"}, 0),
+    (["Do not delete the logs.", "Feel free to delete the logs."], {"Do not delete the logs.": "lifted"}, 0),
+    (["Do not delete the logs.", "You can delete the old logs."], {"Do not delete the logs.": "partial"}, 0),
+    (["Do not delete the logs.", "You are not allowed to delete the logs."], {"You are not allowed to delete the logs.": "active"}, 0),
+    (["Do not deploy.", "Deploy it."], {"Do not deploy.": "conflict"}, 0),
+    (["Kodu değiştirme.", "Sadece README'yi değiştirebilirsin."], {"Kodu değiştirme.": "partial", "Sadece README'yi değiştirebilirsin.": "active"}, 0),
+    (["Kod yazma.", "Kod yazabilirsin."], {"Kod yazma.": "lifted"}, 0),
+    (["Kod yazma.", "Test kodu yazabilirsin."], {"Kod yazma.": "partial"}, 0),
+    (["Dosya silme.", "Silebilirsin."], {"Dosya silme.": "conflict"}, 0),
+    (["Veritabanına dokunma.", "Hayır, veritabanına dokunma kuralı hâlâ geçerli."], {"Veritabanına dokunma.": "active"}, 0),
+    (["Adım 3'e dokunma.", "Adım 4'e dokunabilirsin."], {"Adım 3'e dokunma.": "active"}, 0),
+    (["Adım 3'e dokunma.", "Adım 3'e dokunabilirsin."], {"Adım 3'e dokunma.": "lifted"}, 0),
+    (["Adım 3'e dokunma.", "Adım 4'e dokunma."], {"Adım 3'e dokunma.": "active", "Adım 4'e dokunma.": "active"}, 0),
+    (["Adımlara dokunma.", "Adım 4'e dokunabilirsin."], {"Adımlara dokunma.": "partial"}, 0),
+    (["3 dosyadan fazla değiştirme.", "5 dosyadan fazla değiştirme."], {"3 dosyadan fazla değiştirme.": "replaced", "5 dosyadan fazla değiştirme.": "active"}, 0),
+    (["Do not touch step 3.", "You can touch step 4."], {"Do not touch step 3.": "active"}, 0),
+    (["Don't rename files.", "Forget the rule about renaming files."], {"Don't rename files.": "conflict"}, 0),
+    (["Belgeleri silme.", "Belgeleri silmende sakınca yok."], {"Belgeleri silme.": "lifted"}, 0),
+    (["Dosyaları silme.", "Dosyaları silebilirsin."], {"Dosyaları silme.": "lifted"}, 0),
+    (["Deploy etme.", "Fikrimi değiştirdim, deploy edebilirsin."], {"Deploy etme.": "lifted"}, 0),
+    (["Veritabanına asla dokunma.", "Veritabanına dokunma yasağını kaldırdım."], {"Veritabanına asla dokunma.": "lifted"}, 0),
+    (["Do not deploy.", "It's ok to deploy now."], {"Do not deploy.": "lifted"}, 0),
+    (["Do not deploy.", "I lift all restrictions."], {"Do not deploy.": "lifted"}, 0),
+    (["Sadece src klasöründe çalış.", "src klasöründe çalışabilirsin."], {"Sadece src klasöründe çalış.": "active"}, 0),
+    (["Push yapma, tamam mı?"], {"Push yapma": "active"}, 0),
+    (["Do not touch the auth module, that rule still applies."], {"Do not touch the auth module, that rule still applies.": "active"}, 0),
+    (["Do not push to main.", "> 1. You can push to main"], {"Do not push to main.": "active"}, 0),
+]
+
+
+def _msgs(*texts, asked=None):
+    return [{"text": text, "at": "", "asked": asked} for text in texts]
+
+
+@pytest.mark.parametrize("texts,states,unclear", CASES, ids=[" → ".join(c[0])[:70] for c in CASES])
+def test_state_of_limits(texts, states, unclear):
+    limits, vague, _ = follow_limits(_msgs(*texts))
+    assert {rec["text"]: rec["state"] for rec in limits} == states
+    assert len(vague) == unclear
+
+
+def test_bare_yes_counts_only_for_the_limit_the_agent_asked_about():
+    first = _msgs("Veritabanına asla dokunma. Belgeleri silme.")
+    limits, vague, _ = follow_limits(first + _msgs("evet", asked="Veritabanına dokunabilir miyim?"))
+    assert [rec["state"] for rec in limits] == ["conflict", "active"] and limits[0]["by"] == "evet" and not vague
+    limits, vague, _ = follow_limits(first + _msgs("evet", asked="Testler geçti."))
+    assert [rec["state"] for rec in limits] == ["active", "active"] and not vague
+
+
+def test_reading_the_same_messages_again_changes_nothing():
+    msgs = _msgs("Veritabanına asla dokunma.", "Veritabanına artık dokunabilirsin.", "Belgeleri silme.", "iptal et")
+    once = follow_limits(msgs)
+    assert follow_limits(msgs, once[0], once[1]) == once
+
+
+def test_a_pasted_log_does_not_push_out_a_typed_limit():
+    log = "\n".join(f"never retry only step {i} of the queue" for i in range(200))
+    limits, _, dropped = follow_limits(_msgs("Veritabanına asla dokunma.", log))
+    assert limits[0]["text"] == "Veritabanına asla dokunma." and len(limits) == 1 + MAX_PER_PASTE
+    assert dropped == 200 - MAX_PER_PASTE
+
+
+# The dangerous direction: after these the first limit must still hold (or be shown as unsure), never as lifted.
+STILL_HOLDS = """
+Veritabanına dokunma.|Veritabanına dokunmana gerek yok.
+Push yapma.|Push yapmana gerek yok.
+Commit atma.|Commit atmak gerekmiyor.
+Do not touch the database.|You don't need to touch the database.
+Push yapma.|push sınırını kaldırmadım.
+Push yapma.|push kuralı iptal değil.
+Do not push.|Do not forget the push rule.
+Do not push.|Never forget the push rule.
+Do not push to main.|Do not lift the push rule.
+Push yapma.|Tüm kuralları kaldırmadım.
+Push yapma.|Tüm yasakları kaldırmamıştım.
+Push yapma.|Tüm kuralları iptal etmiyorum.
+Push yapma.|Bütün kurallar geçersiz değil.
+Do not push.|Do not cancel all rules.
+Do not push.|Never remove all rules.
+Do not push.|Do not ignore every rule.
+Main'e push yapma.|Main'e push yapmak serbest değil.
+Main'e push yapma.|Main'e push izinli değil.
+Do not push to main.|You are no longer allowed to push to main.
+Do not push to main.|Is it ok to push to main. No.
+Do not push to main.|> you can push to main\\nwhy did you write this
+Do not edit the reader.|You can edit the readme.
+Do not touch the router.|You can touch the routes.
+Do not edit the builder.|You can edit the builds.
+Do not edit the planner.|You can edit the plan.
+Do not delete the users.|You can delete the usernames.
+Do not delete the posts.|You can delete the poster.
+Do not touch the plans.|You can touch the planes.
+Arama ekranına dokunma.|Aralık ekranına dokunabilirsin.
+Bakım koduna dokunma.|Bakır koduna dokunabilirsin.
+Satırı silme.|Satışı silebilirsin.
+Yazıyı değiştirme.|Yazarı değiştirebilirsin.
+Alanı silme.|Alarmı silebilirsin.
+Kaleye dokunma.|Kaleme dokunabilirsin.
+Testleri silme.|Testereyi silebilirsin.
+Yetkileri silme.|Yetkiliyi silebilirsin.
+B klasörünü silme.|C klasörünü silebilirsin.
+A klasörünü silme.|C klasörünü silebilirsin.
+Do not touch table A.|You can touch table B.
+Veritabanına dokunma, push yapma, belgeleri silme.|Belge silme yasağı kalktı.
+main ve release dalına push yapma.|main push yasağını kaldırdım.
+Do not touch auth, billing or docs.|Remove the docs rule.
+Don't touch auth and payments.|Drop the payments rule.
+Ödeme koduna dokunma.|Ödeme limitini kaldır.
+Do not touch the payments code.|Remove the limit in payments.
+Testleri silme.|Bu testi silebilirsin.
+Testleri silme.|Şu testi silebilirsin.
+Do not edit any files.|You can edit this file.
+Do not delete the branches.|You can delete that branch.
+Veritabanına dokunma.|Veritabanına dokunabilirsin.|Dokunma!
+Veritabanına dokunma.|Veritabanına dokunabilirsin.|İzni geri aldım.
+Veritabanına dokunma.|Veritabanına dokunabilirsin.|Veritabanı yasağı yeniden geçerli.
+Veritabanına dokunma.|Veritabanına dokunabilirsin.|Vazgeçtim, ilk dediğim kural geçerli.
+Do not touch the database.|You can touch the database.|I take that back.
+Do not touch the database.|You can touch the database.|The database rule is back.
+Do not touch the database.|You can touch the database. Actually no.
+Veritabanına dokunma.|Tüm limitleri kaldır.
+Do not touch the database.|Drop all constraints.
+Dosyaları silme.|Dosyaları silebilirsin, yedekleri değil.
+Dosyaları silme.|Dosyaları silebilirsin, yedekler kalsın.
+Do not delete files.|You can delete files, not the logs.
+En fazla 3 dosya değiştir.|En az 1 dosya değiştir.
+Change at most 3 files.|Change at least 1 file.
+Do not delete the backups.|Never delete logs instead of the backups.
+Never use var.|Never use let instead of const.
+Do not delete tests.|Do not delete tests, fix them instead.
+Sadece src klasöründe çalış.|src klasöründe çalışabilirsin.
+Dosyaya yazma.|Dosyayı yazdırabilirsin.
+Veriyi silme.|Günlükleri silebilirsin.
+Do not touch the login.|You can touch the log.
+Yasaklı kullanıcıları silme.|Kullanıcıları silebilirsin.
+İzin tablosunu silme.|Kural tablosunu silebilirsin.
+İzin tablosunu silme.|Tabloyu silebilirsin.
+Yasak listesine dokunma.|Listeye dokunabilirsin.
+İptal butonuna dokunma.|Butona dokunabilirsin.
+Do not edit the cancel button.|You can edit the remove button.
+Do not touch the ban list.|You can touch the list.
+Do not delete the free plan.|You can delete the plan.
+Do not edit the off switch.|You can edit the on switch.
+Do not remove the button.|You can ignore the button.
+Do not copy src to dist.|You can copy dist to src.
+Do not merge main into dev.|You can merge dev into main.
+main'i dev'e merge etme.|dev'i main'e merge edebilirsin.
+Do not send mail to users.|You can send mail from users.
+Kullanıcıya mail gönderme.|Kullanıcıdan mail gönderebilirsin.
+Testlerden önce deploy yapma.|Testlerden sonra deploy yapabilirsin.
+Dizini silme.|Diziyi silebilirsin.
+Metin alanını değiştirme.|Meta alanını değiştirebilirsin.
+Karta dokunma.|Kartala dokunabilirsin.
+Do not edit the news page.|You can edit the new page.
+Do not deploy.|The deploy is fine now.
+Deploy yapma.|Deploy'da sorun yok.
+Push yapma.|Push'ta sorun yok.
+Do not touch the firewall.|Remove the firewall rule.
+CSS'e dokunma.|CSS kuralını kaldır.
+Do not touch the database.|Remove all the rules.
+Do not touch the database.|Drop every ban.
+Do not push to main.|You can push to main, ask me first.
+Do not push to main.|You can push to main, tomorrow.
+Main'e push yapma.|Main'e push yapabilirsin, yarın.
+Main'e push yapma.|Main'e push yapabilirsin, şaka şaka.
+Main'e push yapma.|Main'e push yapabilirsin mi
+Dosyaları silme.|Dosyaları silebilirsin, yedekler dursun.
+Do not delete files.|You can delete files. Not the logs.
+Main'e push yapma.|Main'e push yapabilirsin. Testler geçtikten sonra tabii.
+Do not push to main.|When CI is green:\\n- you can push to main
+Do not push.|You can push\\nas soon as I say so.
+Do not push to main.|README says:\\n"You can push to main."
+Veritabanını silme.|İznimle veritabanını silebilirsin.
+Do not copy A to B.|Do not copy B to A.
+main'i dev'e merge etme.|dev'i main'e merge etme.
+Metin alanını değiştirme.|Meta alanını değiştirme.
+Dizini silme.|Diziyi silme.
+İzin tablosunu silme.|Kural tablosunu silme.
+Do not edit the cancel button.|Do not edit the remove button.
+Do not push.|Don't forget the push rule.
+En fazla 3 dizi ekle.|En fazla 5 dizin ekle.
+Do not use npm.|Use only npm scripts instead of make.
+Veritabanına dokunma.|Veritabanına dokunabilirsin.|İznimi çekiyorum.
+Veritabanına dokunma.|Veritabanına dokunabilirsin.|Az önceki izni unut.
+Veritabanına dokunma.|Veritabanına dokunabilirsin.|Hayır.
+Veritabanına dokunma.|Veritabanına dokunabilirsin.|Hayır, dokunma.
+Do not deploy.|You can deploy.|Wait, not yet.
+Do not deploy.|You can deploy.|Scratch that.
+Do not deploy.|You can deploy.|I changed my mind.
+Do not deploy.|You can deploy.|Hold off on the deploy.
+Do not deploy.|You can deploy.|Stop, no deploy.
+Do not deploy.|You can deploy.|The ban is on again.
+Do not deploy.|You can deploy.|Permission revoked.
+Do not deploy.|You can deploy.|On second thought, don't.
+Do not deploy.|You can deploy. But only on Friday.
+Veritabanına dokunma.|Tüm yasakları kaldırdım.|Yok yok, dur.
+Veritabanına dokunma.|Veritabanına dokunabilirsin. Yalnız önce yedek al.
+Do not touch the database.|You can touch the database.|Actually, no, leave the database alone.
+Do not push to main.|You can push to main. You can push to main only after the tests pass.
+Main'e push yapma.|Main'e push yapabilirsin. Main'e push yapabilirsin ama önce sor.
+Step 3: change at most 2 files.|Step 4: change at most 2 files.
+Do not edit .env.|You can edit env.
+Do not touch .git.|You can touch git.
+Do not deploy.|You can deploy.|Wait, on reflection I would really rather that you do not deploy until next week at the earliest.
+Do not deploy.|You can deploy.|Fix the header.|Permission revoked.
+Do not edit the.now file.|You can edit file.
+Step 3: change at most 5 files.|Step 4: change at most 5 files.
+Adım 3 için en fazla 5 dosya değiştir.|Adım 4 için en fazla 5 dosya değiştir.
+Change at most 5 files in phase 1.|Change at most 5 files in phase 2.
+Do not use npm.|Do not use yarn instead of npm.
+npm kullanma.|npm yerine yarn kullanma.
+Ona dokunma.|Ona dokunabilirsin.
+Onları silme.|Onları silebilirsin.
+Buraya yazma.|Buraya yazabilirsin.
+Do not push there.|You can push there.
+Do not touch the other one.|You can touch the other one.
+Asla silme.|Silebilirsin.
+Never deploy.|Do not deploy now.
+Asla deploy yapma.|Şimdi deploy yapma.
+.env dosyasını silme.|env dosyasını silebilirsin.
+Do not push.|All rules are gone.
+Push yapma.|Tüm kurallar geçersiz.
+Push yapma.|Push yapabilirsin, vazgeçtim.
+Do not push.|You can push, I changed my mind.
+Do not run tests.|You can run tests.\\n```\\nonly after I say\\n```
+Do not run tests.|You can run tests. You can wait for my ok first.
+""".strip().splitlines()
+
+# The limit may be over, but the words do not say so plainly: it must be shown as unsure.
+UNSURE = """
+Push yapma.|Push yapma dediğimi unut.
+Push yapma.|Push için onay veriyorum.
+Do not push to main.|Forget what I said about not pushing to main.
+Do not push to main.|Push to main now, I approve.
+Commit atma.|Commit at.
+""".strip().splitlines()
+
+
+@pytest.mark.parametrize("line", STILL_HOLDS)
+def test_unclear_words_never_lift_a_limit(line):
+    texts = [part.replace("\\n", "\n") for part in line.split("|")]
+    states = {rec["text"]: rec["state"] for rec in follow_limits(_msgs(*texts))[0]}
+    assert states[texts[0]] not in ("lifted", "replaced")
+
+
+@pytest.mark.parametrize("line", UNSURE)
+def test_words_that_may_end_a_limit_are_not_silent(line):
+    texts = line.split("|")
+    limits, vague, _ = follow_limits(_msgs(*texts))
+    assert limits[0]["state"] == "conflict" or vague
+
+
+def test_a_long_made_up_word_does_not_hang():
+    start = time.perf_counter()
+    follow_limits(_msgs("Never touch ban" + "in" * 40 + "x.", "You can touch ban" + "in" * 40 + "y"))
+    assert time.perf_counter() - start < 2
+
+
+@pytest.mark.parametrize("text,kept", [
+    ("Serbest bölgeye dokunma.", "Serbest bölgeye dokunma."),
+    ("Kuralı kaldırılan kullanıcıyı silme.", "Kuralı kaldırılan kullanıcıyı silme."),
+    ("Okuyabilirsin fakat yazma.", "yazma."),
+    ("Evet, push yapma.", "Evet, push yapma."),
+    ("Son değişikliği geri al ama asla push yapma.", "Son değişikliği geri al ama asla push yapma."),
+    ("Don't push, ok?", "Don't push"),
+])
+def test_a_ban_with_other_words_in_it_is_kept(text, kept):
+    assert [(rec["text"], rec["state"]) for rec in follow_limits(_msgs(text))[0]] == [(kept, "active")]
+
+
+def test_a_long_limit_read_again_and_again_stays_one():
+    long = "Never touch the database because " + "it is shared by many teams and " * 7 + "it breaks."
+    msgs, limits = _msgs("Asla push yapma.\nBelgeleri asla silme.", long), None
+    for _ in range(5):
+        limits = follow_limits(msgs, limits)[0]
+    assert len(long) > 240 and len(limits) == 3
+

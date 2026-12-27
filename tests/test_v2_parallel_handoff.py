@@ -74,7 +74,7 @@ def test_b37_parallel_session_handoff_does_not_hide_this_sessions_card(tmp_path)
     _stop(vault, repo, "a", _transcript(tmp_path / "a.jsonl", ["Savaş sistemini yeniden yaz"], ["savas.py"]))
     ctx = _start(vault, repo, "c")
     assert "Envanter bitti, sırada kaydetme." in ctx
-    assert "**Son istek:** Savaş sistemini yeniden yaz" in ctx
+    assert "güncel olmayabilir:** Savaş sistemini yeniden yaz" in ctx
 
 
 def test_b37_own_handoff_without_parallel_session_still_suppresses_the_card(tmp_path):
@@ -113,4 +113,4 @@ def test_b37_precompact_summary_kept_when_the_client_sends_no_session_id(tmp_pat
     _stop(vault, repo, None, _transcript(tmp_path / "a.jsonl", ["Savaş sistemini yeniden yaz"], []))
     ctx = _start(vault, repo, "yeni")
     assert "Hasar formülü konuşuldu" in ctx
-    assert "**Son istek:** Savaş sistemini yeniden yaz" in ctx
+    assert "güncel olmayabilir:** Savaş sistemini yeniden yaz" in ctx

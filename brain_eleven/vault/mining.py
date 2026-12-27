@@ -30,7 +30,7 @@ from .index import (
 from .paths import state_dir_for_vault, validate_vault_root
 from .questions import ask_question
 from .records import _local_now, log_daily_activity, write_learning
-from .search_text import is_harness_report
+from .search_text import is_harness_report, is_setting_command
 from .writer import note_edit, note_read
 
 MIN_USER_TURNS = 6
@@ -406,21 +406,43 @@ TYPED_REQUESTS_KEPT = 20
 _COMMAND_RE = re.compile(r"<command-(name|args)>(.*?)</command-\1>", re.DOTALL)
 
 
-# Settings of the program itself, no request to the agent.
-_SETTING_COMMANDS = frozenset(
-    "add-dir agents clear compact config context copy cost doctor effort exit export fast help hooks ide login logout mcp memory"
-    " model output-style permissions plugin privacy-settings quit release-notes rename resume rewind status statusline"
-    " terminal-setup theme usage vim".split()
-)
-
-
 def _typed_command(text: str) -> str:
     """``/name arguments`` as the user typed it; settings commands stay noise."""
     if not text.lstrip().startswith("<command-"):
         return text
     parts = {name: value.strip() for name, value in _COMMAND_RE.findall(text)}
     name = parts.get("name", "").lstrip("/")
-    return f"/{name} {parts.get('args', '')}".strip() if name and name not in _SETTING_COMMANDS else text
+    typed = f"/{name} {parts.get('args', '')}".strip()
+    return typed if name and not is_setting_command(typed) else text
+
+
+def _queued_to_user(entry: dict[str, Any]) -> dict[str, Any]:
+    """Claude keeps what the user typed while the agent was working as a ``queued_command`` attachment only."""
+    att = entry.get("attachment")
+    if entry.get("type") != "attachment" or not isinstance(att, dict) or att.get("type") != "queued_command":
+        return entry
+    origin = att.get("origin")
+    kind = origin.get("kind") if isinstance(origin, dict) else origin
+    if att.get("commandMode") != "prompt" or att.get("isMeta") or kind not in (None, "human"):
+        return entry
+    return {"type": "user", "message": {"role": "user", "content": att.get("prompt")}}
+
+
+def _meta_ids(payload: dict[str, Any]) -> list[str]:
+    """Codex writes the thread's id and the session's; they differ, and either may reach the hook."""
+    return [str(payload[key]) for key in ("id", "session_id") if payload.get(key)]
+
+
+def _codex_session_ids(t_path: Path) -> list[str]:
+    """Ids on the first line of a Codex transcript, none for any other file."""
+    with t_path.open("rb") as stream:
+        first = stream.readline(262_144)
+    if b'"session_meta"' not in first:
+        return []
+    try:
+        return _meta_ids(json.loads(first)["payload"])
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return []
 
 
 def recent_requests_from_transcript(
@@ -443,10 +465,11 @@ def recent_requests_from_transcript(
             stream.seek(size - max_bytes)
             stream.readline()  # drop the partial first line
         raw = stream.read().decode("utf-8", errors="replace")
-    requests: list[str] = []
-    typed: list[str] = []
+    events: list[dict[str, Any]] = []
     files: list[str] = []
     response_user = '"user_message"' not in raw
+    codex_ids = _codex_session_ids(t_path)
+    asked: str | None = None
     for line in raw.splitlines():
         line = line.strip()
         if not line:
@@ -455,10 +478,16 @@ def recent_requests_from_transcript(
             entry = json.loads(line)
         except json.JSONDecodeError:
             continue
-        if isinstance(entry, dict):
-            entry = _codex_to_claude(entry, response_user=response_user)
+        if not isinstance(entry, dict):
+            continue
+        at = str(entry.get("timestamp") or "")
+        if entry.get("type") == "session_meta" and isinstance(entry.get("payload"), dict):
+            codex_ids = _meta_ids(entry["payload"])
+        sids = [str(entry["sessionId"])] if entry.get("sessionId") else codex_ids
+        entry = _codex_to_claude(entry, response_user=response_user)
         if not isinstance(entry, dict) or any(entry.get(k) is True for k in ("isMeta", "isCompactSummary", "isSidechain")):
             continue
+        entry = _queued_to_user(entry)
         msg = entry.get("message") if isinstance(entry.get("message"), dict) else None
         etype = str(entry.get("type") or "").strip().lower()
         role = str(entry.get("role") or (msg.get("role") if msg else "") or "").strip().lower()
@@ -470,19 +499,31 @@ def recent_requests_from_transcript(
                 if clean_fn in files:
                     files.remove(clean_fn)
                 files.append(clean_fn)
+        if texts and (etype == "assistant" or role == "assistant"):
+            asked = texts[-1]
         if etype == "user" or (not etype and role == "user"):
             texts = [_typed_command(t) for t in texts]
             # One message can hold typed text and harness blocks: only the typed ones are the user's words.
             texts = [t for t in texts if t.strip() and not t.lstrip().casefold().startswith(_TRANSCRIPT_NOISE_PREFIXES) and not is_harness_report(t)]
-            text = _clean_line(" ".join(texts))
-            if not text:
+            if not _clean_line(" ".join(texts)):
                 continue
-            requests.append(text)
-            typed.append("\n".join(texts))
+            events.append({"text": "\n".join(texts), "at": at, "sids": sids, "asked": asked})
+            asked = None
     # The secret check is the costly part; run it only on the newest items until enough clean ones are kept
     # (B24: Stop calls this every turn). Same result as checking every item.
-    # "typed": the newest requests with their line breaks, NOT checked for secrets.
-    return {"requests": _newest_clean(requests, limit), "changed_files": _newest_clean(files, 8), "typed": typed[-TYPED_REQUESTS_KEPT:], "partial": size > max_bytes or len(typed) > TYPED_REQUESTS_KEPT}
+    # "events": the newest requests with their line breaks, time, session id and the agent's text before them,
+    # NOT checked for secrets.
+    return {
+        "requests": newest_requests(events, limit),
+        "changed_files": _newest_clean(files, 8),
+        "events": events[-TYPED_REQUESTS_KEPT:],
+        "partial": size > max_bytes or len(events) > TYPED_REQUESTS_KEPT,
+    }
+
+
+def newest_requests(events: list[dict[str, Any]], limit: int = 3) -> list[str]:
+    """The newest *limit* requests without a secret, each on one line, oldest first."""
+    return _newest_clean([_clean_line(e["text"]) for e in events], limit)
 
 
 def _newest_clean(items: list[str], limit: int) -> list[str]:

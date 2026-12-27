@@ -18,7 +18,8 @@ geçemez (`tests/test_v2_status_file.py`): biten işin ayrıntısı PR'da ve
 ## Şu an (2026-12-27)
 
 - **Yayınlanmadı:** standart kartına alma ve emekli etme dersin kimliği ve okunan satırın özetiyle yapılabilir; satır değiştiyse ya da ders geri çekildiyse reddedilir. Kart özü "geçerli değil:" koşulunu kesmez. AI Asset Studio dersi kanıtsız ve bağımsız kalite sonucu olmadan karta geçmez; işaretsiz yazılırsa ayırt edilemez. Gerçek kasada denenmedi.
-- **Yayınlanmadı (PR bekliyor), bağlam kalitesi B0-B4:** sıkıştırmadan sonra oturum yalnız kendi kartını okur, kart yoksa UNKNOWN yazar; uzun nottan doğru bölüm gelir, notun verilmemiş bölümü aynı oturumda gelebilir; gizli bilgi süzgeci bütün çıktılarda aynı.
+- **PR bekliyor, sınır ve istek güncelliği B6:** kaldırılan ya da değişen sınır sıkıştırmadan sonra geri gelmez, belirsiz söz UNKNOWN kalır; oturum kaydı gerideyse istek güncel diye gösterilmez; mesaj sayacı kilitli. Canlı sıkıştırma hâlâ denenmedi.
+- **Kuruldu (#255, sürüm numarası artmadı), bağlam kalitesi B0-B4:** sıkıştırmadan sonra oturum yalnız kendi kartını okur, kart yoksa UNKNOWN yazar; uzun nottan doğru bölüm gelir, notun verilmemiş bölümü aynı oturumda gelebilir; gizli bilgi süzgeci bütün çıktılarda aynı.
 - Denenmedi: gerçek Claude ve Codex penceresinde canlı sıkıştırma. Bilinen sınır: sınırlar kelimeyle bulunur (bazısı kaçar); 200 KB yapıştırılmış kayıtta tur sonu yaklaşık 0,6-1,5 sn sürer.
 - **Sürüm 2.24.0:** Obsidian'da elle değişen ya da silinen not da `note-restore` ile geri gelir. İki eşitleme arasındaki ara adımlar görülmez.
 - **Sürüm 2.23.0:** tekrar yakalayıcı; aynı şey en az bir saat sonra başka oturumda ikinci kez anlatılınca ajan kural önerir, kendiliğinden yazmaz. Ollama açık olmalı. 598 gerçek mesajda 6 uyarı, 4'ü yerinde (eşik aynı veride seçildi).

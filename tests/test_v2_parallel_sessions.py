@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 
 import pytest
 
@@ -68,7 +69,7 @@ def test_b34_new_session_sees_both_parallel_sessions(tmp_path):
     _stop(vault, repo, "a", _transcript(tmp_path / "a.jsonl", ["Savaş sistemini yeniden yaz"], ["savas.py"]))
     _stop(vault, sibling, "b", _transcript(tmp_path / "b.jsonl", ["Envanter ekranını bitir"], ["envanter.py"]))
     ctx = _start(vault, repo, "c")
-    assert "**Son istek:** Envanter ekranını bitir" in ctx
+    assert "güncel olmayabilir:** Envanter ekranını bitir" in ctx
     assert "Paralel Oturumlar" in ctx
     line = next(ln for ln in ctx.splitlines() if "Savaş sistemini yeniden yaz" in ln)
     assert "**oyun**" in line and "savas.py" in line
@@ -81,7 +82,7 @@ def test_b34_resumed_session_gets_its_own_card(tmp_path):
     _stop(vault, repo, "a", _transcript(tmp_path / "a.jsonl", ["Savaş sistemini yeniden yaz"], []))
     _stop(vault, sibling, "b", _transcript(tmp_path / "b.jsonl", ["Envanter ekranını bitir"], []))
     ctx = _start(vault, repo, "a", source="resume")
-    assert "**Son istek:** Savaş sistemini yeniden yaz" in ctx
+    assert "güncel olmayabilir:** Savaş sistemini yeniden yaz" in ctx
     line = next(ln for ln in ctx.splitlines() if "Envanter ekranını bitir" in ln)
     assert "**oyun-envanter**" in line
 
@@ -95,7 +96,7 @@ def test_b34_precompact_summary_survives_another_sessions_stop(tmp_path):
     _stop(vault, repo, "a", _transcript(tmp_path / "a.jsonl", ["Savaş sistemini yeniden yaz"], []))
     ctx = _start(vault, repo, "c")
     assert "Hasar formülü konuşuldu" in ctx
-    assert "**Son istek:** Savaş sistemini yeniden yaz" in ctx
+    assert "güncel olmayabilir:** Savaş sistemini yeniden yaz" in ctx
 
 
 def test_b34_sequential_sessions_output_is_unchanged(tmp_path):
@@ -149,7 +150,7 @@ def test_compacted_session_reads_only_its_own_card(tmp_path):
     handoff.parent.mkdir(parents=True, exist_ok=True)
     handoff.write_text("---\ntype: session\n---\n# Son\n\nBaşkası yazdı.\n", encoding="utf-8")
     ctx = _after_compact(vault, repo, "a", own)
-    assert "**Son istek:** Savaş sistemini yeniden yaz" in ctx and "savas.py" in ctx and str(own) in ctx
+    assert "güncel olmayabilir:** Savaş sistemini yeniden yaz" in ctx and "savas.py" in ctx and str(own) in ctx
     assert "Envanter ekranını bitir" not in ctx and "UNKNOWN" not in ctx
 
 
@@ -182,7 +183,7 @@ def test_long_request_keeps_its_limits_and_says_what_was_cut(tmp_path):
         assert limit in ctx
     many = [f"Parça {i}: {'uzun ' * 25}dosyasına asla dokunma." for i in range(30)]
     ctx = _compact(vault, repo, "m", _transcript(tmp_path / "m.jsonl", ["\n".join(many)], []))
-    shown = sum(f"Parça {i}:" in ctx.split("**Son istek:**")[0] for i in range(30))
+    shown = sum(f"Parça {i}:" in ctx.split("son istek, güncel")[0] for i in range(30))
     assert 0 < shown < 30 and f"({30 - shown} sınır sığmadı" in ctx
     assert "karakter, başı gösterildi" in ctx and len(ctx) <= 9500
 
@@ -198,7 +199,7 @@ def test_card_takes_only_typed_safe_messages(tmp_path):
     side = {"type": "user", "isSidechain": True, "message": {"role": "user", "content": "Belgelere asla dokunma."}}
     t.write_text(t.read_text(encoding="utf-8") + json.dumps(side, ensure_ascii=False) + "\n", encoding="utf-8")
     ctx = _compact(vault, repo, "a", t)
-    assert "Sadece ödeme klasöründe çalış." in ctx and "**Son istek:** Ödemeyi düzelt." in ctx
+    assert "Sadece ödeme klasöründe çalış." in ctx and "güncel olmayabilir:** Ödemeyi düzelt." in ctx
     assert not any(s in ctx for s in ("Testlere", "Git'e", "Belgelere", "hunter2", "Günlüğe"))
     assert "1 istek gizli bilgi içerdiği için" in ctx
 
@@ -225,7 +226,7 @@ def test_codex_compact_gets_its_card_at_session_start(tmp_path):
     vault, repo, _ = _setup(tmp_path)
     t = _transcript(tmp_path / "a.jsonl", ["Savaş sistemini yeniden yaz"], [])
     ctx = _compact(vault, repo, "a", t, client="codex")
-    assert "## Compact Öncesi Kart (bu oturum)" in ctx and "**Son istek:** Savaş sistemini yeniden yaz" in ctx
+    assert "## Compact Öncesi Kart (bu oturum)" in ctx and "güncel olmayabilir:** Savaş sistemini yeniden yaz" in ctx
 
 
 def test_limits_survive_a_long_transcript_and_commands_are_requests(tmp_path):
@@ -240,7 +241,7 @@ def test_limits_survive_a_long_transcript_and_commands_are_requests(tmp_path):
         out.write("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows))
     ctx = _compact(vault, repo, "a", t)
     assert "  - Asla main dalına push yapma." in ctx and "tamamı taranmadı" in ctx
-    assert "**Son istek:** /jane sürümü hazırla, etiketi asla itme" in ctx and "  - 2026-12-01" not in ctx
+    assert "güncel olmayabilir:** /jane sürümü hazırla, etiketi asla itme" in ctx and "  - 2026-12-01" not in ctx
 
 
 def test_message_counted_while_stop_works_is_not_lost(tmp_path, monkeypatch):
@@ -266,7 +267,7 @@ def test_resume_finds_the_card_of_the_older_version(tmp_path):
     card["session_hash"] = __import__("hashlib").sha256(b"a").hexdigest()[:16]
     path.unlink()
     hooks._session_card_path(vault, "oyun", card["session_hash"]).write_text(json.dumps(card), encoding="utf-8")
-    assert "**Son istek:** Savaş sistemini yeniden yaz" in _start(vault, repo, "a", source="resume")
+    assert "güncel olmayabilir:** Savaş sistemini yeniden yaz" in _start(vault, repo, "a", source="resume")
 
 
 def test_commands_and_level_words_in_the_card(tmp_path):
@@ -276,8 +277,147 @@ def test_commands_and_level_words_in_the_card(tmp_path):
     command = "<command-message>x</command-message>\n<command-name>/{}</command-name>\n<command-args>{}</command-args>".format
     t = _transcript(tmp_path / "a.jsonl", ["Ödeme ekranını düzelt", command("jane", "main dalına push yapma"), command("model", "opus")], [])
     ctx = _compact(vault, repo, "a", t)
-    assert "**Son istek:** /jane main dalına push yapma" in ctx and "  - main dalına push yapma" in ctx and "/model" not in ctx
+    assert "güncel olmayabilir:** /jane main dalına push yapma" in ctx and "  - main dalına push yapma" in ctx and "/model" not in ctx
     t = _transcript(tmp_path / "b.jsonl", ["Main dalına asla push yapma.", *[f"adım {i}" for i in range(22)], command("yayinla", "")], [])
     ctx = _compact(vault, repo, "b", t)
-    assert "**Son istek:** /yayinla" in ctx and "tamamı taranmadı" in ctx
+    assert "güncel olmayabilir:** /yayinla" in ctx and "tamamı taranmadı" in ctx
     assert constraint_sentences("DEBUG modunu asla açma.") and not constraint_sentences("DEBUG: never retry this one")
+
+
+def _say(vault: Path, cwd: Path, sid: str, *texts: str, client: str = "claude") -> None:
+    for text in texts:
+        dispatch_hook(vault, client, "UserPromptSubmit", {"session_id": sid, "cwd": str(cwd), "prompt": text})
+
+
+def test_parallel_processes_lose_no_message_count(tmp_path):
+    from brain_eleven.vault import hooks
+
+    vault, _repo, _ = _setup(tmp_path)
+    code = (
+        "import sys; from brain_eleven.vault import hooks\n"
+        "for i in range(10): hooks._count_user_event(sys.argv[1], 'claude', 's', f'{sys.argv[2]}-{i}')"
+    )
+    root = str(Path(__file__).resolve().parents[1])
+    runs = [subprocess.Popen([sys.executable, "-c", code, str(vault), str(n)], cwd=root) for n in range(6)]
+    assert [run.wait(timeout=60) for run in runs] == [0] * 6
+    sess = hooks._load_session_state(vault, "claude", "s", None)[1]
+    assert sess["user_events"] == 60 and len(sess["recent_events"]) == hooks.RECENT_EVENTS_KEPT
+
+
+@pytest.mark.parametrize("client", ["claude", "codex"])
+def test_lagging_transcript_is_not_shown_as_the_current_request(tmp_path, client):
+    vault, repo, _ = _setup(tmp_path)
+    label = "Kayıtta görülen son istek, güncel olmayabilir:**"
+    _say(vault, repo, "a", "Girişi düzelt", "devam", "devam", client=client)
+    # The same text twice: once in the transcript is one short.
+    ctx = _compact(vault, repo, "a", _transcript(tmp_path / "a.jsonl", ["Girişi düzelt", "devam"], []), client)
+    assert "UNKNOWN: karttan sonra 1 kullanıcı mesajı" in ctx and f"{label} devam" in ctx and "**Son istek:**" not in ctx
+    whole = _transcript(tmp_path / "a.jsonl", ["Girişi düzelt", "devam", "devam"], [])
+    ctx = _compact(vault, repo, "a", whole, client)
+    assert "UNKNOWN" not in ctx and "**Son istek:** devam" in ctx
+    # An older copy read later (or a second compact) does not replace what was read further.
+    _say(vault, repo, "a", "Rengi mavi yap", client=client)
+    ctx = _compact(vault, repo, "a", _transcript(tmp_path / "eski.jsonl", ["Girişi düzelt"], []), client)
+    assert "karttan sonra 1 kullanıcı mesajı" in ctx and f"{label} devam" in ctx
+    assert label in dispatch_hook(vault, client, "SessionStart", {"session_id": "a", "cwd": str(repo), "source": "resume"})["hookSpecificOutput"]["additionalContext"]
+
+
+def test_messages_of_another_session_id_stay_out(tmp_path):
+    vault, repo, _ = _setup(tmp_path)
+
+    def rows(*pairs):
+        t = tmp_path / "f.jsonl"
+        t.write_text("".join(json.dumps({"type": "user", "sessionId": sid, "message": {"role": "user", "content": text}}, ensure_ascii=False) + "\n" for sid, text in pairs), encoding="utf-8")
+        return t
+
+    forked = rows(("eski", "Envanteri bitir, veritabanına asla dokunma."), ("yeni", "Savaşı yaz"))
+    ctx = _compact(vault, repo, "yeni", forked)
+    assert "güncel olmayabilir:** Savaşı yaz" in ctx and "başka oturum kimliği taşıyan 1 mesaj" in ctx and "nvanter" not in ctx
+    ctx = _compact(vault, repo, "baska", rows(("eski", "Envanteri bitir")))
+    assert "UNKNOWN: bu oturumun kartı yok" in ctx and "nvanter" not in ctx
+    # The host's own id differs, but the hook saw this very message.
+    _say(vault, repo, "kimlik", "Haritayı çiz")
+    assert "**Son istek:** Haritayı çiz" in _compact(vault, repo, "kimlik", rows(("ic", "Haritayı çiz")))
+
+
+def test_message_typed_while_the_agent_works_is_read(tmp_path):
+    vault, repo, _ = _setup(tmp_path)
+    t = _transcript(tmp_path / "a.jsonl", ["Savaşı yaz"], [])
+    queued = [("human", "Önce haritayı çiz"), ("peer", "Ajan raporu burada")]
+    with t.open("a", encoding="utf-8") as out:
+        for kind, text in queued:
+            att = {"type": "queued_command", "commandMode": "prompt", "origin": {"kind": kind}, "prompt": text}
+            out.write(json.dumps({"type": "attachment", "attachment": att}, ensure_ascii=False) + "\n")
+    ctx = _compact(vault, repo, "a", t)
+    assert "güncel olmayabilir:** Önce haritayı çiz" in ctx and "Ajan raporu" not in ctx
+
+
+HELD, ENDED = "**Kullanıcının koyduğu sınırlar**", "**Kullanıcının kaldırdığı ya da değiştirdiği sınırlar**"
+
+
+def _held(ctx: str) -> str:
+    return ctx.split(HELD)[1].split("\n- ")[0] if HELD in ctx else ""
+
+
+@pytest.mark.parametrize("client", ["claude", "codex"])
+def test_a_lifted_limit_does_not_come_back_after_compactions(tmp_path, client):
+    vault, repo, _ = _setup(tmp_path)
+    said = ["Veritabanına asla dokunma.\nBelgeleri silme.", "Veritabanına artık dokunabilirsin.", "Rengi mavi yap", "Başlığı büyüt", "Testleri çalıştır"]
+    for more in ([], ["Menüyü ekle"], ["Kaydet düğmesini ekle"]):
+        said += more
+        ctx = _compact(vault, repo, "a", _transcript(tmp_path / "a.jsonl", said, []), client)
+        assert "Veritabanı" not in _held(ctx) and "Belgeleri silme." in _held(ctx)
+        assert ENDED in ctx and "«Veritabanına asla dokunma.» yerine: «Veritabanına artık dokunabilirsin.»" in ctx
+    said.append("Veritabanına asla dokunma.")
+    ctx = _compact(vault, repo, "a", _transcript(tmp_path / "a.jsonl", said, []), client)
+    assert "Veritabanına asla dokunma." in _held(ctx) and ENDED not in ctx
+
+
+def test_limits_are_unchecked_when_messages_between_two_cards_were_not_read(tmp_path):
+    vault, repo, _ = _setup(tmp_path)
+    _stop(vault, repo, "a", _transcript(tmp_path / "a.jsonl", ["Veritabanına asla dokunma."], []))
+    # The permission lies in a part neither card has read.
+    later = [f"iş {i}" for i in range(25)]
+    ctx = _compact(vault, repo, "a", _transcript(tmp_path / "a.jsonl", ["Veritabanına asla dokunma.", "Veritabanına artık dokunabilirsin.", *later], []))
+    assert "Veritabanına asla dokunma. (önceki karttan; arada kaldırılmış olabilir)" in _held(ctx)
+
+
+def test_permission_in_one_session_or_client_leaves_the_others_alone(tmp_path):
+    vault, repo, _ = _setup(tmp_path)
+    ban, free = "Veritabanına asla dokunma.", "Veritabanına artık dokunabilirsin."
+    texts = {("claude", "a"): [ban], ("codex", "a"): [ban, free], ("claude", "b"): [ban, free]}
+    for _ in range(2):  # twice in turn: the second compact reads the cards of the first
+        got = {
+            (client, sid): _compact(vault, repo, sid, _transcript(tmp_path / f"{client}-{sid}.jsonl", said, []), client)
+            for (client, sid), said in texts.items()
+        }
+    assert ban in _held(got["claude", "a"]) and free not in got["claude", "a"]
+    assert not _held(got["codex", "a"]) and not _held(got["claude", "b"])
+
+
+def test_unclear_words_are_shown_with_their_source(tmp_path):
+    vault, repo, _ = _setup(tmp_path)
+    ctx = _compact(vault, repo, "a", _transcript(tmp_path / "a.jsonl", ["Veritabanına asla dokunma.", "iptal et"], []))
+    assert "Veritabanına asla dokunma." in _held(ctx) and "UNKNOWN: «iptal et» sözünün hangi sınır için" in ctx
+    ctx = _compact(vault, repo, "b", _transcript(tmp_path / "b.jsonl", ["Veritabanına asla dokunma.", "Veritabanındaki test tablosuna dokunabilirsin."], []))
+    assert "(sonradan kısmi ya da koşullu izin: «Veritabanındaki test tablosuna dokunabilirsin.»" in _held(ctx)
+
+
+def test_a_damaged_card_does_not_cost_the_session_its_context(tmp_path):
+    vault, repo, _ = _setup(tmp_path)
+    t = _transcript(tmp_path / "a.jsonl", ["Veritabanına asla dokunma."], [])
+    _compact(vault, repo, "a", t)
+    (path,) = [p for p in Path(tmp_path).rglob("*.sessions/*.json")]
+    broken = {"user_limits": [{"text": 5, "state": "active"}, 7], "unclear": ["iptal"], "marks": 3, "limits": 1, "user_events": "abc"}
+    path.write_text(json.dumps({**json.loads(path.read_text(encoding="utf-8")), **broken}), encoding="utf-8")
+    assert "Compact Öncesi Kart" in _after_compact(vault, repo, "a", t)
+    assert "Veritabanına asla dokunma." in _held(_compact(vault, repo, "a", t))
+
+
+def test_new_session_is_told_when_the_card_misses_later_messages(tmp_path):
+    vault, repo, _ = _setup(tmp_path)
+    _say(vault, repo, "a", "Girişi düzelt")
+    _stop(vault, repo, "a", _transcript(tmp_path / "a.jsonl", ["Girişi düzelt"], []))
+    assert "**Son istek:** Girişi düzelt" in _start(vault, repo, "b")
+    _say(vault, repo, "a", "Rengi mavi yap")
+    assert "güncel olmayabilir:** Girişi düzelt" in _start(vault, repo, "c")
