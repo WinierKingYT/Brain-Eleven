@@ -110,7 +110,7 @@ def _tags(row: Any) -> list[str]:
         data = json.loads(row["tags_json"] or "[]")
     except (TypeError, ValueError):
         return []
-    return [normalize_turkish(str(t)) for t in data if str(t).strip()] if isinstance(data, list) else []
+    return [normalize_turkish(str(t)) for t in data if str(t).strip() and not has_secret(str(t))] if isinstance(data, list) else []
 
 
 def _recent_session_sections(body: str, since: datetime) -> list[str]:
@@ -239,7 +239,7 @@ def dream_prepare(
             "title": _safe_meta(row["title"]),
             "sha256": row["sha256"],
             "updated_at": str(row["updated_at"] or ""),
-            "tags": [t for t in _tags(row) if not has_secret(t)],
+            "tags": _tags(row),
             "recent": row["rel_path"] in recent_paths,
             "own_project": bool(proj) and normalize_turkish(str(row["project"] or "")) == project_norm,
             "body": body,

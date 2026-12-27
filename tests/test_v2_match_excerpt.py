@@ -215,21 +215,23 @@ def test_hidden_heading_and_key_forms_leave_nothing_behind(tmp_path):
     assert scrub_text("Önce\npassword:\nCorrectHorseBattery\nSonra") == "Önce\nSonra"
     putty = "Önce\nPuTTY-User-Key-File-3: ssh-ed25519\nPrivate-Lines: 2\nQUJDREVGR0hJSktMTU5PUFFS\nU1RVVldYWVo=\nSonra"
     assert "QUJDREVG" not in scrub_text(putty) and "U1RV" not in scrub_text(putty) and scrub_text(putty).endswith("Sonra")
+    quoted = scrub_text("\n".join(f"> {line}" for line in putty.splitlines()))
+    assert "QUJDREVG" not in quoted and "U1RV" not in quoted and quoted.endswith("> Sonra")
     _, errors, _ = _extract_claude_blocks([{"type": "tool_result", "is_error": True, "content": "x " * 95 + SECRETS["bearer"]}])
     assert errors[0].endswith(SECRETS["bearer"][-6:])  # whole here, so the later check can see it
 
 
 def test_tags_and_links_with_a_secret_stay_out_of_the_packets(tmp_path, monkeypatch):
-    from brain_eleven.vault.compilations import compile_prepare
+    from brain_eleven.vault.compilations import compile_candidates, compile_prepare
 
     monkeypatch.setenv("BRAIN_ELEVEN_STATE_DIR", str(tmp_path / "state"))
     vault = tmp_path / "kasa"
     init_vault(vault)
-    key = "ghp_" + "aB3dE5fG7hJ9" * 3
+    key = "AKIA" + "ABCDEFGHIJKLMNOP"  # its detector is case-sensitive: a lowered copy would pass
     for i in range(3):
         path = vault / f"Bilgi/Kavramlar/k{i}.md"
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(f"---\ntype: lesson\ntitle: Kap {i}\ntags: [docker, {key}]\n---\n\nKap dersi {i}. [[{key}]] [[yok-{i}]]\n", encoding="utf-8")
+        path.write_text(f"---\ntype: learning\ntitle: Kap {i}\ntags: [docker, {key}]\n---\n\nKap dersi {i}. [[{key}]] [[yok-{i}]]\n", encoding="utf-8")
     sync_vault(vault)
-    for out in (compile_prepare(vault, tag="docker"), dream_prepare(vault, days=99999)):
-        assert "docker" in json.dumps(out) and key not in json.dumps(out)
+    for out in (compile_prepare(vault, tag="docker"), compile_candidates(vault, min_lessons=2), dream_prepare(vault, days=99999)):
+        assert "docker" in json.dumps(out) and key.casefold() not in json.dumps(out).casefold()

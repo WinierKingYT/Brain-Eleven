@@ -132,7 +132,7 @@ _KEY_BLOCK_MARK = re.compile(r"-----(BEGIN|END) (?:[A-Z0-9 ]+ )?PRIVATE KEY(?: B
 # A label alone on its line ("password:") hides its value on the next one. Only a value-like word counts, so
 # "password:" above "minimum_length: 12" stays.
 _VALUE_WORD = re.compile(r"\s*(?:(?=\S*\d)(?=\S*[^\W\d_])\S{8,}|[^\s:]{12,}\s*$)")
-_PUTTY_KEY = re.compile(r"\s*Private-Lines:\s*(\d+)")
+_PUTTY_KEY = re.compile(r"\bPrivate-Lines:\s*(\d{1,4})", re.IGNORECASE)  # anywhere: a quoted key has "> " before it
 _HEADING = re.compile(r"\s*(#{1,6})\s")
 
 
@@ -153,7 +153,7 @@ def scrub_lines(text: str) -> list[str | None]:
     for raw in lines:
         marks = _KEY_BLOCK_MARK.findall(raw)
         in_key = in_block or bool(marks) or putty_lines > 0
-        putty_lines = int(found[1]) if (found := _PUTTY_KEY.match(raw)) else max(0, putty_lines - 1)
+        putty_lines = int(found[1]) if (found := _PUTTY_KEY.search(raw)) else max(0, putty_lines - 1)
         if marks:
             in_block = marks[-1] == "BEGIN"  # one line can close a block and open the next
         out.append(None if in_key or found else _hidden_line(raw) if has_secret(raw) else raw)
