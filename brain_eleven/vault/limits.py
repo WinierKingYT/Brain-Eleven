@@ -62,7 +62,7 @@ _ENGLISH_RE = re.compile(r"\b(?:the|you|to|never|dont|do not|only|must|at most|c
 
 _SUFFIX = (
     r"(?:l[ae]r|n[iu]n|n[iu]|n[ae]|s[iu]n|s[iu]|y[iu]n|y[iu]|y[ae]|[iu]yor|[ae]c[ae]k|y?[ae]bil|[iu]r|[ae]r|r|t[ae]n?|d[ae]n?"
-    r"|[dt][iu]|m[ae]k|m[ae]|m[iu]|ki|l[iu]k|[iu]m|[iu]n|[iu]z|[iu]|[ae]|m|n|es|s|ed|ing)*"
+    r"|[dt][iu]|m[ae]k|m[ae]|m[iu]|ki|l[iu]k|[iu]m|[iu]n|[iu]z|[iu]|[ae]|m|n|es|s|ed|in[gk])*"  # g is compared as k
 )
 _SUFFIX_RE = re.compile(_SUFFIX)
 _SHORT_VERB_RE = re.compile(r"(?:m[ae](?:k|y[iu]n|n[ae])?|[ae]bil[iu]r\w*)?")  # after a two-letter stem: at, al, aç
@@ -74,7 +74,7 @@ _STOP = frozenset(
     " var yani ayrica daha kadar her zaman ama fakat ancak sey"
     " the to of you can may now it is are be do not dont never must only at most least please ok okay fine allowed permitted free feel"
     " cant cannot not go ahead and no longer yes sure any anymore again on in into with for from that this all every need have forbidden off limits required"
-    " necessary applies instead rather than just but which files's changed my mind".split()
+    " necessary applies about instead rather than just but which files's changed my mind".split()
 )
 _STOP_STEM_RE = re.compile(rf"(?:serbest|izin|izn|izinli|ver|yasa[kg]|kural|kisit|sinir|limit|kaldir|unut|rule|restriction|constraint|ban|lift|cancel|drop|remove|ignore|forget){_SUFFIX}")
 _GENERIC_RE = re.compile(rf"(?:dosya|klasor|dal|file|folder|director|branch|kod|code)(?:y|ies|{_SUFFIX})")

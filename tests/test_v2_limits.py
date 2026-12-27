@@ -68,6 +68,7 @@ CASES = [
     (["Adımlara dokunma.", "Adım 4'e dokunabilirsin."], {"Adımlara dokunma.": "partial"}, 0),
     (["3 dosyadan fazla değiştirme.", "5 dosyadan fazla değiştirme."], {"3 dosyadan fazla değiştirme.": "replaced", "5 dosyadan fazla değiştirme.": "active"}, 0),
     (["Do not touch step 3.", "You can touch step 4."], {"Do not touch step 3.": "active"}, 0),
+    (["Don't rename files.", "Forget the rule about renaming files."], {"Don't rename files.": "lifted"}, 0),
 ]
 
 
