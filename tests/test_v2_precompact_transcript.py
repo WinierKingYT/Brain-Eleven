@@ -97,7 +97,7 @@ def test_b17_explicit_prompt_wins_and_bad_transcript_is_ignored(tmp_path):
 
     (tmp_path / "bad.jsonl").write_bytes(b"\xff\xfe not json\n{\"type\": 1}\n")
     out = dispatch_hook(vault, "claude", "PreCompact", {"session_id": "s3", "cwd": str(proj), "transcript_path": str(tmp_path / "bad.jsonl")})
-    assert "PreCompact" in out["systemMessage"]
+    assert "PreCompact" in out["stdout"]
 
 
 def test_b17_long_transcript_reads_only_the_tail(tmp_path):

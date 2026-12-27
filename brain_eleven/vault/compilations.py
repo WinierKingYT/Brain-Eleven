@@ -10,7 +10,7 @@ from pathlib import Path
 import re
 from typing import Any
 
-from brain_eleven.runtime.secret_check import contains_secret
+from brain_eleven.runtime.capture_safety import has_secret, scrub_text
 from brain_eleven.runtime.token_estimate import ConservativeTokenEstimator
 
 from .frontmatter import FrontmatterEditError, extract_links, extract_title, parse_note
@@ -21,6 +21,7 @@ from .index import (
     _norm_rel_fold,
     _resolve_link,
     _row_in_scope,
+    _safe_meta,
     index_db_path,
     row_is_untrusted,
     sync_vault,
@@ -59,6 +60,12 @@ def _parse_str_list(raw_json: Any) -> list[str]:
         except json.JSONDecodeError:
             pass
     return []
+
+
+def _clean_tags(vault_root: Path, raw: list[str], tag_dict: Any) -> list[str]:
+    """Canonical tags to print, checked before and after: lowering hides a key, the dictionary could bring one."""
+    tags = canonicalize_tags(vault_root, [t for t in raw if not has_secret(t)], dict_data=tag_dict)
+    return [t for t in tags if not has_secret(t)]
 
 
 def _is_uncompiled_lesson(row: Any) -> bool:
@@ -194,13 +201,13 @@ def compile_candidates(
     scoped_rows = [
         r for r in all_rows if _row_in_scope(r, project_norm=project_norm, all_projects=all_projects)
     ]
-    uncompiled = [r for r in scoped_rows if _is_uncompiled_lesson(r)]
+    uncompiled = [r for r in scoped_rows if _is_uncompiled_lesson(r) and not has_secret(r["rel_path"])]
     comp_map = _find_existing_compilation_map(scoped_rows, vault_root=vault_root, tag_dict=tag_dict)
 
     by_tag: dict[str, list[Any]] = {}
     for row in uncompiled:
         raw_tags = _parse_str_list(row["tags_json"])
-        for ctag in canonicalize_tags(vault_root, raw_tags, dict_data=tag_dict):
+        for ctag in _clean_tags(vault_root, raw_tags, tag_dict):
             by_tag.setdefault(ctag, []).append(row)
 
     candidates: list[dict[str, Any]] = []
@@ -299,7 +306,7 @@ def compile_prepare(
     scoped_rows = [
         r for r in all_rows if _row_in_scope(r, project_norm=project_norm, all_projects=all_projects)
     ]
-    uncompiled = [r for r in scoped_rows if _is_uncompiled_lesson(r)]
+    uncompiled = [r for r in scoped_rows if _is_uncompiled_lesson(r) and not has_secret(r["rel_path"])]
     comp_map = _find_existing_compilation_map(scoped_rows, vault_root=vault_root, tag_dict=tag_dict)
 
     selected: list[Any] = []
@@ -327,12 +334,12 @@ def compile_prepare(
     for row in selected:
         item = {
             "rel_path": row["rel_path"],
-            "title": str(row["title"] or ""),
+            "title": _safe_meta(row["title"]),
             "sha256": row["sha256"],
             "updated_at": str(row["updated_at"] or ""),
-            "tags": canonicalize_tags(vault_root, _parse_str_list(row["tags_json"]), dict_data=tag_dict),
-            "links": _parse_str_list(row["links_json"]),
-            "body": str(row["body"] or "").strip(),
+            "tags": _clean_tags(vault_root, _parse_str_list(row["tags_json"]), tag_dict),
+            "links": [link for link in _parse_str_list(row["links_json"]) if not has_secret(link)],
+            "body": scrub_text(row["body"]),
         }
         tok = est.estimate(f"{item['title']}\n{item['rel_path']}\n{item['body']}").count + 16
         if not capped and (used_tokens + tok <= token_cap):
@@ -343,7 +350,7 @@ def compile_prepare(
             omitted.append(
                 {
                     "rel_path": row["rel_path"],
-                    "title": str(row["title"] or ""),
+                    "title": _safe_meta(row["title"]),
                     "sha256": row["sha256"],
                     "updated_at": str(row["updated_at"] or ""),
                 }
@@ -401,7 +408,7 @@ def compile_apply(
         raise FileNotFoundError(f"Derleme dosyası bulunamadı: {file_path}")
 
     raw_text = candidate_path.read_text(encoding="utf-8-sig")
-    if contains_secret(raw_text):
+    if has_secret(raw_text):
         raise ValueError("Derleme içeriğinde olası gizli bilgi/anahtar tespit edildi; reddedildi.")
 
     fm_parsed, body_raw = parse_note(raw_text)

@@ -41,9 +41,10 @@ brain_eleven/vault/          (Pure stdlib core)
 | Event | Budget / Behavior |
 |---|---|
 | `SessionStart` | `<= 9500` chars (`Companion/` + enrolled project brief + top model cards + open tasks + recent receipts) |
-| `UserPromptSubmit` | `<= 3500` chars per turn; `note_terms` inverted index search with session-level dedup (`sessions/<hash>.json`) |
+| `UserPromptSubmit` | `<= 3500` chars per turn; `note_terms` inverted index search with session-level dedup by note piece: `given.py` keeps the numbers of the whole sentences/items printed per note SHA (`sessions/<hash>.json`), so an unseen section of the same note can still come |
 | `SubagentStart` | `<= 2500` chars |
-| `PreCompact` | Writes fallback card JSON outside the vault (`state_dir/fallback-cards/<digest>.json`) + reminds agent to write handoff/receipt |
+| `PreCompact` | Writes the session's own card and the shared fallback card outside the vault (`state_dir/fallback-cards/`). Claude: plain stdout joins the summarizer's instructions. Codex: `systemMessage`, shown to the user only. Antigravity has no such event |
+| `SessionStart` (`compact`) | Gives back only this client + session's own card: the user's limits, last request, count of later messages and what was cut. No card: says `UNKNOWN`, never another session's card |
 | `Stop` / `SessionEnd` | Single-shot reminder when session touched repo without a `receipt` |
 | `PostToolUse` / `UserPromptExpansion` | `<= 800` chars (Skill note) |
 

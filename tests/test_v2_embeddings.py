@@ -547,3 +547,79 @@ def test_live_ollama_roundtrip(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
     assert any(h["rel_path"] == note["path"] for h in ctx["hits"])
     assert "Live-Ollama" in (hook_res.get("hookSpecificOutput") or {}).get("additionalContext", "")
     assert total_s <= 2.0, f"cold SessionStart + first prompt took {total_s:.3f}s"
+
+
+def _keyword_vectors(texts, model, dims, timeout):
+    """A text about the pump, or the question on it, points one way; every other text the other way."""
+    return [[1.0, 0.0] if "pompa" in t.lower() or "zzsoru" in t else [0.0, 1.0] for t in texts]
+
+
+FILL = "Bahçedeki çitlerin boyası her bahar yenilenir ve kapı menteşesi yağlanır. " * 8
+
+
+def _pump_vault(tmp_path, monkeypatch, body):
+    vault = _setup_vault(tmp_path, monkeypatch)
+    path = vault / "Bilgi/Kararlar/ev.md"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"---\ntype: decision\ntitle: Ev\n---\n\n{body}\n", encoding="utf-8")
+    set_embed_fn_override(_keyword_vectors)
+    enable_embeddings(vault, model="fake", dims=2)
+    sync_embeddings(vault)
+    return vault, path
+
+
+PUMP = f"## Çit\n\n{FILL}\n\n## Kuyu\n\nPompa sigortası kilerde duruyor.\n\n## Çatı\n\n{FILL.replace('çit', 'oluk')}"
+
+
+def test_vector_only_hit_shows_the_section_its_chunk_came_from(tmp_path, monkeypatch):
+    vault, path = _pump_vault(tmp_path, monkeypatch, PUMP)
+    outputs = [
+        dispatch_hook(vault, "claude", "UserPromptSubmit", {"session_id": "s", "cwd": str(tmp_path), "prompt": "zzsoru qqqkelime wwwkelime"})["hookSpecificOutput"]["additionalContext"],
+        build_query_context(vault, "zzsoru qqqkelime", all_projects=True)["text"],
+        build_context_pack(vault, "zzsoru qqqkelime", all_projects=True)["markdown"],
+    ]
+    for text in outputs:
+        assert "Pompa sigortası kilerde" in text
+    assert "vector_part" not in json.dumps(build_query_context(vault, "zzsoru qqqkelime", all_projects=True)["hits"])
+    # The words still choose the place when they find the note.
+    assert "vector_part" not in search_notes(vault, "zzsoru menteşesi", all_projects=True)[0]
+
+
+def test_vector_of_an_older_text_is_no_hit_but_words_still_find_the_note(tmp_path, monkeypatch):
+    vault, path = _pump_vault(tmp_path, monkeypatch, PUMP)
+    assert search_notes(vault, "zzsoru", all_projects=True)
+    path.write_text(path.read_text(encoding="utf-8").replace("Pompa sigortası kilerde", "Kombi vanası holde"), encoding="utf-8")
+    assert search_notes(vault, "zzsoru", all_projects=True) == []  # auto_sync reads the new text, the old vector stays
+    assert search_notes(vault, "kombi vanası", all_projects=True)[0]["rel_path"] == "Bilgi/Kararlar/ev.md"
+    sync_embeddings(vault)
+    assert search_notes(vault, "zzsoru", all_projects=True) == []
+
+
+def test_equal_chunks_give_the_first_one_every_time(tmp_path, monkeypatch):
+    body = PUMP.replace("## Çatı", "## Depo\n\nPompa yedeği depoda.\n\n## Çatı").replace("Pompa yedeği depoda.", "Pompa yedeği depoda. " + FILL)
+    vault, _ = _pump_vault(tmp_path, monkeypatch, body)
+    parts = {search_notes(vault, "zzsoru", all_projects=True)[0]["vector_part"] for _ in range(5)}
+    assert len(parts) == 1 and "Pompa sigortası kilerde" in parts.pop()
+
+
+def test_chunk_section_never_guesses_a_place_or_a_heading():
+    from brain_eleven.vault.index import chunk_section
+
+    count = len(chunk_note_for_embedding("Ev", PUMP))
+    found = [chunk_section("Ev", PUMP, n, count) for n in range(count)]
+    assert any(p.startswith("…") or p.startswith("## ") for p in found) and all(found)
+    assert chunk_section("Ev", PUMP, 0, count + 1) == ""  # a chunk is missing
+    assert chunk_section("Ev", PUMP, count, count) == ""
+    # The same text twice: nobody knows which of the two it was.
+    twin = f"Giriş.\n\n{FILL.strip()}\n\n## A\n\n{FILL.strip()}"
+    chunks = chunk_note_for_embedding("Ev", twin)
+    assert [chunk_section("Ev", twin, n, len(chunks)) for n, c in enumerate(chunks) if c == FILL.strip()] in ([""], ["", ""])
+    # A removed line may have been the nearer heading; a comment in a code block is no heading.
+    hidden = f"Giriş.\n\n## Çit\n\n{FILL}\n\n## parola=hunter2Xy9!\n\nPompa {FILL}"
+    code = f"Giriş.\n\n## Çit\n\n{FILL}\n\n```\n# yorum\nx\n```\n\nPompa {FILL}"
+    for body, bad in ((hidden, "## Çit"), (code, "# yorum")):
+        chunks = chunk_note_for_embedding("Ev", body)
+        last = chunk_section("Ev", body, len(chunks) - 1, len(chunks))
+        assert "Pompa" in last and "hunter2" not in last and not last.startswith(bad)
+    near = f"Giriş.\n\n## Çit\n\n{FILL}\n\n## parola=hunter2Xy9!\n\nPompa kilerde."
+    assert "\n## [redacted]\n\nPompa kilerde." in chunk_section("Ev", near, 1, 2)

@@ -19,7 +19,7 @@ from typing import Any
 import unicodedata
 
 from brain_eleven.projects.registry import ProjectRegistry
-from brain_eleven.runtime.capture_safety import contains_any_secret
+from brain_eleven.runtime.capture_safety import contains_any_secret, scrub_text
 from brain_eleven.runtime.secret_check import contains_secret
 
 from .frontmatter import SOZ_DECISION, SOZ_LABELS, UNTRUSTED_LABEL, is_private, is_untrusted, label_untrusted, note_readings, note_soz, parse_note, read_note_text, relation_links, resolve_trace_id, soz_section_line, validate_description, validate_soz
@@ -680,7 +680,7 @@ def vault_recap(
                 continue
             summary_lines = [
                 ln.strip()
-                for ln in body.splitlines()
+                for ln in scrub_text(body).splitlines()
                 if ln.strip() and not ln.startswith("#") and not ln.startswith("**Sıradaki") and not ln.startswith("**Kaynak")
             ]
             collected.append(
@@ -693,7 +693,7 @@ def vault_recap(
                         "summary": label_untrusted(
                             summary_lines[0] if summary_lines else path.stem, f"Sonuçlar/{path.name}", fm
                         ),
-                        "next": str(fm.get("next") or ""),
+                        "next": scrub_text(str(fm.get("next") or "")),
                     },
                 )
             )

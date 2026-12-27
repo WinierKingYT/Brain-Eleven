@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from array import array
+from collections import Counter
 from contextlib import closing
 from datetime import datetime, timezone
 import json
@@ -18,8 +19,7 @@ from typing import Any, Callable
 import unicodedata
 import urllib.parse
 
-from brain_eleven.runtime.capture_safety import contains_any_secret
-from brain_eleven.runtime.secret_check import contains_secret
+from brain_eleven.runtime.capture_safety import has_secret, scrub_lines
 from brain_eleven.runtime.path_safety import replace_with_retry
 
 from .frontmatter import extract_title, is_private, parse_note
@@ -49,8 +49,6 @@ DEFAULT_SYNC_BATCH_SIZE = 4
 EMBED_CONFIG_FILENAME = "embedding.json"
 
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "::1", "localhost"})
-_PEM_BEGIN = re.compile(r"-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----")
-_PEM_END = re.compile(r"-----END (?:[A-Z0-9 ]+ )?PRIVATE KEY-----")
 _SENTINEL = object()
 
 EmbedFn = Callable[[list[str], str, int | None, float], list[list[float]]]
@@ -292,25 +290,7 @@ def call_ollama_embed(
 
 
 def _scrub_body_keep_paragraphs(text: str) -> str:
-    """Strip PEM private keys and secret lines while preserving blank paragraph separators."""
-    safe_lines: list[str] = []
-    in_pem = False
-    for raw in (text or "").splitlines():
-        if _PEM_BEGIN.search(raw):
-            in_pem = True
-            continue
-        if in_pem:
-            if _PEM_END.search(raw):
-                in_pem = False
-            continue
-        stripped = raw.rstrip()
-        if not stripped.strip():
-            safe_lines.append("")
-            continue
-        if contains_secret(stripped) or contains_any_secret(stripped):
-            continue
-        safe_lines.append(stripped.strip())
-    return "\n".join(safe_lines)
+    return "\n".join(line.strip() for line in scrub_lines(text) if line is not None)
 
 
 def _trim_chunk(text: str, max_chars: int = EMBED_MAX_CHUNK_CHARS) -> str:
@@ -342,7 +322,7 @@ def _split_long_paragraph(para: str, max_chars: int = EMBED_MAX_CHUNK_CHARS) -> 
 
 def chunk_note_for_embedding(title: str, body: str) -> list[str]:
     """Return 1 title+first-paragraph chunk plus up to 3 body chunks (<= 800 chars each)."""
-    safe_title = "" if (contains_secret(title) or contains_any_secret(title)) else (title or "").strip()
+    safe_title = "" if has_secret(title or "") else (title or "").strip()
     scrubbed = _scrub_body_keep_paragraphs(body)
     raw_paras = [p.strip() for p in re.split(r"\n\s*\n+", scrubbed) if p.strip()]
     # Skip duplicating leading `# Title` paragraph if it only repeats safe_title
@@ -979,8 +959,13 @@ def vector_search_allowed(
     timeout: float,
     min_sim: float,
     top_k: int = VECTOR_TOP_K,
+    chunks_out: dict[str, tuple[int, int]] | None = None,
 ) -> tuple[list[tuple[str, float]], dict[str, Any]]:
-    """Score *allowed_paths* by max chunk cosine similarity against *query*; fail open."""
+    """Score *allowed_paths* by max chunk cosine similarity against *query*; fail open.
+
+    A vector made from an older text of its note is left out. *chunks_out* gets each note's best chunk number (the first
+    of equal ones) and how many chunks it has.
+    """
     global _LAST_QUERY
     _LAST_QUERY = None
     if not cfg.get("enabled"):
@@ -1000,7 +985,7 @@ def vector_search_allowed(
     from .index import _SQL_CHUNK
 
     rows: list[sqlite3.Row] = []
-    dims_clause = " AND dims = ?" if isinstance(dims, int) and dims > 0 else ""
+    dims_clause = " AND v.dims = ?" if isinstance(dims, int) and dims > 0 else ""
     for start in range(0, len(allowed_paths), _SQL_CHUNK):
         batch = allowed_paths[start : start + _SQL_CHUNK]
         placeholders = ",".join("?" for _ in batch)
@@ -1009,7 +994,8 @@ def vector_search_allowed(
             params.append(dims)
         rows.extend(
             conn.execute(
-                f"SELECT rel_path, dims, norm, vec FROM vectors WHERE rel_path IN ({placeholders}) AND model = ?{dims_clause}",
+                f"SELECT v.rel_path, v.chunk, v.dims, v.norm, v.vec FROM vectors v JOIN notes n ON n.rel_path = v.rel_path AND n.sha256 = v.sha256"
+                f" WHERE v.rel_path IN ({placeholders}) AND v.model = ?{dims_clause} ORDER BY v.rel_path, v.chunk",
                 params,
             ).fetchall()
         )
@@ -1038,6 +1024,7 @@ def vector_search_allowed(
     q_unit = array("f", (x / q_norm for x in q_arr))
 
     best_sim: dict[str, float] = {}
+    best_chunk: dict[str, int] = {}
     for row in rows:
         if int(row["dims"]) != q_dims:
             continue
@@ -1051,6 +1038,10 @@ def vector_search_allowed(
         prev = best_sim.get(rp)
         if prev is None or sim > prev:
             best_sim[rp] = sim
+            best_chunk[rp] = int(row["chunk"])
+    if chunks_out is not None:
+        counts = Counter(row["rel_path"] for row in rows)
+        chunks_out.update({rp: (chunk, counts[rp]) for rp, chunk in best_chunk.items()})
 
     ranked = [(rp, round(sim, 6)) for rp, sim in best_sim.items() if sim >= min_sim]
     ranked.sort(key=lambda item: (-item[1], item[0]))

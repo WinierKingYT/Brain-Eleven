@@ -337,6 +337,33 @@ def is_correction(text: str, *, is_subagent: bool = False) -> bool:
         return False
 
 
+# "sadece X", "en fazla 3", "X olmadan": limits of the task at hand, which are no correction.
+_LIMIT_RE = re.compile(
+    r"\b(?:sadece|yalniz|yalnizca|en (?:fazla|cok|az)|sakin|asla|zorunlu|yasak|haric|disinda|olmadan|[a-z]+m[ae]d[ae]n (?:once|sonra)"
+    r"|only|never|must|do not|dont|without|at most|at least)\b"
+)
+
+
+MAX_SCAN_CHARS = 12_000  # (tahmin) of one message; every Stop runs this over the last messages
+_FENCED_RE = re.compile(r"^(`{3,}|~{3,}).*?^\1", re.DOTALL | re.MULTILINE)
+_LOG_LINE_RE = re.compile(r"\s*\[?(?:\d{4}-\d\d-\d\d[T ]\d|\d\d:\d\d:\d\d|(?:INFO|WARN(?:ING)?|ERROR|DEBUG|TRACE)\s*[]:|])")
+
+
+def constraint_sentences(text: str) -> list[str]:
+    """The sentences of a request that forbid or limit something, found by wording: some are missed, some are not limits."""
+    text = _FENCED_RE.sub("\n", re.sub(r"^\s*/[\w:-]+\s+", "", text))  # "/name" before a request is no part of it
+    if len(text) > MAX_SCAN_CHARS:  # a pasted log or file: the request itself is at the start or the end
+        text = f"{text[:MAX_SCAN_CHARS // 2]}\n{text[-MAX_SCAN_CHARS // 2:]}"
+    out: list[str] = []
+    for part in re.split(r"\n+|(?<=[.!?;])\s+", text):
+        if _LOG_LINE_RE.match(part):
+            continue
+        line = " ".join(_BULLET_RE.sub("", part.strip()).split())
+        if 2 <= len(line.split()) and (is_correction(line) or (len(line) <= MAX_CHARS and _LIMIT_RE.search(_normalize(line)))):
+            out.append(line)
+    return out
+
+
 def rule_hash(line: str) -> str:
     return hashlib.sha256(normalize_turkish(line.strip()).encode("utf-8")).hexdigest()[:12]
 

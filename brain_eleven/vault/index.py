@@ -17,13 +17,12 @@ import re
 import sqlite3
 import stat
 import time
-from typing import Any
+from typing import Any, Collection
 import unicodedata
 
 from brain_eleven.infrastructure.locking import file_lock
-from brain_eleven.runtime.capture_safety import contains_any_secret
+from brain_eleven.runtime.capture_safety import has_secret, scrub_lines
 from brain_eleven.runtime.path_safety import replace_with_retry
-from brain_eleven.runtime.secret_check import contains_secret
 
 from .frontmatter import (
     SOZ_DECISION,
@@ -54,8 +53,6 @@ SIMILAR_COMBINED_THRESHOLD = 0.60
 SIMILAR_MIN_SHARED_TOKENS = 2
 _SKIP_DIR_PREFIX = "."
 _SQL_CHUNK = 500
-_PEM_BEGIN = re.compile(r"-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----")
-_PEM_END = re.compile(r"-----END (?:[A-Z0-9 ]+ )?PRIVATE KEY-----")
 
 
 def index_db_path(vault: str | Path) -> Path:
@@ -235,30 +232,15 @@ def _infer_project(rel_path: str, frontmatter: dict[str, Any]) -> str:
 
 
 def _scrub_secret_lines(text: str, *, mark_gaps: bool = False) -> list[str]:
-    """Return safe non-empty lines, stripping PEM private-key blocks and secret lines. *mark_gaps* leaves ``""`` for a dropped line."""
-    safe_lines: list[str] = []
-    in_pem = False
-    for raw in (text or "").splitlines():
-        if _PEM_BEGIN.search(raw):
-            in_pem = True
-            continue
-        if in_pem:
-            if _PEM_END.search(raw):
-                in_pem = False
-            continue
-        stripped = raw.strip()
-        if not stripped or contains_secret(stripped):
-            if mark_gaps:
-                safe_lines.append("")
-            continue
-        safe_lines.append(stripped)
-    return safe_lines
+    """Return safe non-empty lines, stripping private-key blocks and secret lines. *mark_gaps* leaves ``""`` for an empty or dropped line."""
+    lines = [(line or "").strip() for line in scrub_lines(text)]
+    return lines if mark_gaps else [line for line in lines if line]
 
 
 def _safe_meta(value: str) -> str:
     if not value:
         return ""
-    return "[redacted]" if (contains_secret(value) or contains_any_secret(value)) else value
+    return "[redacted]" if has_secret(value) else value
 
 
 def _build_note_record(rel_path: str, mtime_ns: int, size: int, raw_bytes: bytes) -> tuple[tuple[Any, ...], list[tuple[str, str, str, int]]]:
@@ -1748,6 +1730,7 @@ def search_notes(
     kw_limit = max(limit, VECTOR_TOP_K) if vec_enabled else limit
     kw_results: list[tuple[float, sqlite3.Row, str, str]] = []
     vec_ranked: list[tuple[str, float]] = []
+    vec_only: dict[str, tuple[int, int]] = {}  # notes the words did not find -> their best vector's chunk
     vec_meta: dict[str, Any] = {
         "vector": "off",
         "vector_reason": embed_cfg.get("config_error")
@@ -1904,6 +1887,7 @@ def search_notes(
 
             eff_timeout = vector_timeout if vector_timeout is not None else EMBED_CONTEXT_TIMEOUT_S
             eff_min_sim = vector_min_sim if vector_min_sim is not None else CONTEXT_VECTOR_MIN_SIM
+            best_chunks: dict[str, tuple[int, int]] = {}
             vec_ranked, vec_meta = vector_search_allowed(
                 conn,
                 list(allowed_meta.keys()),
@@ -1911,6 +1895,7 @@ def search_notes(
                 cfg=embed_cfg,
                 timeout=eff_timeout,
                 min_sim=eff_min_sim,
+                chunks_out=best_chunks,
             )
             if vec_meta.get("vector_reason") == "timeout":
                 load_model_in_background(vault_root)
@@ -1932,6 +1917,7 @@ def search_notes(
                         body_map[b_row["rel_path"]] = (b_row["body"], b_row["norm_title"], b_row["norm_body"])
 
                 kw_by_path = {row["rel_path"]: (row, note_project, sc) for sc, row, note_project, _ in kw_results}
+                vec_only = {rp: chunk for rp, chunk in best_chunks.items() if rp not in kw_by_path}
                 fused_items: list[tuple[float, float, sqlite3.Row, str, str]] = []
                 for rp, rrf_score in fused_raw:
                     kw_entry = kw_by_path.get(rp)
@@ -1958,12 +1944,13 @@ def search_notes(
     for score, row, note_project, body_text in kw_results[:limit]:
         untrusted = row_is_untrusted(row)
         soz = "" if untrusted else _row_soz(row["frontmatter_json"])
+        part = chunk_section(row["title"], body_text, *vec_only[row["rel_path"]]) if row["rel_path"] in vec_only else ""
         results.append(
             {
                 "rel_path": row["rel_path"],
                 "title": _shown_title(row),
                 "score": round(score, 3),
-                "snippet": _make_snippet(body_text, snippet_tokens),
+                "snippet": _make_snippet(part or body_text, snippet_tokens),
                 "project": _safe_meta(note_project),
                 "note_type": row["note_type"],
                 "topic": _safe_meta(row["topic"]),
@@ -1971,6 +1958,7 @@ def search_notes(
                 "sha256": row["sha256"],
                 "updated_at": row["updated_at"],
                 "body": body_text,
+                **({"vector_part": part} if part else {}),
                 **({"soz": soz} if soz else {}),
                 **({"trust": UNTRUSTED_LABEL} if untrusted else {}),
                 **({"dropped": _drop_reason(row, replaced)} if only_dropped else {}),
@@ -2028,15 +2016,68 @@ def _excerpt_match(query_tok: str, doc_tok: str) -> float:
     return token_matches(query_tok, doc_tok) or (0.4 if len(query_tok) >= 5 and query_tok[:5] == doc_tok[:5] else 0.0)
 
 
-def build_match_excerpt(body: str, query_tokens: list[str], *, max_chars: int = 700) -> str:
-    """Return a secret-scrubbed excerpt: sentences with the note's rarest query words, their neighbours and headings."""
+def chunk_section(title: str, body: str, chunk: int, count: int) -> str:
+    """The secret-scrubbed note text behind one stored vector, under its own heading.
+
+    "" when the place is not certain: another number of chunks than *count* vectors, or text found nowhere or twice.
+    """
+    from .embeddings import chunk_note_for_embedding
+
+    chunks = chunk_note_for_embedding(title, body)
+    if len(chunks) != count or not 0 <= chunk < count:
+        return ""
+    text = chunks[chunk].removeprefix((title or "").strip()) if chunk == 0 else chunks[chunk]
+    want = [line.strip() for line in text.split("\n") if line.strip()]
+    kept = scrub_lines(body)
+    lines = [(line or "").strip() for line in kept]
+    filled = [i for i, line in enumerate(lines) if line]
+
+    def _at(pos: int) -> bool:
+        """The chunker can cut inside the first and the last line."""
+        found = [lines[i] for i in filled[pos : pos + len(want)]]
+        if len(want) == 1:
+            return want[0] in found[0]
+        return found[1:-1] == want[1:-1] and found[0].endswith(want[0]) and found[-1].startswith(want[-1])
+
+    spots = [pos for pos in range(len(filled) - len(want) + 1) if _at(pos)] if want else []
+    if len(spots) != 1:
+        return ""
+    first, last = filled[spots[0]], filled[spots[0] + len(want) - 1]
+    # A removed line stays visible as a gap, so its neighbours do not read as one text.
+    part = [
+        "…" if line is None else line.strip()
+        for n, line in enumerate(kept[first : last + 1], first)
+        if line is not None or kept[n - 1] is not None
+    ]
+    part[0] = want[0] if lines[first].startswith(want[0]) else f"…{want[0]}"
+    if len(want) > 1:
+        part[-1] = want[-1]
+    if last != filled[-1] or not lines[last].endswith(want[-1]):
+        part.append("…")
+    headings = [(n, line) for n, line in _excerpt_pieces(lines, len(body)) if n < first and re.match(r"#{1,6}\s", line)]
+    # A line removed in between may have been a nearer heading.
+    if headings and None not in kept[headings[-1][0] : first] and not re.match(r"#{1,6}\s", part[0]):
+        part.insert(0, headings[-1][1])
+    return "\n".join(part)
+
+
+def build_match_excerpt(
+    body: str, query_tokens: list[str], *, max_chars: int = 700, part: str = "", seen: Collection[str] = ()
+) -> str:
+    """Return a secret-scrubbed excerpt: sentences with the note's rarest query words, their neighbours and headings.
+
+    *part* is the section a vector found in a note the words did not find; a note too long to give whole is cut to it.
+    *seen* pieces were given before: they are left out, and the excerpt is "" when the best piece is one of them.
+    """
     marked = _scrub_secret_lines(body, mark_gaps=True)
     lines = [line for line in marked if line]
     if not lines or max_chars <= 0:
         return ""
     full = "\n".join(lines)
-    if len(full) <= max_chars:
+    if len(full) <= max_chars and not seen:
         return full
+    if part and len(full) > max_chars:
+        return build_match_excerpt(part, query_tokens, max_chars=max_chars, seen=seen)
 
     pieces = _excerpt_pieces(marked, max_chars)
     headings: list[int | None] = []
@@ -2053,6 +2094,13 @@ def build_match_excerpt(body: str, query_tokens: list[str], *, max_chars: int = 
     # A sentence under a heading that names the subject seldom repeats it.
     scores = [score + (0.5 * scores[h] if h is not None else 0.0) for score, h in zip(scores, headings)]
     ranked = sorted((i for i, score in enumerate(scores) if score > 0 and headings[i] != i), key=lambda i: (-scores[i], i))
+
+    old = {i for i, (_, text) in enumerate(pieces) if headings[i] != i and " ".join(text.split()) in seen} if seen else set()
+    if old:
+        plain = ranked or [i for i in range(len(pieces)) if headings[i] != i]
+        if plain[0] in old:
+            return ""
+        ranked = [i for i in plain if i not in old]
 
     if not ranked:
         excerpt = "\n".join(lines[:8])
@@ -2095,14 +2143,14 @@ def build_match_excerpt(body: str, query_tokens: list[str], *, max_chars: int = 
         if best in chosen:
             continue
         heading = {headings[best]} - {None}
-        near = {i for i in (best - 1, best, best + 1) if 0 <= i < len(pieces) and headings[i] == headings[best]}
+        near = {i for i in (best - 1, best, best + 1) if 0 <= i < len(pieces) and headings[i] == headings[best]} - old
         _add(heading | near) or _add(heading | {best}) or _add({best})
 
     # Free room goes to the rest of the best sentence's section, nearest first.
     section = [i for i in range(len(pieces)) if headings[i] == headings[top]]
     for side in (range(top + 1, section[-1] + 1), range(top - 1, section[0] - 1, -1)):
         for i in side:
-            if i not in chosen and not _add({i}):
+            if i not in chosen and i not in old and not _add({i}):
                 break
     return _render(chosen)
 
@@ -2194,7 +2242,7 @@ def get_note_links(vault: str | Path, note_path: str | Path) -> dict[str, Any]:
 
     outgoing = [
         {
-            "target_raw": r["target_raw"],
+            "target_raw": _safe_meta(r["target_raw"]),
             "target_rel": r["target_rel"],
             "kind": r["kind"],
             "status": r["status"],
@@ -2206,7 +2254,7 @@ def get_note_links(vault: str | Path, note_path: str | Path) -> dict[str, Any]:
     backlinks = [
         {
             "src_rel": r["src_rel"],
-            "target_raw": r["target_raw"],
+            "target_raw": _safe_meta(r["target_raw"]),
             "kind": r["kind"],
             "relation": r["relation"] or "",
             "title": _shown_title(r) if r["rel_path"] else "",
@@ -2301,11 +2349,11 @@ def build_query_context(
     used_chars = 0
     selected: list[dict[str, Any]] = []
 
-    def _append_block(header: str, body_text: str, hit_meta: dict[str, Any], *, max_excerpt: int = 700) -> bool:
+    def _append_block(header: str, body_text: str, hit_meta: dict[str, Any], *, max_excerpt: int = 700, part: str = "") -> bool:
         nonlocal used_chars
-        if contains_secret(header):
+        if has_secret(header):
             return True
-        excerpt = build_match_excerpt(body_text, q_tokens, max_chars=max_excerpt)
+        excerpt = build_match_excerpt(body_text, q_tokens, max_chars=max_excerpt, part=part)
         if hit_meta.get("trust"):
             excerpt = escape_headings(excerpt)
         block = f"{header}\n{excerpt}" if excerpt else header
@@ -2341,7 +2389,7 @@ def build_query_context(
     for hit in hits:
         link_target = re.sub(r"\.md$", "", hit["rel_path"], flags=re.IGNORECASE)
         header = f"### [[{link_target}]] ({hit['title']}){soz_suffix(hit.get('soz', ''))}{origin_suffix(hit.get('project', ''), project)}"
-        hit_meta = {k: v for k, v in hit.items() if k != "body"}
+        hit_meta = {k: v for k, v in hit.items() if k not in ("body", "vector_part")}
         older = older_by_hit.get(hit["rel_path"]) or []
         if older:
             # B9: the replaced note is hidden from search; point to it so the agent can open the history.
@@ -2349,7 +2397,7 @@ def build_query_context(
                 old_target = re.sub(r"\.md$", "", o["rel_path"], flags=re.IGNORECASE)
                 header += f"\n← eskisi: [[{old_target}]] ({o['title']})"
             hit_meta["replaces"] = [o["rel_path"] for o in older]
-        cont = _append_block(header, hit["body"], hit_meta, max_excerpt=700)
+        cont = _append_block(header, hit["body"], hit_meta, max_excerpt=700, part=hit.get("vector_part", ""))
         if hit_meta in selected:
             primary_selected.append(hit_meta)
         if not cont:

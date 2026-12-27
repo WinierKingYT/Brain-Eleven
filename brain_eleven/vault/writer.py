@@ -23,9 +23,8 @@ from typing import Any, Callable, Iterator
 import unicodedata
 import uuid
 
-from brain_eleven.runtime.capture_safety import contains_any_secret
+from brain_eleven.runtime.capture_safety import has_secret
 from brain_eleven.runtime.path_safety import is_reparse_or_symlink, replace_with_retry
-from brain_eleven.runtime.secret_check import contains_secret
 
 from .frontmatter import SOZ_DECISION, UNTRUSTED_LABEL, FrontmatterEditError, decode_note_bytes, extract_title, is_untrusted, label_untrusted, note_soz, parse_note, render_note, split_note, update_frontmatter, validate_description, validate_soz, validate_trace_id
 from .index import _is_similarity_eligible, _norm_rel_fold, find_similar_notes, protected_decisions, update_note_in_index
@@ -77,10 +76,6 @@ def sha256_bytes(data: bytes) -> str:
 
 def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
-
-
-def has_secret(text: str) -> bool:
-    return contains_secret(text) or contains_any_secret(text)
 
 
 def validate_note_content_safe(text: str) -> None:

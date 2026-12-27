@@ -62,7 +62,7 @@ def test_precompact_card_stays_with_its_repo(tmp_path):
     init_vault(vault)
     repo_a, repo_b = _repo(tmp_path, "depo-a"), _repo(tmp_path, "depo-b")
     out = handle_pre_compact(vault, {"cwd": str(repo_a), "last_prompt": "giriş ekranındaki hatayı düzelt"})
-    assert "Projeler/depo-a/Last-Session.md" in out["systemMessage"]
+    assert "Projeler/depo-a/Last-Session.md" in out["stdout"]
     assert "giriş ekranındaki hatayı düzelt" in _start(vault, repo_a, "a1")
     assert "giriş ekranındaki hatayı düzelt" not in _start(vault, repo_b, "b1")
 
@@ -94,7 +94,7 @@ def test_vault_itself_is_never_a_repo_project(tmp_path):
     (vault / ".git").mkdir()
     _global_card(vault, "Kasa düzeni gözden geçirildi.")
     out = handle_pre_compact(vault, {"cwd": str(vault / "Bilgi"), "last_prompt": "x"})
-    assert "Companion/Last-Session.md" in out["systemMessage"]
+    assert "Companion/Last-Session.md" in out["stdout"]
     assert "Kasa düzeni gözden geçirildi" in _start(vault, vault, "v1")
 
 

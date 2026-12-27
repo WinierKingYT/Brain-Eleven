@@ -9,7 +9,7 @@ from pathlib import Path
 import re
 from typing import Any
 
-from brain_eleven.runtime.secret_check import contains_secret
+from brain_eleven.runtime.capture_safety import has_secret
 
 from .frontmatter import UNTRUSTED_LABEL
 from .index import (
@@ -205,7 +205,7 @@ def ask_question(
     # " → " marks an answer in this file; in the question's own words it would close the question at once.
     clean_q = re.sub(r"(^|\s)(?:→|->)", r"\1⇒", clean_q)
     clean_ctx = _clean_context_link(context_note)
-    if contains_secret(clean_q) or (clean_ctx and contains_secret(clean_ctx)):
+    if has_secret(clean_q) or (clean_ctx and has_secret(clean_ctx)):
         raise ValueError("Soru metninde olası gizli bilgi/anahtar tespit edildi")
 
     clean_trace_id = resolve_trace_id(trace_id)
@@ -320,6 +320,8 @@ def list_questions(
             item = dict(parsed)
             item["rel_path"] = rel_path
             item["project"] = row_proj
+            if has_secret(f"{item['raw_line']} {item['answer']}"):
+                item.update({k: "[redacted]" for k in ("raw_line", "question", "context_link", "answer") if item[k]})
             if row_is_untrusted(row):
                 item["question"] += f" {UNTRUSTED_LABEL}"
             all_items.append(item)
