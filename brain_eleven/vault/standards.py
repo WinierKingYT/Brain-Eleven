@@ -433,9 +433,17 @@ def _aas_proof_ok(line: str) -> bool:
     fields[_AAS_FIELDS[0]] = re.split(r" (?:Hata|Başarı):", fields[_AAS_FIELDS[0]], maxsplit=1)[0]
     if not all(re.search(r"\w", value) for value in fields.values()) or not re.search(r"sha256 [0-9a-f]{12}\b", fields[" Kanıt:"]):
         return False
-    _, independent, judged = fields[" Kalite:"].rpartition("(bağımsız,")
-    own, judged = (normalize_turkish(v).strip(" .)") for v in (fields[" Aile:"], judged))
-    return bool(independent and judged) and own != judged
+    quality = fields[" Kalite:"].strip()
+    _, independent, judged = quality.removesuffix(").").rpartition("(bağımsız,")
+    if not independent or not quality.endswith(").") or not re.search(r"\w", judged):
+        return False
+    depth = 0
+    for ch in judged:  # the family ends at its own ")": text after it must not make the same family look different
+        depth += (ch == "(") - (ch == ")")
+        if depth < 0:
+            return False
+    own, judged = (normalize_turkish(v).strip(" .") for v in (fields[" Aile:"], judged))
+    return depth == 0 and own != judged
 
 
 def _check_aas_candidate(item: str, ref: int | str) -> None:

@@ -281,6 +281,10 @@ def test_other_projects_keep_the_diff_note_and_the_number(kasa, source):
     [
         ("Kalite: iyi (bağımsız, kapı).", "Kalite: kanıtlanmadı."),
         ("(bağımsız, kapı)", "(bağımsız, Ev)"),
+        ("(bağımsız, kapı)", "(bağımsız, ev); 7/10"),
+        ("(bağımsız, kapı)", "(bağımsız, ev) not"),
+        ("(bağımsız, kapı)", "(bağımsız, ev) (not)"),
+        ("(bağımsız, kapı)", "(bağımsız, )"),
         ("Aile: ev. ", ""),
         ("Geçerli: taş. ", ""),
         ("; geçerli değil: cam", ""),
