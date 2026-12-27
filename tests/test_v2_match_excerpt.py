@@ -212,9 +212,11 @@ def test_hidden_heading_and_key_forms_leave_nothing_behind(tmp_path):
     body = "## Eski sunucu\n- Kapatıldı.\n## Yeni sunucu password: Hunter2xyz99\n- Yedek her gece."
     for text in (scrub_text(body), build_match_excerpt(body, ["yedek"])):
         assert "- Kapatıldı.\n## [redacted]\n- Yedek her gece." in text
+    assert scrub_text("## 2026-12-26 — password: Hunter2xyz99\n- iş") == "## 2026-12-26 [redacted]\n- iş"
     assert scrub_text("Önce\npassword:\nCorrectHorseBattery\nSonra") == "Önce\nSonra"
     putty = "Önce\nPuTTY-User-Key-File-3: ssh-ed25519\nPrivate-Lines: 2\nQUJDREVGR0hJSktMTU5PUFFS\nU1RVVldYWVo=\nSonra"
     assert "QUJDREVG" not in scrub_text(putty) and "U1RV" not in scrub_text(putty) and scrub_text(putty).endswith("Sonra")
+    assert "QUJDREVG" not in scrub_text("private-lines:1\nQUJDREVGR0hJSktMTU5PUFFS\nSonra")
     quoted = scrub_text("\n".join(f"> {line}" for line in putty.splitlines()))
     assert "QUJDREVG" not in quoted and "U1RV" not in quoted and quoted.endswith("> Sonra")
     _, errors, _ = _extract_claude_blocks([{"type": "tool_result", "is_error": True, "content": "x " * 95 + SECRETS["bearer"]}])

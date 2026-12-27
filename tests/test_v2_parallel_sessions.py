@@ -267,3 +267,17 @@ def test_resume_finds_the_card_of_the_older_version(tmp_path):
     path.unlink()
     hooks._session_card_path(vault, "oyun", card["session_hash"]).write_text(json.dumps(card), encoding="utf-8")
     assert "**Son istek:** Savaş sistemini yeniden yaz" in _start(vault, repo, "a", source="resume")
+
+
+def test_commands_and_level_words_in_the_card(tmp_path):
+    from brain_eleven.vault.corrections import constraint_sentences
+
+    vault, repo, _ = _setup(tmp_path)
+    command = "<command-message>x</command-message>\n<command-name>/{}</command-name>\n<command-args>{}</command-args>".format
+    t = _transcript(tmp_path / "a.jsonl", ["Ödeme ekranını düzelt", command("jane", "main dalına push yapma"), command("model", "opus")], [])
+    ctx = _compact(vault, repo, "a", t)
+    assert "**Son istek:** /jane main dalına push yapma" in ctx and "  - main dalına push yapma" in ctx and "/model" not in ctx
+    t = _transcript(tmp_path / "b.jsonl", ["Main dalına asla push yapma.", *[f"adım {i}" for i in range(22)], command("yayinla", "")], [])
+    ctx = _compact(vault, repo, "b", t)
+    assert "**Son istek:** /yayinla" in ctx and "tamamı taranmadı" in ctx
+    assert constraint_sentences("DEBUG modunu asla açma.") and not constraint_sentences("DEBUG: never retry this one")

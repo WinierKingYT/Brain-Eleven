@@ -133,7 +133,7 @@ _KEY_BLOCK_MARK = re.compile(r"-----(BEGIN|END) (?:[A-Z0-9 ]+ )?PRIVATE KEY(?: B
 # "password:" above "minimum_length: 12" stays.
 _VALUE_WORD = re.compile(r"\s*(?:(?=\S*\d)(?=\S*[^\W\d_])\S{8,}|[^\s:]{12,}\s*$)")
 _PUTTY_KEY = re.compile(r"\bPrivate-Lines:\s*(\d{1,4})", re.IGNORECASE)  # anywhere: a quoted key has "> " before it
-_HEADING = re.compile(r"\s*(#{1,6})\s")
+_HEADING = re.compile(r"\s*(#{1,6}(?:\s+\d{4}-\d\d-\d\d(?!\S))?)\s")
 
 
 def _hidden_line(raw: str) -> str | None:
@@ -145,7 +145,7 @@ def _hidden_line(raw: str) -> str | None:
 def scrub_lines(text: str) -> list[str | None]:
     """The lines of *text*, with ``None`` in place of each line of a private-key block or with a secret (a heading: ``# [redacted]``)."""
     lines = (text or "").splitlines()
-    if not _KEY_BLOCK_MARK.search(text or "") and not has_secret(text or ""):
+    if not _KEY_BLOCK_MARK.search(text or "") and not _PUTTY_KEY.search(text or "") and not has_secret(text or ""):
         return list(lines)  # one look at the whole text: a hit in a line is always a hit here too
     out: list[str | None] = []
     in_block = False

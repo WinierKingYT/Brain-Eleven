@@ -1156,9 +1156,9 @@ def _build_session_start_response(
     own_hash = _session_hash(client, session_id)
     session_cards = _load_session_cards(vault_root, companion_proj)
     own_card = next((card for card in session_cards if card.get("session_hash") == own_hash), None)
+    # Cards written before 2.25 hold no client and hash the session id alone.
+    older = hashlib.sha256(session_id.encode("utf-8")).hexdigest()[:16]
     if own_card is None and not compacted:
-        # Cards written before 2.25 hold no client and hash the session id alone.
-        older = hashlib.sha256(session_id.encode("utf-8")).hexdigest()[:16]
         own_card = next((card for card in session_cards if "client" not in card and card.get("session_hash") == older), None)
     if compacted:
         # Near the top, so a full vault cannot push it out. Without an id the "own" card could be anybody's.
@@ -1247,7 +1247,7 @@ def _build_session_start_response(
             break
     for card in session_cards if ref_start is not None else []:
         hsh = card.get("session_hash")
-        if hsh in (own_hash, ref_hash):
+        if hsh in (own_hash, ref_hash) or (hsh == older and "client" not in card):
             continue
         age_s = (now_ns - int(card["created_ns"])) / 1e9
         if age_s > PARALLEL_WINDOW_S or int(card["created_ns"]) < ref_start:

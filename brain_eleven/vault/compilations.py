@@ -62,6 +62,12 @@ def _parse_str_list(raw_json: Any) -> list[str]:
     return []
 
 
+def _clean_tags(vault_root: Path, raw: list[str], tag_dict: Any) -> list[str]:
+    """Canonical tags to print, checked before and after: lowering hides a key, the dictionary could bring one."""
+    tags = canonicalize_tags(vault_root, [t for t in raw if not has_secret(t)], dict_data=tag_dict)
+    return [t for t in tags if not has_secret(t)]
+
+
 def _is_uncompiled_lesson(row: Any) -> bool:
     fm = _parse_fm(row)
     nt = str(row["note_type"] or "").strip().lower()
@@ -201,7 +207,7 @@ def compile_candidates(
     by_tag: dict[str, list[Any]] = {}
     for row in uncompiled:
         raw_tags = _parse_str_list(row["tags_json"])
-        for ctag in canonicalize_tags(vault_root, [t for t in raw_tags if not has_secret(t)], dict_data=tag_dict):
+        for ctag in _clean_tags(vault_root, raw_tags, tag_dict):
             by_tag.setdefault(ctag, []).append(row)
 
     candidates: list[dict[str, Any]] = []
@@ -331,7 +337,7 @@ def compile_prepare(
             "title": _safe_meta(row["title"]),
             "sha256": row["sha256"],
             "updated_at": str(row["updated_at"] or ""),
-            "tags": canonicalize_tags(vault_root, [t for t in _parse_str_list(row["tags_json"]) if not has_secret(t)], dict_data=tag_dict),
+            "tags": _clean_tags(vault_root, _parse_str_list(row["tags_json"]), tag_dict),
             "links": [link for link in _parse_str_list(row["links_json"]) if not has_secret(link)],
             "body": scrub_text(row["body"]),
         }

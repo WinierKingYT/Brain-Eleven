@@ -406,12 +406,21 @@ TYPED_REQUESTS_KEPT = 20
 _COMMAND_RE = re.compile(r"<command-(name|args)>(.*?)</command-\1>", re.DOTALL)
 
 
+# Settings of the program itself, no request to the agent.
+_SETTING_COMMANDS = frozenset(
+    "add-dir agents clear compact config context copy cost doctor effort exit export fast help hooks ide login logout mcp memory"
+    " model output-style permissions plugin privacy-settings quit release-notes rename resume rewind status statusline"
+    " terminal-setup theme usage vim".split()
+)
+
+
 def _typed_command(text: str) -> str:
-    """``/name arguments`` as the user typed it; a command without arguments stays noise."""
+    """``/name arguments`` as the user typed it; settings commands stay noise."""
     if not text.lstrip().startswith("<command-"):
         return text
     parts = {name: value.strip() for name, value in _COMMAND_RE.findall(text)}
-    return f"{parts.get('name', '')} {parts['args']}".strip() if parts.get("args") else text
+    name = parts.get("name", "").lstrip("/")
+    return f"/{name} {parts.get('args', '')}".strip() if name and name not in _SETTING_COMMANDS else text
 
 
 def recent_requests_from_transcript(
@@ -473,7 +482,7 @@ def recent_requests_from_transcript(
     # The secret check is the costly part; run it only on the newest items until enough clean ones are kept
     # (B24: Stop calls this every turn). Same result as checking every item.
     # "typed": the newest requests with their line breaks, NOT checked for secrets.
-    return {"requests": _newest_clean(requests, limit), "changed_files": _newest_clean(files, 8), "typed": typed[-TYPED_REQUESTS_KEPT:], "partial": size > max_bytes}
+    return {"requests": _newest_clean(requests, limit), "changed_files": _newest_clean(files, 8), "typed": typed[-TYPED_REQUESTS_KEPT:], "partial": size > max_bytes or len(typed) > TYPED_REQUESTS_KEPT}
 
 
 def _newest_clean(items: list[str], limit: int) -> list[str]:
