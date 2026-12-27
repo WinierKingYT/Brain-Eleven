@@ -252,6 +252,34 @@ Do not deploy.|You can deploy. But only on Friday.
 Veritabanına dokunma.|Tüm yasakları kaldırdım.|Yok yok, dur.
 Veritabanına dokunma.|Veritabanına dokunabilirsin. Yalnız önce yedek al.
 Do not touch the database.|You can touch the database.|Actually, no, leave the database alone.
+Do not push to main.|You can push to main. You can push to main only after the tests pass.
+Main'e push yapma.|Main'e push yapabilirsin. Main'e push yapabilirsin ama önce sor.
+Step 3: change at most 2 files.|Step 4: change at most 2 files.
+Do not edit .env.|You can edit env.
+Do not touch .git.|You can touch git.
+Do not deploy.|You can deploy.|Wait, on reflection I would really rather that you do not deploy until next week at the earliest.
+Do not deploy.|You can deploy.|Fix the header.|Permission revoked.
+Do not edit the.now file.|You can edit file.
+Step 3: change at most 5 files.|Step 4: change at most 5 files.
+Adım 3 için en fazla 5 dosya değiştir.|Adım 4 için en fazla 5 dosya değiştir.
+Change at most 5 files in phase 1.|Change at most 5 files in phase 2.
+Do not use npm.|Do not use yarn instead of npm.
+npm kullanma.|npm yerine yarn kullanma.
+Ona dokunma.|Ona dokunabilirsin.
+Onları silme.|Onları silebilirsin.
+Buraya yazma.|Buraya yazabilirsin.
+Do not push there.|You can push there.
+Do not touch the other one.|You can touch the other one.
+Asla silme.|Silebilirsin.
+Never deploy.|Do not deploy now.
+Asla deploy yapma.|Şimdi deploy yapma.
+.env dosyasını silme.|env dosyasını silebilirsin.
+Do not push.|All rules are gone.
+Push yapma.|Tüm kurallar geçersiz.
+Push yapma.|Push yapabilirsin, vazgeçtim.
+Do not push.|You can push, I changed my mind.
+Do not run tests.|You can run tests.\\n```\\nonly after I say\\n```
+Do not run tests.|You can run tests. You can wait for my ok first.
 """.strip().splitlines()
 
 # The limit may be over, but the words do not say so plainly: it must be shown as unsure.
@@ -282,3 +310,24 @@ def test_a_long_made_up_word_does_not_hang():
     start = time.perf_counter()
     follow_limits(_msgs("Never touch ban" + "in" * 40 + "x.", "You can touch ban" + "in" * 40 + "y"))
     assert time.perf_counter() - start < 2
+
+
+@pytest.mark.parametrize("text,kept", [
+    ("Serbest bölgeye dokunma.", "Serbest bölgeye dokunma."),
+    ("Kuralı kaldırılan kullanıcıyı silme.", "Kuralı kaldırılan kullanıcıyı silme."),
+    ("Okuyabilirsin fakat yazma.", "yazma."),
+    ("Evet, push yapma.", "Evet, push yapma."),
+    ("Son değişikliği geri al ama asla push yapma.", "Son değişikliği geri al ama asla push yapma."),
+    ("Don't push, ok?", "Don't push"),
+])
+def test_a_ban_with_other_words_in_it_is_kept(text, kept):
+    assert [(rec["text"], rec["state"]) for rec in follow_limits(_msgs(text))[0]] == [(kept, "active")]
+
+
+def test_a_long_limit_read_again_and_again_stays_one():
+    long = "Never touch the database because " + "it is shared by many teams and " * 7 + "it breaks."
+    msgs, limits = _msgs("Asla push yapma.\nBelgeleri asla silme.", long), None
+    for _ in range(5):
+        limits = follow_limits(msgs, limits)[0]
+    assert len(long) > 240 and len(limits) == 3
+
