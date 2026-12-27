@@ -17,7 +17,7 @@ import re
 import sqlite3
 import stat
 import time
-from typing import Any
+from typing import Any, Collection
 import unicodedata
 
 from brain_eleven.infrastructure.locking import file_lock
@@ -2061,20 +2061,23 @@ def chunk_section(title: str, body: str, chunk: int, count: int) -> str:
     return "\n".join(part)
 
 
-def build_match_excerpt(body: str, query_tokens: list[str], *, max_chars: int = 700, part: str = "") -> str:
+def build_match_excerpt(
+    body: str, query_tokens: list[str], *, max_chars: int = 700, part: str = "", seen: Collection[str] = ()
+) -> str:
     """Return a secret-scrubbed excerpt: sentences with the note's rarest query words, their neighbours and headings.
 
     *part* is the section a vector found in a note the words did not find; a note too long to give whole is cut to it.
+    *seen* pieces were given before: they are left out, and the excerpt is "" when the best piece is one of them.
     """
     marked = _scrub_secret_lines(body, mark_gaps=True)
     lines = [line for line in marked if line]
     if not lines or max_chars <= 0:
         return ""
     full = "\n".join(lines)
-    if len(full) <= max_chars:
+    if len(full) <= max_chars and not seen:
         return full
-    if part:
-        return build_match_excerpt(part, query_tokens, max_chars=max_chars)
+    if part and len(full) > max_chars:
+        return build_match_excerpt(part, query_tokens, max_chars=max_chars, seen=seen)
 
     pieces = _excerpt_pieces(marked, max_chars)
     headings: list[int | None] = []
@@ -2091,6 +2094,13 @@ def build_match_excerpt(body: str, query_tokens: list[str], *, max_chars: int = 
     # A sentence under a heading that names the subject seldom repeats it.
     scores = [score + (0.5 * scores[h] if h is not None else 0.0) for score, h in zip(scores, headings)]
     ranked = sorted((i for i, score in enumerate(scores) if score > 0 and headings[i] != i), key=lambda i: (-scores[i], i))
+
+    old = {i for i, (_, text) in enumerate(pieces) if headings[i] != i and " ".join(text.split()) in seen} if seen else set()
+    if old:
+        plain = ranked or [i for i in range(len(pieces)) if headings[i] != i]
+        if plain[0] in old:
+            return ""
+        ranked = [i for i in plain if i not in old]
 
     if not ranked:
         excerpt = "\n".join(lines[:8])
@@ -2133,14 +2143,14 @@ def build_match_excerpt(body: str, query_tokens: list[str], *, max_chars: int = 
         if best in chosen:
             continue
         heading = {headings[best]} - {None}
-        near = {i for i in (best - 1, best, best + 1) if 0 <= i < len(pieces) and headings[i] == headings[best]}
+        near = {i for i in (best - 1, best, best + 1) if 0 <= i < len(pieces) and headings[i] == headings[best]} - old
         _add(heading | near) or _add(heading | {best}) or _add({best})
 
     # Free room goes to the rest of the best sentence's section, nearest first.
     section = [i for i in range(len(pieces)) if headings[i] == headings[top]]
     for side in (range(top + 1, section[-1] + 1), range(top - 1, section[0] - 1, -1)):
         for i in side:
-            if i not in chosen and not _add({i}):
+            if i not in chosen and i not in old and not _add({i}):
                 break
     return _render(chosen)
 

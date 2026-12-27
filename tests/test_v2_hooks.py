@@ -963,3 +963,113 @@ def test_b12_launcher_prints_nothing_for_empty_codex_result(tmp_path, monkeypatc
     assert capsys.readouterr().out == ""
     assert launcher.main(["--vault", str(vault), "--client", "claude", "--event", "SessionStart"]) == 0
     assert capsys.readouterr().out.strip() == "{}"
+
+
+_WELL = "Pompa sigortası kilerdeki kırmızı kutuda duruyor."
+_ROOF = "Oluk temizliği için merdiveni komşudan istemek gerekiyor."
+_PADS = [f"Ara bilgi {i}: bahçe çitinin boyası {i} numaralı tenekeden yapıldı ve kapı menteşesi yağlandı." for i in range(24)]
+
+
+def _home_note(tmp_path, body: str = ""):
+    vault = tmp_path / "kasa"
+    init_vault(vault)
+    body = body or "\n\n".join(["## Kuyu", _WELL, *_PADS[:12], "## Çatı", _ROOF, *_PADS[12:]])
+    note_create(vault, "Bilgi/Kavramlar/ev.md", f"# Ev\n\n{body}\n", frontmatter={"title": "Ev"})
+    return vault
+
+
+def _ask(vault, prompt: str, sid: str = "s", client: str = "claude") -> str:
+    out = dispatch_hook(vault, client, "UserPromptSubmit", {"session_id": sid, "cwd": str(vault.parent), "prompt": prompt})
+    return (out.get("hookSpecificOutput") or {}).get("additionalContext", "")
+
+
+_ASK_WELL, _ASK_ROOF = "pompa sigortası kilerde nerede duruyor?", "oluk temizliği merdiveni kimden istemek gerekiyor?"
+
+
+@pytest.mark.parametrize("order", [(0, 1), (1, 0)])
+def test_another_section_of_a_given_note_still_comes(tmp_path, order):
+    vault = _home_note(tmp_path)
+    asked = [((_ASK_WELL, _WELL), (_ASK_ROOF, _ROOF))[i] for i in order]
+    first = _ask(vault, asked[0][0])
+    assert asked[0][1] in first and asked[1][1] not in first
+    assert _ask(vault, asked[0][0]) == ""
+    second = _ask(vault, asked[1][0])
+    assert asked[1][1] in second and asked[0][1] not in second
+    # Nothing printed before is printed again.
+    again = [p for p in _PADS if p in first and p in second]
+    assert again == [] and _ask(vault, asked[1][0]) == "" and _ask(vault, asked[0][0]) == ""
+    # A changed note and a compaction both forget.
+    note = note_read(vault, "Bilgi/Kavramlar/ev.md")
+    note_edit(vault, "Bilgi/Kavramlar/ev.md", expected_hash=note["sha256"], append="Ek satır.")
+    assert asked[0][1] in _ask(vault, asked[0][0])
+    dispatch_hook(vault, "claude", "SessionStart", {"session_id": "s", "cwd": str(tmp_path), "source": "compact"})
+    assert asked[0][1] in _ask(vault, asked[0][0])
+
+
+def test_given_record_holds_no_note_text_and_stays_small(tmp_path):
+    from brain_eleven.vault import given
+
+    vault = _home_note(tmp_path)
+    assert _WELL in _ask(vault, _ASK_WELL)
+    state = "".join(p.read_text(encoding="utf-8") for p in (state_dir_for_vault(vault) / "sessions").glob("*.json"))
+    assert '"pieces"' in state and "Pompa" not in state and "Ara bilgi" not in state
+    book: dict = {"eski.md": "a" * 64}  # written by an older version
+    body = "\n\n".join(_PADS)
+    for i in range(given.MAX_NOTES * 2):
+        given.record_given(book, f"n{i}.md", "s", body, body)
+    assert len(book) <= given.MAX_NOTES and sum(len(r["pieces"]) for r in book.values()) <= given.MAX_PIECES
+    assert f"n{given.MAX_NOTES * 2 - 1}.md" in book and "eski.md" not in book
+
+
+def test_only_whole_pieces_count_as_given():
+    from brain_eleven.vault.given import given_pieces, record_given
+
+    body = "## A\n\nBirinci cümle burada. İkinci cümle şurada.\n\n- madde\n\n## B\n\n- madde\n"
+    for text, expected in (
+        ("Birinci cümle burada. İkinci cümle şur…", {"Birinci cümle burada."}),
+        ("Birinci cümle bur", set()),
+        ("## A\n- madde", set()),  # which of the two it was is not known
+        ("- madde\n…\n- madde", {"- madde"}),
+        ("Birinci\ncümle burada.", {"Birinci cümle burada."}),
+    ):
+        book: dict = {}
+        record_given(book, "n.md", "s", body, text)
+        assert given_pieces(book, "n.md", "s", body) == expected, text
+        assert given_pieces(book, "n.md", "t", body) == set()
+
+
+def test_a_long_piece_that_can_only_be_cut_is_not_repeated_for_the_same_question(tmp_path):
+    long_line = "- " + "bahçe çiti boyandı, " * 60 + "pompa sigortası kilerde duruyor, " + "menteşe yağlandı, " * 60 + "oluk merdiveni komşudan istenir"
+    vault = _home_note(tmp_path, long_line)
+    assert "pompa sigortası" in _ask(vault, _ASK_WELL)
+    assert _ask(vault, _ASK_WELL) == ""
+    assert "oluk merdiveni" in _ask(vault, _ASK_ROOF)
+
+
+@pytest.mark.parametrize("client", ["claude", "codex"])
+def test_start_context_that_was_shortened_does_not_hide_the_rest(tmp_path, client, monkeypatch):
+    from brain_eleven.vault.given import given_pieces
+    from brain_eleven.vault.hooks import _session_state_path
+
+    vault = tmp_path / "kasa"
+    init_vault(vault)
+    proj = _make_git_project(tmp_path / "Film")
+    main(["--vault", str(vault), "project", "add", str(proj), "--label", "Film"])
+    lines = ["Kısa giriş cümlesi burada.", *_PADS, _WELL]
+    path = vault / "Projeler/Film/Film.md"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("---\ntitle: Film\nproject: Film\n---\n\n" + "\n\n".join(lines) + "\n", encoding="utf-8")
+    ctx = dispatch_hook(vault, client, "SessionStart", {"session_id": "s", "cwd": str(proj)})["hookSpecificOutput"]["additionalContext"]
+    assert "Kısa giriş cümlesi" in ctx and _WELL not in ctx
+    out = dispatch_hook(vault, client, "UserPromptSubmit", {"session_id": "s", "cwd": str(proj), "prompt": _ASK_WELL})
+    assert _WELL in out["hookSpecificOutput"]["additionalContext"]
+    # Codex cuts by UTF-8 bytes: a sentence behind the cut is not counted as given.
+    monkeypatch.setattr("brain_eleven.vault.hooks.CODEX_MAX_CONTEXT_BYTES", 260)
+    first = dispatch_hook(vault, client, "UserPromptSubmit", {"session_id": "t", "cwd": str(proj), "prompt": _ASK_WELL})
+    state = json.loads(_session_state_path(vault, client, "t").read_text(encoding="utf-8"))
+    shown = first["hookSpecificOutput"]["additionalContext"]
+
+    note = note_read(vault, "Projeler/Film/Film.md")
+    given = given_pieces(state["injected"], "Projeler/Film/Film.md", note["sha256"], note["body"])
+    assert all(piece in " ".join(shown.split()) for piece in given)
+    assert client == "claude" or len(shown.encode("utf-8")) <= 260

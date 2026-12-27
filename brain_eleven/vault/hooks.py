@@ -49,6 +49,7 @@ from .session_fit import (
     text_fitter,
     topics_fitter,
 )
+from .given import given_pieces, given_record, record_given, was_cut_excerpt
 from .search_text import is_harness_report, meaningful_tokens, normalize_turkish, token_matches, tokenize
 from .temporal import TemporalSpan, note_date, parse_temporal, strip_temporal_tokens
 from .standard_usage import record_usage, rule_file_slug, standard_slug_from_rel
@@ -1321,11 +1322,21 @@ def _build_session_start_response(
         room = min(LEFT_OUT_CHARS, budget // 4)
         texts = allocate(candidates, budget - room - 2, measure)
         left_out = _fit_measured(_left_out_line(candidates, texts), room, measure)
-    injected = dict(sess.get("injected", {}))
-    for text, candidate in zip(texts, candidates):
-        if text:
-            injected.update(candidate.refs)
     kept_sections = [text for text in (*texts, left_out) if text]
+    whole = "\n\n".join(kept_sections)
+    context_text = _cap_for_client(whole, client, MAX_SESSION_START_CHARS)
+    injected = dict(sess.get("injected", {}))
+    left = len(os.path.commonprefix([whole, context_text]))
+    for text, candidate in zip(texts, candidates):
+        if not text:
+            continue
+        shown = text[: max(0, left)]
+        left -= len(text) + 2
+        for rel in candidate.refs if shown else ():
+            note = _read_public_note(vault_root, rel)
+            if note and note["sha256"] == candidate.refs[rel]:
+                essence = candidate.refs is std_refs and shown == candidate.text
+                record_given(injected, rel, note["sha256"], note["body"], shown, essence=essence)
 
     sess["injected"] = injected
     _atomic_write_json(state_path, sess)
@@ -1334,7 +1345,6 @@ def _build_session_start_response(
 
     if not kept_sections:
         return {}
-    context_text = _cap_for_client("\n\n".join(kept_sections), client, MAX_SESSION_START_CHARS)
     return {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": context_text}}
 
 
@@ -1469,11 +1479,11 @@ def prompt_search(vault_root: Path, prompt: str, project: str | None, *, only_dr
 
 
 def prompt_candidates(
-    vault_root: Path, prompt: str, m_tokens: list[str], project: str | None, injected: dict[str, str]
+    vault_root: Path, prompt: str, m_tokens: list[str], project: str | None, injected: dict[str, Any]
 ) -> Iterator[dict[str, Any]]:
     """Yield every note considered for the prompt with its ``outcome``, in the order the hook gives them.
 
-    ``given`` | ``gate`` (with the gate's score and limit) | ``repeat`` (*injected* already holds it) |
+    ``given`` | ``gate`` (with the gate's score and limit) | ``repeat`` (*injected* says its best part was already given) |
     ``full`` (the room ran out before it, gate not checked) | ``room`` (passed the gate but does not fit) | ``empty`` | ``secret``. The hook gives the ``given`` ones; `doctor --mesaj` shows all.
     """
     try:
@@ -1490,9 +1500,8 @@ def prompt_candidates(
     if std_item is not None:
         cand_text, cand_refs = _standard_essence_block(vault_root, std_item, PROMPT_STANDARD_CHARS, closing=True)
         for std_path, sha in cand_refs.items():
-            repeat = injected.get(std_path) == sha
+            repeat = bool(given_record(injected, std_path, sha).get("essence"))
             std_text = "" if repeat else cand_text
-            injected = {**injected, std_path: sha}
             yield {"rel_path": std_path, "sha256": sha, "outcome": "repeat" if repeat else "given", "standard": std_text}
 
     count = 0
@@ -1523,16 +1532,15 @@ def prompt_candidates(
         rel_path = hit["rel_path"]
         sha = hit["sha256"]
         found = {"rel_path": rel_path, "sha256": sha, "score": hit["score"]}
-        if injected.get(rel_path) == sha:
-            if rel_path != std_path:
-                yield {**found, "outcome": "repeat"}
+        if rel_path == std_path:
             continue
         if full:
             yield {**found, "outcome": "full"}
             continue
-        excerpt = build_match_excerpt(hit["body"], excerpt_tokens, max_chars=700, part=hit.get("vector_part", ""))
-        if not excerpt:
-            yield {**found, "outcome": "empty"}
+        seen = given_pieces(injected, rel_path, sha, hit["body"])
+        excerpt = build_match_excerpt(hit["body"], excerpt_tokens, max_chars=700, part=hit.get("vector_part", ""), seen=seen)
+        if not excerpt or was_cut_excerpt(injected, rel_path, sha, excerpt):
+            yield {**found, "outcome": "repeat" if excerpt or seen else "empty"}
             continue
         # A strong vector similarity stands on its own; a weaker one only lowers the shared-word limit, like a clear lead.
         # The gate reads the excerpt, not the whole note: a long session card holds a word of almost any prompt somewhere.
@@ -1572,7 +1580,7 @@ def prompt_candidates(
         count += 1
         used += sep + len(block)
         full = full or count >= 3
-        yield {**found, "outcome": "given", "title": safe_title, "block": block, "gate": gates[-1] if gates else None}
+        yield {**found, "outcome": "given", "title": safe_title, "block": block, "excerpt": excerpt, "body": hit["body"], "gate": gates[-1] if gates else None}
 
 
 def _count_user_event(vault: str | Path, client: str, session_id: str, prompt: str) -> None:
@@ -1639,15 +1647,17 @@ def handle_user_prompt(
     std_text = ""
     blocks: list[str] = []
     given: list[tuple[str, str]] = []
+    given_notes: list[dict[str, Any]] = []
+    std_cand: dict[str, Any] = {}
     for cand in prompt_candidates(vault_root, prompt, m_tokens, project, dict(injected)):
         if cand["outcome"] != "given":
             continue
-        injected[cand["rel_path"]] = cand["sha256"]
         if "standard" in cand:
-            std_text = cand["standard"]
+            std_text, std_cand = cand["standard"], cand
         else:
             blocks.append(cand["block"])
             given.append((cand["rel_path"], cand["title"]))
+            given_notes.append(cand)
 
     repeat = None
     if track_corrections and not payload.get("agent_id"):
@@ -1656,18 +1666,30 @@ def handle_user_prompt(
         repeat = repeat_line(vault_root, prompt, _safe_project_name(project), session_id)
     if not blocks and not std_text and not repeat:
         return {}
-    sess["injected"] = injected
     if given:
         from .note_usage import remember_prompt_hits
 
         remember_prompt_hits(sess, given, payload.get("transcript_path"))
-    _atomic_write_json(state_path, sess)
     parts = [part for part in (repeat, std_text) if part]
     if blocks:
         parts.append(PROMPT_NOTES_HEADER + "\n\n".join(blocks))
     # The notes were fitted before the repeat line was known; it must not push out a note counted as given.
     room = MAX_PROMPT_CHARS + (len(repeat) + 2 if repeat else 0)
-    text = _cap_for_client("\n\n".join(parts), client, room)
+    whole = "\n\n".join(parts)
+    text = _cap_for_client(whole, client, room)
+    # Only what is left after the last cut counts as given.
+    kept = whole[: len(os.path.commonprefix([whole, text]))]
+    if std_text and std_text in kept:
+        note = _read_public_note(vault_root, std_cand["rel_path"])
+        if note and note["sha256"] == std_cand["sha256"]:
+            record_given(injected, note["rel_path"], note["sha256"], note["body"], std_text, essence=True)
+    for cand in given_notes:
+        shown = kept[kept.find(cand["block"].split("\n", 1)[0]) :] if cand["block"].split("\n", 1)[0] in kept else ""
+        shown = shown[: len(os.path.commonprefix([shown, cand["block"]]))].partition("\n")[2]
+        if shown:
+            record_given(injected, cand["rel_path"], cand["sha256"], cand["body"], shown, whole=shown == cand["excerpt"])
+    sess["injected"] = injected
+    _atomic_write_json(state_path, sess)
     return {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": text}}
 
 
