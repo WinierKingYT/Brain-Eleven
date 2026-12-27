@@ -618,8 +618,38 @@ def evaluate_long_cases(vault: str | Path, *, splits: tuple[str, ...] = ("dev", 
     return out
 
 
-def evaluate_uzun_not_cases(vault: str | Path, *, splits: tuple[str, ...] = ("dev", "holdout")) -> dict[str, Any]:
-    """Is the answer sentence of a long note in the hook text, and in that note's own excerpt? Runs on a temp vault copy."""
+def embedding_coverage(notes: list[tuple[str, str]]) -> dict[str, Any]:
+    """How much text of these ``(title, body)`` notes no vector holds: a long first paragraph is cut, and so is the end."""
+    from brain_eleven.vault.embeddings import _scrub_body_keep_paragraphs, chunk_note_for_embedding
+
+    def _size(text: str) -> int:
+        return len("".join(text.split()))
+
+    out = {"notes": len(notes), "first_paragraph_cut": 0, "end_missing": 0, "chars": 0, "chars_missing_first": 0, "chars_missing_end": 0}
+    for title, body in notes:
+        paras = [p for p in re.split(r"\n\s*\n+", _scrub_body_keep_paragraphs(body)) if p.strip()]
+        if paras and paras[0].strip().lstrip("#").strip() == title.strip():
+            paras = paras[1:]
+        if not paras:
+            continue
+        chunks = chunk_note_for_embedding(title, body)
+        first = _size(paras[0]) - _size(chunks[0].removeprefix(title.strip()))
+        end = sum(map(_size, paras[1:])) - sum(map(_size, chunks[1:]))
+        out["chars"] += sum(map(_size, paras))
+        out["first_paragraph_cut"] += first > 0
+        out["end_missing"] += end > 0
+        out["chars_missing_first"] += first
+        out["chars_missing_end"] += end
+    return out
+
+
+def evaluate_uzun_not_cases(
+    vault: str | Path, *, splits: tuple[str, ...] = ("dev", "holdout"), embed_config: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    """Is the answer sentence of a long note in the hook text, and in that note's own excerpt? Runs on a temp vault copy.
+
+    *embed_config* (``model``, ``dims``, ``url``) adds vector search, made on the copy.
+    """
     data = json.loads(DEFAULT_UZUN_NOT.read_text(encoding="utf-8-sig"))
     bodies = {n["path"]: n["body"] for n in data["notes"]}
     out: dict[str, Any] = {"vault": str(vault), "by_split": {}}
@@ -631,6 +661,14 @@ def evaluate_uzun_not_cases(vault: str | Path, *, splits: tuple[str, ...] = ("de
                 (vault_root / rel_path).parent.mkdir(parents=True, exist_ok=True)
                 (vault_root / rel_path).write_text(body, encoding="utf-8")
             sync_vault(vault_root)
+            if embed_config is not None:
+                from brain_eleven.vault.embeddings import enable_embeddings, sync_embeddings
+                from brain_eleven.vault.frontmatter import extract_title, parse_note
+
+                enable_embeddings(vault_root, **embed_config)
+                out["embed"] = {k: v for k, v in sync_embeddings(vault_root).items() if k in ("status", "embedded_notes", "failed_notes")}
+                parsed = [(rel_path, *parse_note(text)) for rel_path, text in bodies.items()]
+                out["embed"]["coverage"] = embedding_coverage([(extract_title(rel, fm, body), body) for rel, fm, body in parsed])
             for split in splits:
                 rows = []
                 for case in (c for c in data["cases"] if c["split"] == split):
@@ -767,7 +805,7 @@ def run_retrieval_eval(
         state_target = f_vault
 
     if case_set == "uzun_not":
-        sets_out["uzun_not"] = evaluate_uzun_not_cases(f_vault)
+        sets_out["uzun_not"] = evaluate_uzun_not_cases(f_vault, embed_config=embed_config)
         state_target = f_vault
 
     if case_set == "standard":

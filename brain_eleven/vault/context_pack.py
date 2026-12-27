@@ -321,6 +321,7 @@ def build_context_pack(
         if task_text
         else []
     )
+    vector_parts = {hit["rel_path"]: hit["vector_part"] for hit in search_hits if hit.get("vector_part")}
     kn_ranked: list[tuple[float, str, sqlite3.Row]] = []
     seen_kn: set[str] = set()
     for hit in search_hits:
@@ -462,7 +463,7 @@ def build_context_pack(
                     row["body"], q_tokens, max_chars=2400
                 )
             else:
-                raw_excerpt = build_match_excerpt(row["body"], q_tokens, max_chars=2400)
+                raw_excerpt = build_match_excerpt(row["body"], q_tokens, max_chars=2400, part=vector_parts.get(rel_path, ""))
             if not raw_excerpt:
                 safe_lines = _scrub_secret_lines(row["body"])
                 raw_excerpt = "\n".join(safe_lines[:8])

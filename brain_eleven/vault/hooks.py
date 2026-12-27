@@ -1530,7 +1530,7 @@ def prompt_candidates(
         if full:
             yield {**found, "outcome": "full"}
             continue
-        excerpt = build_match_excerpt(hit["body"], excerpt_tokens, max_chars=700)
+        excerpt = build_match_excerpt(hit["body"], excerpt_tokens, max_chars=700, part=hit.get("vector_part", ""))
         if not excerpt:
             yield {**found, "outcome": "empty"}
             continue
