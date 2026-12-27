@@ -91,3 +91,20 @@ def token_matches(query_tok: str, doc_tok: str) -> float:
     if shorter >= 6 and shared >= 5 and (shared / shorter) >= 0.80:
         return 0.55
     return 0.0
+
+
+# Reports the harness sends as a prompt: the agent asked for them and their words match notes by chance.
+# In real use they took about half of the note text given on messages.
+_NOT_TYPED = (
+    "<task-notification>",
+    "another claude session sent a message:",
+    "<agent-message from=",  # the same message as the hook gets it: the line above is added afterwards
+    "<cross-session-message from=",
+    "[system notification - not user input]",
+    "stop hook feedback:",
+    "this session is being continued from a previous conversation",
+)
+
+
+def is_harness_report(prompt: str) -> bool:
+    return prompt.lstrip()[:60].casefold().startswith(_NOT_TYPED)

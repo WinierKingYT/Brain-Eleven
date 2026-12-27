@@ -140,7 +140,7 @@ def test_acceptance_criteria_two_project_continuity_compact_cross_project_and_ze
         "PreCompact",
         {"session_id": "s-a", "cwd": str(proj_a), "summary": "ProjeA testleri %90 bitti"},
     )
-    assert "PreCompact" in pc.get("systemMessage", "")
+    assert "PreCompact" in pc["stdout"]
     assert list((sd / "fallback-cards").glob("*.json"))
 
     ss_after = dispatch_hook(vault, "claude", "SessionStart", {"session_id": "s-a-2", "cwd": str(proj_a)})

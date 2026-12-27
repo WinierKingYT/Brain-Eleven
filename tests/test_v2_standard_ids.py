@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import hashlib
+import os
+import subprocess
+import sys
 
 import pytest
 
@@ -20,6 +23,8 @@ from brain_eleven.vault.standards import (
 SLUG = "sis-karti"
 A, B = "aas-0123456789 v1", "aas-abcdef0123 v2"
 EVIDENCE = "Kanıt: runs/a.json sha256 0123456789ab."
+# The fields and order AI Asset Studio's tools/aday.py writes.
+PROOF = "Hata: b. Karar: k. Neden: n. Geçerli: taş. Aile: ev. Teknik: gecti. Beğeni: yok. Kalite: iyi (bağımsız, kapı). Kaynak: s."
 
 
 @pytest.fixture
@@ -46,7 +51,7 @@ def _snapshot(vault):
 
 
 def _add(vault, lesson, text="Kenarı yumuşat"):
-    standard_add_candidate(vault, SLUG, f"[{lesson}] {text}; geçerli değil: cam. {EVIDENCE}", source="ai-asset-studio")
+    standard_add_candidate(vault, SLUG, f"[{lesson}] {text}; geçerli değil: cam. {PROOF} {EVIDENCE}", source="ai-asset-studio")
 
 
 def _line(vault, name, lesson):
@@ -84,15 +89,14 @@ def test_id_is_matched_only_at_the_start_and_must_be_unique(kasa):
     assert _snapshot(kasa) == before
 
 
-@pytest.mark.parametrize("ref", [A, 1])
-def test_changed_line_is_refused_and_nothing_is_written(kasa, ref):
+def test_changed_line_is_refused_and_nothing_is_written(kasa):
     _add(kasa, A)
     line = _line(kasa, "Denemeler.md", A)
     path = _file(kasa, "Denemeler.md")
     path.write_text(_text(kasa, "Denemeler.md").replace("yumuşat;", "keskinleştir;"), encoding="utf-8")
     before = _snapshot(kasa)
     with pytest.raises(ValueError, match="değişmiş"):
-        standard_promote(kasa, SLUG, ref, expected_hash=_hash(line))
+        standard_promote(kasa, SLUG, A, expected_hash=_hash(line))
     assert _snapshot(kasa) == before
 
 
@@ -153,7 +157,7 @@ def test_supersede_by_id_takes_the_rule_off_the_card_and_keeps_its_evidence(kasa
 
 def test_supersede_by_the_same_text_does_not_lose_the_rule(kasa):
     _add(kasa, A)
-    standard_promote(kasa, SLUG, 1)
+    standard_promote(kasa, SLUG, A, expected_hash=_hash(_line(kasa, "Denemeler.md", A)))
     line = _line(kasa, "Kart.md", A)
     standard_record(kasa, SLUG, outcome="ok", diff_note=line.split(" · ", 2)[2], supersedes=A, expected_hash=_hash(line))
     assert _text(kasa, "Kart.md").count(f"[{A}]") == 1
@@ -161,7 +165,7 @@ def test_supersede_by_the_same_text_does_not_lose_the_rule(kasa):
 
 def test_same_id_with_other_text_does_not_join_the_card(kasa):
     _add(kasa, A)
-    standard_promote(kasa, SLUG, 1)
+    standard_promote(kasa, SLUG, A, expected_hash=_hash(_line(kasa, "Denemeler.md", A)))
     _add(kasa, A, "Düzeltilmiş metin")
     before = _snapshot(kasa)
     with pytest.raises(ValueError, match="başka metinle"):
@@ -175,7 +179,7 @@ def test_supersede_by_id_can_be_retried_after_a_crash(kasa, monkeypatch, written
 
     for lesson in (A, B):
         _add(kasa, lesson)
-        standard_promote(kasa, SLUG, 1)
+        standard_promote(kasa, SLUG, lesson, expected_hash=_hash(_line(kasa, "Denemeler.md", lesson)))
     digest, real = _hash(_line(kasa, "Kart.md", A)), standards.note_edit
 
     def edit(root, rel, **kw):
@@ -199,7 +203,7 @@ def test_supersede_by_id_stops_when_the_line_changes_midway(kasa, monkeypatch):
     from brain_eleven.vault import standards
 
     _add(kasa, A)
-    standard_promote(kasa, SLUG, 1)
+    standard_promote(kasa, SLUG, A, expected_hash=_hash(_line(kasa, "Denemeler.md", A)))
     digest, real = _hash(_line(kasa, "Kart.md", A)), standards._edit_trials_section
 
     def edit(*args):
@@ -219,7 +223,7 @@ def test_essence_exclusion_does_not_end_at_an_abbreviation():
 
 def test_cli_takes_an_id_or_a_number(kasa, capsys):
     _add(kasa, A)
-    _add(kasa, B)
+    standard_add_candidate(kasa, SLUG, "Kimliksiz aday", source="el")
     base = ["--vault", str(kasa), "standard-record", SLUG]
     assert main([*base, "--promote", A]) == 2
     assert main([*base, "--promote", A, "--expected-hash", _hash(_line(kasa, "Denemeler.md", A))]) == 0
@@ -227,7 +231,7 @@ def test_cli_takes_an_id_or_a_number(kasa, capsys):
     assert main([*base, "--promote", "0"]) == 2
     digest = _hash(_line(kasa, "Kart.md", A))
     assert main([*base, "--outcome", "ok", "--diff-note", "Yeni", "--supersedes", A, "--expected-hash", digest]) == 0
-    assert A not in _text(kasa, "Kart.md") and B in _text(kasa, "Kart.md")
+    assert A not in _text(kasa, "Kart.md") and "Kimliksiz aday" in _text(kasa, "Kart.md")
     capsys.readouterr()
 
 
@@ -246,3 +250,123 @@ def test_essence_keeps_a_full_240_character_first_sentence():
     sentence = head + "k" * (240 - len(head) - len(tail)) + tail
     text = essence_from_body(f"## Öğrenilen Farklar\n\n- 2026-12-27 · s · {sentence} Hata: uzun.\n", SLUG)
     assert len(sentence) == 240 and sentence in text
+
+
+@pytest.mark.parametrize(
+    ("diff", "source"),
+    [(f"[{A}] kanıtsız", "x"), ("kimliksiz ders", "ai-asset-studio"), ("kimliksiz ders", "AI Asset Studio 0.216")],
+)
+def test_aas_lesson_cannot_reach_the_card_as_a_diff_note(kasa, diff, source):
+    before = _snapshot(kasa)
+    with pytest.raises(ValueError, match="aday olarak ekle"):
+        standard_record(kasa, SLUG, outcome="ok", diff_note=diff, source=source)
+    assert _snapshot(kasa) == before
+    standard_record(kasa, SLUG, outcome="ok", source=source)  # a result without a difference is still recorded
+
+
+@pytest.mark.parametrize("source", ["", "köy evi", "asset studio", "ai-asset-studiosu değil"])
+def test_other_projects_keep_the_diff_note_and_the_number(kasa, source):
+    standard_record(kasa, SLUG, outcome="ok", diff_note="Kenar 2 px", source=source)
+    standard_record(kasa, SLUG, outcome="ok", diff_note="Kenar 3 px", source=source, supersedes=1)
+    standard_add_candidate(kasa, SLUG, "Kalite: kanıtlanmadı ama bizim aday", source="maden")
+    standard_promote(kasa, SLUG, 1)
+    card = _text(kasa, "Kart.md")
+    assert "Kenar 2 px" not in card and "Kenar 3 px" in card and "bizim aday" in card
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("Kalite: iyi (bağımsız, kapı).", "Kalite: kanıtlanmadı."),
+        ("(bağımsız, kapı)", "(bağımsız, Ev)"),
+        ("Aile: ev. ", ""),
+        ("Geçerli: taş. ", ""),
+        ("; geçerli değil: cam", ""),
+        (f" {EVIDENCE}", ""),
+    ],
+)
+def test_aas_candidate_without_proof_stays_a_candidate(kasa, old, new):
+    line = f"[{A}] Kenarı yumuşat; geçerli değil: cam. {PROOF} {EVIDENCE}"
+    assert old in line
+    standard_add_candidate(kasa, SLUG, line.replace(old, new), source="ai-asset-studio")
+    before = _snapshot(kasa)
+    with pytest.raises(ValueError, match="aday olarak kalır"):
+        standard_promote(kasa, SLUG, A, expected_hash=_hash(_line(kasa, "Denemeler.md", A)))
+    assert _snapshot(kasa) == before
+
+
+def test_aas_candidate_is_not_promoted_by_number_or_without_an_id(kasa):
+    _add(kasa, A)
+    standard_add_candidate(kasa, SLUG, "Kimliksiz", source="ai-asset-studio")
+    before = _snapshot(kasa)
+    for number in (1, 2):
+        with pytest.raises(ValueError, match="numarayla"):
+            standard_promote(kasa, SLUG, number)
+    assert _snapshot(kasa) == before
+
+
+def test_second_promote_and_return_of_a_retired_lesson_are_refused(kasa):
+    _add(kasa, A)
+    line = _line(kasa, "Denemeler.md", A)
+    standard_promote(kasa, SLUG, A, expected_hash=_hash(line))
+    before = _snapshot(kasa)
+    with pytest.raises(ValueError, match="yok"):
+        standard_promote(kasa, SLUG, A, expected_hash=_hash(line))
+    assert _snapshot(kasa) == before
+    # A newer version that is on the card already may replace the old one.
+    _add(kasa, "aas-0123456789 v2", "Yeni hâli")
+    v2 = _line(kasa, "Denemeler.md", "aas-0123456789 v2")
+    standard_promote(kasa, SLUG, "aas-0123456789 v2", expected_hash=_hash(v2))
+    standard_record(kasa, SLUG, outcome="ok", diff_note=v2.split(" · ", 2)[2], supersedes=A, expected_hash=_hash(line))
+    assert v2 in _text(kasa, "Kart.md") and A not in _text(kasa, "Kart.md")
+    _add(kasa, A)
+    before = _snapshot(kasa)
+    with pytest.raises(ValueError, match="emekli"):
+        standard_promote(kasa, SLUG, A, expected_hash=_hash(_line(kasa, "Denemeler.md", A)))
+    assert _snapshot(kasa) == before and line[2:] in _text(kasa, "Denemeler.md")
+
+
+_RACE = """
+import sys, time
+from pathlib import Path
+from brain_eleven.vault.standards import standard_add_candidate, standard_promote
+vault, go, job, ref, digest = sys.argv[1:]
+print("hazır", flush=True)
+while not Path(go).exists():
+    time.sleep(0.002)
+try:
+    if job == "promote":
+        standard_promote(vault, "sis-karti", ref, expected_hash=digest)
+    else:
+        standard_add_candidate(vault, "sis-karti", f"GERİ ÇEKİLDİ [{ref}]: yanlış.", source="ai-asset-studio")
+    print("tamam")
+except ValueError:
+    print("ret")
+"""
+
+
+@pytest.mark.parametrize("other", ["promote", "withdraw"])
+def test_two_processes_at_once_leave_one_clean_result(kasa, tmp_path, other):
+    _add(kasa, A)
+    line = _line(kasa, "Denemeler.md", A)
+    go = tmp_path / "basla"
+    env = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1", "PYTHONPATH": os.pathsep.join(p for p in sys.path if p)}
+    runs = [
+        subprocess.Popen([sys.executable, "-c", _RACE, str(kasa), str(go), job, A, _hash(line)], env=env, encoding="utf-8",
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        for job in ("promote", other)
+    ]
+    try:
+        for run in runs:
+            assert run.stdout.readline().strip() == "hazır", run.stderr.read()
+        go.touch()
+        out = [run.communicate(timeout=60)[0].strip() for run in runs]
+    finally:
+        for run in runs:
+            run.kill()
+    card, trials = _text(kasa, "Kart.md"), _text(kasa, "Denemeler.md")
+    if other == "promote":
+        assert sorted(out) == ["ret", "tamam"] and card.count(line) == 1 and line not in trials
+    else:
+        assert out[1] == "tamam" and "GERİ ÇEKİLDİ" in trials
+        assert (card.count(line), trials.count(line)) == ((1, 0) if out[0] == "tamam" else (0, 1))

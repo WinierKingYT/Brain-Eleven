@@ -9,7 +9,7 @@ import re
 import sqlite3
 from typing import Any
 
-from brain_eleven.runtime.secret_check import contains_secret
+from brain_eleven.runtime.capture_safety import has_secret
 from brain_eleven.runtime.token_estimate import ConservativeTokenEstimator
 
 from .frontmatter import escape_headings, extract_links, first_meaningful_sentence, note_description, soz_suffix
@@ -146,7 +146,7 @@ def _format_open_questions_excerpt(body: str, q_tokens: list[str]) -> str:
     scored: list[tuple[int, int, dict[str, Any]]] = []
     for idx, it in enumerate(items):
         raw_text = f"{it.get('raw_line', '')} {it.get('answer', '')}"
-        if contains_secret(raw_text):
+        if has_secret(raw_text):
             continue
         it_toks = set(
             tokenize(f"{it.get('question', '')} {it.get('context_link', '')} {it.get('answer', '')}")
@@ -321,6 +321,7 @@ def build_context_pack(
         if task_text
         else []
     )
+    vector_parts = {hit["rel_path"]: hit["vector_part"] for hit in search_hits if hit.get("vector_part")}
     kn_ranked: list[tuple[float, str, sqlite3.Row]] = []
     seen_kn: set[str] = set()
     for hit in search_hits:
@@ -437,7 +438,7 @@ def build_context_pack(
                 continue
             if rel_path in seen_paths or sha in seen_hashes:
                 continue
-            if contains_secret(rel_path) or contains_secret(title):
+            if has_secret(rel_path) or has_secret(title):
                 continue
 
             if sec_name == "knowledge":
@@ -462,7 +463,7 @@ def build_context_pack(
                     row["body"], q_tokens, max_chars=2400
                 )
             else:
-                raw_excerpt = build_match_excerpt(row["body"], q_tokens, max_chars=2400)
+                raw_excerpt = build_match_excerpt(row["body"], q_tokens, max_chars=2400, part=vector_parts.get(rel_path, ""))
             if not raw_excerpt:
                 safe_lines = _scrub_secret_lines(row["body"])
                 raw_excerpt = "\n".join(safe_lines[:8])

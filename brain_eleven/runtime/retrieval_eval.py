@@ -618,11 +618,44 @@ def evaluate_long_cases(vault: str | Path, *, splits: tuple[str, ...] = ("dev", 
     return out
 
 
-def evaluate_uzun_not_cases(vault: str | Path, *, splits: tuple[str, ...] = ("dev", "holdout")) -> dict[str, Any]:
-    """Is the answer sentence of a long note in the hook text, and in that note's own excerpt? Runs on a temp vault copy."""
+def embedding_coverage(notes: list[tuple[str, str]]) -> dict[str, Any]:
+    """How much text of these ``(title, body)`` notes no vector holds: a long first paragraph is cut, and so is the end."""
+    from brain_eleven.vault.embeddings import _scrub_body_keep_paragraphs, chunk_note_for_embedding
+
+    def _size(text: str) -> int:
+        return len("".join(text.split()))
+
+    out = {"notes": len(notes), "first_paragraph_cut": 0, "end_missing": 0, "chars": 0, "chars_missing_first": 0, "chars_missing_end": 0}
+    for title, body in notes:
+        paras = [p for p in re.split(r"\n\s*\n+", _scrub_body_keep_paragraphs(body)) if p.strip()]
+        if paras and paras[0].strip().lstrip("#").strip() == title.strip():
+            paras = paras[1:]
+        if not paras:
+            continue
+        chunks = chunk_note_for_embedding(title, body)
+        first = _size(paras[0]) - _size(chunks[0].removeprefix(title.strip()))
+        end = sum(map(_size, paras[1:])) - sum(map(_size, chunks[1:]))
+        out["chars"] += sum(map(_size, paras))
+        out["first_paragraph_cut"] += first > 0
+        out["end_missing"] += end > 0
+        out["chars_missing_first"] += first
+        out["chars_missing_end"] += end
+    return out
+
+
+def evaluate_uzun_not_cases(
+    vault: str | Path, *, splits: tuple[str, ...] = ("dev", "holdout"), embed_config: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    """Is the answer sentence of a long note in the hook text, and in that note's own excerpt? Runs on a temp vault copy.
+
+    ``note_given_answer_missing``: the right note came without the answer sentence, so it was cut or another section was
+    shown. ``followup``: a second question on a note whose other part was given earlier in the same session.
+    *embed_config* (``model``, ``dims``, ``url``) adds vector search, made on the copy.
+    """
     data = json.loads(DEFAULT_UZUN_NOT.read_text(encoding="utf-8-sig"))
     bodies = {n["path"]: n["body"] for n in data["notes"]}
     out: dict[str, Any] = {"vault": str(vault), "by_split": {}}
+    estimator = ConservativeTokenEstimator()
     with tempfile.TemporaryDirectory(prefix="b11-uzun-not-") as tmp:
         vault_root = Path(tmp) / "kasa"
         shutil.copytree(vault, vault_root)
@@ -631,14 +664,33 @@ def evaluate_uzun_not_cases(vault: str | Path, *, splits: tuple[str, ...] = ("de
                 (vault_root / rel_path).parent.mkdir(parents=True, exist_ok=True)
                 (vault_root / rel_path).write_text(body, encoding="utf-8")
             sync_vault(vault_root)
+            if embed_config is not None and embed_config.get("enabled", True):
+                from brain_eleven.vault.embeddings import enable_embeddings, sync_embeddings
+                from brain_eleven.vault.frontmatter import extract_title, parse_note
+
+                enable_embeddings(vault_root, **{k: v for k, v in embed_config.items() if k in ("model", "dims", "url")})
+                out["embed"] = {k: v for k, v in sync_embeddings(vault_root).items() if k in ("status", "embedded_notes", "failed_notes")}
+                parsed = [(rel_path, *parse_note(text)) for rel_path, text in bodies.items()]
+                out["embed"]["coverage"] = embedding_coverage([(extract_title(rel, fm, body), body) for rel, fm, body in parsed])
             for split in splits:
                 rows = []
+                earlier: dict[str, str] = {}
+                followups: list[tuple[bool, bool, int]] = []
                 for case in (c for c in data["cases"] if c["split"] == split):
                     question = case["question"]
+                    started = time.perf_counter()
                     _, returned, text = _run_door("hook", vault_root, question, None, split, len(rows), vault_root, [])
+                    elapsed_ms = (time.perf_counter() - started) * 1000.0
+                    if case["target"] in earlier:
+                        for asked in (earlier[case["target"]], question):
+                            _, later, later_text = _run_door("hook", vault_root, asked, None, f"{split}-devam", len(rows), vault_root, [])
+                        followups.append((case["target"] in later, case["answer"] in later_text, estimator.estimate(later_text).count if later_text else 0))
+                    earlier.setdefault(case["target"], question)
                     tokens = [t for t, _, _ in expand_query_tokens(list(dict.fromkeys(meaningful_tokens(question))), vault=vault_root)[0]]
                     excerpt = build_match_excerpt(bodies[case["target"]], tokens, max_chars=700)
-                    rows.append((case["target"] in returned, case["answer"] in text, case["answer"] in excerpt, len(text)))
+                    others = sum(path != case["target"] for path in returned)
+                    tokens = estimator.estimate(text).count if text else 0
+                    rows.append((case["target"] in returned, case["answer"] in text, case["answer"] in excerpt, len(text), others, tokens, elapsed_ms))
                 n = len(rows)
                 out["by_split"][split] = {
                     "cases_total": n,
@@ -647,6 +699,16 @@ def evaluate_uzun_not_cases(vault: str | Path, *, splits: tuple[str, ...] = ("de
                     "answer_in_excerpt": round(sum(r[2] for r in rows) / n, 4),
                     "chars_mean": round(sum(r[3] for r in rows) / n, 1),
                     "chars_max": max(r[3] for r in rows),
+                    "note_given_answer_missing": round(sum(r[0] and not r[1] for r in rows) / n, 4),
+                    "other_notes_mean": round(sum(r[4] for r in rows) / n, 2),
+                    "tokens_mean": round(sum(r[5] for r in rows) / n, 1),
+                    "latency_median_ms": round(statistics.median(r[6] for r in rows), 1),
+                    "followup": {
+                        "cases": len(followups),
+                        "note_in_hook": sum(f[0] for f in followups),
+                        "answer_in_hook": sum(f[1] for f in followups),
+                        "tokens_mean": round(sum(f[2] for f in followups) / len(followups), 1) if followups else 0.0,
+                    },
                 }
         finally:
             shutil.rmtree(state_dir_for_vault(vault_root), ignore_errors=True)
@@ -767,7 +829,7 @@ def run_retrieval_eval(
         state_target = f_vault
 
     if case_set == "uzun_not":
-        sets_out["uzun_not"] = evaluate_uzun_not_cases(f_vault)
+        sets_out["uzun_not"] = evaluate_uzun_not_cases(f_vault, embed_config=embed_config)
         state_target = f_vault
 
     if case_set == "standard":
@@ -892,7 +954,9 @@ def format_retrieval_eval_text(result: dict[str, Any]) -> str:
             lines.append(f"\n[uzun_not] {sdata.get('vault')}")
             lines.extend(
                 f"  [{sp}] answer in hook={r['answer_in_hook']} in excerpt={r['answer_in_excerpt']} "
-                f"note={r['note_in_hook']} chars(mean/max)={r['chars_mean']}/{r['chars_max']}"
+                f"note={r['note_in_hook']} chars(mean/max)={r['chars_mean']}/{r['chars_max']} "
+                f"note without answer={r['note_given_answer_missing']} other notes={r['other_notes_mean']} tokens={r['tokens_mean']} "
+                f"ms={r['latency_median_ms']} follow-up answer={r['followup']['answer_in_hook']}/{r['followup']['cases']}"
                 for sp, r in sdata["by_split"].items()
             )
             continue

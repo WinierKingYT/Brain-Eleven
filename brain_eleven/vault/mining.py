@@ -30,6 +30,7 @@ from .index import (
 from .paths import state_dir_for_vault, validate_vault_root
 from .questions import ask_question
 from .records import _local_now, log_daily_activity, write_learning
+from .search_text import is_harness_report
 from .writer import note_edit, note_read
 
 MIN_USER_TURNS = 6
@@ -308,7 +309,7 @@ def _extract_claude_blocks(blocks: Any) -> tuple[list[str], list[str], list[str]
             if blk.get("is_error") is True:
                 rc = blk.get("content")
                 err_txt = rc if isinstance(rc, str) else json.dumps(rc, ensure_ascii=False)
-                clean_err = _clean_line(err_txt)[:200]
+                clean_err = _clean_line(err_txt)  # clipped later, after the secret check
                 if clean_err:
                     errors.append(clean_err)
     return texts, errors, files
@@ -399,6 +400,29 @@ def _codex_to_claude(entry: dict[str, Any], *, response_user: bool) -> dict[str,
     return None
 
 
+TYPED_REQUESTS_KEPT = 20
+
+
+_COMMAND_RE = re.compile(r"<command-(name|args)>(.*?)</command-\1>", re.DOTALL)
+
+
+# Settings of the program itself, no request to the agent.
+_SETTING_COMMANDS = frozenset(
+    "add-dir agents clear compact config context copy cost doctor effort exit export fast help hooks ide login logout mcp memory"
+    " model output-style permissions plugin privacy-settings quit release-notes rename resume rewind status statusline"
+    " terminal-setup theme usage vim".split()
+)
+
+
+def _typed_command(text: str) -> str:
+    """``/name arguments`` as the user typed it; settings commands stay noise."""
+    if not text.lstrip().startswith("<command-"):
+        return text
+    parts = {name: value.strip() for name, value in _COMMAND_RE.findall(text)}
+    name = parts.get("name", "").lstrip("/")
+    return f"/{name} {parts.get('args', '')}".strip() if name and name not in _SETTING_COMMANDS else text
+
+
 def recent_requests_from_transcript(
     transcript_path: str | Path,
     *,
@@ -420,6 +444,7 @@ def recent_requests_from_transcript(
             stream.readline()  # drop the partial first line
         raw = stream.read().decode("utf-8", errors="replace")
     requests: list[str] = []
+    typed: list[str] = []
     files: list[str] = []
     response_user = '"user_message"' not in raw
     for line in raw.splitlines():
@@ -432,7 +457,7 @@ def recent_requests_from_transcript(
             continue
         if isinstance(entry, dict):
             entry = _codex_to_claude(entry, response_user=response_user)
-        if not isinstance(entry, dict) or entry.get("isMeta") is True or entry.get("isCompactSummary") is True:
+        if not isinstance(entry, dict) or any(entry.get(k) is True for k in ("isMeta", "isCompactSummary", "isSidechain")):
             continue
         msg = entry.get("message") if isinstance(entry.get("message"), dict) else None
         etype = str(entry.get("type") or "").strip().lower()
@@ -446,13 +471,18 @@ def recent_requests_from_transcript(
                     files.remove(clean_fn)
                 files.append(clean_fn)
         if etype == "user" or (not etype and role == "user"):
-            text = _clean_line(" ".join(t for t in texts if t.strip()))
-            if not text or text.casefold().startswith(_TRANSCRIPT_NOISE_PREFIXES):
+            texts = [_typed_command(t) for t in texts]
+            # One message can hold typed text and harness blocks: only the typed ones are the user's words.
+            texts = [t for t in texts if t.strip() and not t.lstrip().casefold().startswith(_TRANSCRIPT_NOISE_PREFIXES) and not is_harness_report(t)]
+            text = _clean_line(" ".join(texts))
+            if not text:
                 continue
             requests.append(text)
+            typed.append("\n".join(texts))
     # The secret check is the costly part; run it only on the newest items until enough clean ones are kept
     # (B24: Stop calls this every turn). Same result as checking every item.
-    return {"requests": _newest_clean(requests, limit), "changed_files": _newest_clean(files, 8)}
+    # "typed": the newest requests with their line breaks, NOT checked for secrets.
+    return {"requests": _newest_clean(requests, limit), "changed_files": _newest_clean(files, 8), "typed": typed[-TYPED_REQUESTS_KEPT:], "partial": size > max_bytes or len(typed) > TYPED_REQUESTS_KEPT}
 
 
 def _newest_clean(items: list[str], limit: int) -> list[str]:
@@ -494,9 +524,9 @@ def parse_transcript_jsonl(
             changed_files.append(clean_name)
 
     def _add_error(err: str) -> None:
-        clean_err = _clean_line(err)[:200]
-        if clean_err and not _has_secret(clean_err) and clean_err not in tool_errors:
-            tool_errors.append(clean_err)
+        clean_err = _clean_line(err)
+        if clean_err and not _has_secret(clean_err) and clean_err[:200] not in tool_errors:
+            tool_errors.append(clean_err[:200])
 
     def _flush_turn() -> None:
         nonlocal current_user, current_assistant_final

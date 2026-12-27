@@ -40,6 +40,10 @@ def _emit(client: str, result: dict) -> None:
     """Write the hook result. Codex adds plain stdout as developer context, so it gets nothing when empty."""
     if client == "codex" and not result:
         return
+    if isinstance(result.get("stdout"), str):  # Claude's PreCompact reads plain text, not JSON
+        sys.stdout.buffer.write(result["stdout"].encode("utf-8") + b"\n")
+        sys.stdout.buffer.flush()
+        return
     print(json.dumps(result, ensure_ascii=True), flush=True)
 
 

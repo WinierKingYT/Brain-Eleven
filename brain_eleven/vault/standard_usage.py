@@ -72,10 +72,10 @@ def rule_file_slug(file_path: str | None) -> str | None:
 def _clean(value: Any) -> str | None:
     if value is None:
         return None
-    text = " ".join(str(value).split())[:_FIELD_MAX]
+    text = " ".join(str(value).split())
     if not text or contains_secret(text) or contains_any_secret(text):
         return None
-    return text
+    return text[:_FIELD_MAX]
 
 
 def _rotate_if_needed(path: Path) -> None:

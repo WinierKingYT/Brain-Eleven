@@ -10,6 +10,8 @@ import re
 from typing import Any
 from urllib.parse import unquote
 
+from brain_eleven.runtime.capture_safety import has_secret
+
 _FENCED_CODE = re.compile(r"(```|~~~)[\s\S]*?\1", re.MULTILINE)
 _INLINE_CODE = re.compile(r"(`+)[^\n]*?\1")
 _WIKILINK = re.compile(r"\[\[([^\]\n]+)\]\]")
@@ -641,6 +643,8 @@ def note_description(frontmatter: dict[str, Any] | None) -> str:
     if not isinstance(raw, str):
         return ""
     line = " ".join(raw.split())
+    if has_secret(line):  # before the cut: half a key is no longer recognized
+        return ""
     if len(line) > DESCRIPTION_MAX_CHARS:
         line = line[: DESCRIPTION_MAX_CHARS - 1].rstrip() + "…"
     return line

@@ -18,8 +18,14 @@ Paket kayıtlarına (PyPI vb.) yayın yapılmaz.
 ## [Yayınlanmadı]
 
 - **Doğru ders karta geçer:** `standard-record --promote` ve `--supersedes` sıra numarası yerine dersin kimliğini de alır (`"aas-0123456789 v1"`). Kimlikle çağırırken okunan satırın SHA-256 özeti (`--expected-hash`) zorunludur; satır değişmişse hiçbir şey yazılmaz. Numaralı yol çalışmaya devam eder.
-- `GERİ ÇEKİLDİ [kimlik]` satırı olan aday, numarayla da kimlikle de karta alınamaz.
+- `GERİ ÇEKİLDİ [kimlik]` satırı olan ya da karttan emekli edilmiş ders, aynı sürümle bir daha karta alınamaz; eski kaydı silinmez.
+- **AI Asset Studio dersi kanıtsız karta geçmez:** kaynağı AI Asset Studio olan ya da `[aas-… v1]` kimliği taşıyan ders `--diff-note` ile yazılamaz; yalnız aday olarak eklenip kimlik ve özetle alınır. Kanıtı, geçerli olduğu ve olmadığı yer ya da başka bir asset ailesinde bağımsız kalite sonucu eksikse reddedilir; teknik pilot yetmez. Öteki kartlarda bir şey değişmez.
 - Kart özü uzun bir dersi kısaltırken "geçerli değil:" koşulunu artık kesmez; önceden 237 karakterden uzun ilk cümlede koşulun sonu düşüyordu.
+- **Sıkıştırmadan sonra karışma yok:** Uzun oturum sıkıştırılınca ajan yalnız kendi oturumunun son isteğini ve senin koyduğun sınırları geri alır. Kart yoksa başka oturumunkini göstermez, UNKNOWN yazar; sığmayan ya da kaçan ne varsa sayısını ve yerini söyler.
+- Claude'da sıkıştırma özetine neyin korunacağı artık gerçekten iletilir (eski mesaj hiç okunmuyordu). Codex'te kart sıkıştırmadan sonraki açılışta gelir. Antigravity'de böyle bir olay yok.
+- **Doğru bölüm:** Yalnız anlamca bulunan uzun nottan ilk satırlar değil, eşleşen bölüm gelir. Not değiştiyse eski anlam kaydı sayılmaz.
+- **Aynı notun başka bölümü:** Bir notun bir parçası verildi diye geri kalanı oturum boyunca susturulmaz; verilen cümle de yinelenmez.
+- **Gizli bilgi:** Şifre, anahtar ve oturum bilgisi süzgeci arama, bağlam, özet ve başlık dahil bütün çıktılarda aynı iki denetimi kullanır; anahtar bloğu notun kalanını yutmaz.
 
 ## [2.24.0] - 2026-12-26
 

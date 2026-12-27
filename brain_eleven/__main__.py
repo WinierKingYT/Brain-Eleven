@@ -717,7 +717,7 @@ def main(argv: list[str] | None = None) -> int:
                     "project": args.project,
                     "trace_id": clean_trace,
                     "count": len(hits),
-                    "hits": [{k: v for k, v in hit.items() if k != "body"} for hit in hits],
+                    "hits": [{k: v for k, v in hit.items() if k not in ("body", "vector_part")} for hit in hits],
                 }
             elif args.command == "note-read":
                 from .vault import note_read
