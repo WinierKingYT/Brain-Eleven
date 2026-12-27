@@ -349,8 +349,8 @@ _FENCED_RE = re.compile(r"^(`{3,}|~{3,}).*?^\1", re.DOTALL | re.MULTILINE)
 _LOG_LINE_RE = re.compile(r"\s*\[?(?:\d{4}-\d\d-\d\d[T ]\d|\d\d:\d\d:\d\d|(?:INFO|WARN(?:ING)?|ERROR|DEBUG|TRACE)\s*[]:|])")
 
 
-def constraint_sentences(text: str) -> list[str]:
-    """The sentences of a request that forbid or limit something, found by wording: some are missed, some are not limits."""
+def sentences(text: str) -> list[str]:
+    """The sentences and list items of a request, without fenced blocks, log lines and the middle of a huge paste."""
     text = _FENCED_RE.sub("\n", re.sub(r"^\s*/[\w:-]+\s+", "", text))  # "/name" before a request is no part of it
     if len(text) > MAX_SCAN_CHARS:  # a pasted log or file: the request itself is at the start or the end
         text = f"{text[:MAX_SCAN_CHARS // 2]}\n{text[-MAX_SCAN_CHARS // 2:]}"
@@ -359,9 +359,17 @@ def constraint_sentences(text: str) -> list[str]:
         if _LOG_LINE_RE.match(part):
             continue
         line = " ".join(_BULLET_RE.sub("", part.strip()).split())
-        if 2 <= len(line.split()) and (is_correction(line) or (len(line) <= MAX_CHARS and _LIMIT_RE.search(_normalize(line)))):
+        if line:
             out.append(line)
     return out
+
+
+def constraint_sentences(text: str) -> list[str]:
+    """The sentences of a request that forbid or limit something, found by wording: some are missed, some are not limits."""
+    return [
+        line for line in sentences(text)
+        if 2 <= len(line.split()) and (is_correction(line) or (len(line) <= MAX_CHARS and _LIMIT_RE.search(_normalize(line))))
+    ]
 
 
 def rule_hash(line: str) -> str:

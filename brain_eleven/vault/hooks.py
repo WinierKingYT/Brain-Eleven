@@ -940,6 +940,7 @@ def _fallback_card_path(vault_root: Path, project: str | None) -> Path:
 # B34: parallel sessions in one project each keep their own card next to the shared "newest" card.
 SESSION_CARD_KEEP = 8
 COMPACT_LIMITS_CHARS = 900  # (tahmin) room kept for the user's limits after a compaction
+COMPACT_ENDED_CHARS = 400
 COMPACT_REQUEST_CHARS = 700
 LEFT_OUT_CHARS = 400
 SESSION_CARD_MAX_AGE_S = 7 * 24 * 3600
@@ -1771,8 +1772,6 @@ def handle_user_prompt(
 
 
 CARD_REQUEST_CHARS = 2000
-CARD_LIMIT_CHARS = 240
-CARD_LIMITS_KEPT = 60
 
 
 def _transcript_card_fields(
@@ -1798,19 +1797,19 @@ def _transcript_card_fields(
         files = [_fit_text(_scrub_text(f), 80) for f in recent["changed_files"]]
         own: dict[str, Any] = {"transcript": t_path.strip(), "partial": bool(recent.get("partial")), "unseen": unseen, "other_session": others}
         if last:
-            from .corrections import MAX_SCAN_CHARS, constraint_sentences
+            from .corrections import MAX_SCAN_CHARS
 
             whole = _scrub_text(requests[-1])
             # The whole message is judged, as for the requests: a key cut over two lines is not seen line by line.
             typed = [e["text"] for e in events]
             safe = [text for text in typed if not _is_secret_line(" ".join(text.split()))]
             own["partial"] = own["partial"] or any(len(text) > MAX_SCAN_CHARS for text in safe)
-            limits = [s for text in reversed(safe) for s in constraint_sentences(_scrub_text(text))]
-            limits = list(dict.fromkeys(s for s in limits if not _is_secret_line(s)))
             own.update(
                 last_request=whole[:CARD_REQUEST_CHARS], last_request_chars=len(whole),
-                limits=[_fit_text(s, CARD_LIMIT_CHARS) for s in limits[:CARD_LIMITS_KEPT]], limits_total=len(limits),
                 hidden_requests=len(typed) - len(safe), last_hidden=typed[-1:] != safe[-1:],
+                marks=[_event_key(client, session_id, text) for text in typed],
+                # Only for the card writer, never stored: it applies them to the limits of the earlier card.
+                messages=[{**e, "text": _scrub_text(e["text"])} for e in events if e["text"] in safe],
             )
         return last, reqs[-2:], [f for f in files if f], own
     except Exception:
@@ -1897,17 +1896,85 @@ def _write_fallback_card(
     if not behind and (last_prompt or summary or not own_prev.get("last_prompt")):
         try:
             own = dict(own or {})
-            # The transcript is read from its end only: limits seen at an earlier stop stay.
-            merged = list(dict.fromkeys([*own.get("limits", []), *(own_prev.get("limits") or [])]))
-            if merged:
-                own["limits"] = merged[:CARD_LIMITS_KEPT]
-                own["limits_total"] = max(len(merged), int(own.get("limits_total") or 0), int(own_prev.get("limits_total") or 0))
+            _follow_card_limits(own, own_prev)
             own_card = {**card, **own, "user_events": user_events, "where": _where_label(cwd), "started_ns": min(started_ns, now_ns)}
             _atomic_write_json(sess_path, own_card)
             _prune_session_cards(sess_path.parent, now_ns)
         except OSError:
             pass
     _atomic_write_json(fb_path, card)
+
+
+def _follow_card_limits(own: dict[str, Any], prev: dict[str, Any]) -> None:
+    """Bring the earlier card's limits up to date with the messages read now.
+
+    The transcript is read from its end only. When the earlier card's last messages are not in that part, a later word
+    about its limits may be missing too, so they are marked as not checked.
+    """
+    from .limits import follow_limits
+
+    old = [dict(rec) for rec in prev.get("user_limits") or [] if isinstance(rec, dict) and rec.get("text") and rec.get("state")]
+    # Cards of 2.24 and before: plain texts, newest first, without the messages that may have lifted them.
+    old = old or [{"text": str(text), "at": "", "state": "active"} for text in reversed(prev.get("limits") or [])]
+    marks, before = own.get("marks") or [], (prev.get("marks") or [])[-3:]
+    joined = bool(before) and any(marks[i : i + len(before)] == before for i in range(len(marks)))
+    if not joined:
+        for rec in old:
+            rec["unchecked"] = True
+    own["user_limits"], own["unclear"], own["limits_dropped"] = follow_limits(own.pop("messages", []), old, prev.get("unclear") or [])
+    own.setdefault("marks", prev.get("marks") or [])
+
+
+def _limit_lines(card: dict[str, Any]) -> list[str]:
+    """The limits that hold, newest first; then those the user ended, so a summary that still has them is not followed."""
+    records = [rec for rec in reversed(card.get("user_limits") or []) if isinstance(rec, dict)]
+    held = [rec for rec in records if rec.get("state") not in ("lifted", "replaced")]
+    ended = [rec for rec in records if rec.get("state") in ("lifted", "replaced")]
+
+    def source(rec: dict[str, Any], key: str = "at") -> str:
+        return f", {rec[key]}" if rec.get(key) else ""
+
+    def held_line(rec: dict[str, Any]) -> str:
+        text, by = rec["text"], _fit_text(str(rec.get("by") or ""), 160)
+        if rec.get("state") == "partial":
+            return f"  - {text} (sonradan kısmi ya da koşullu izin: «{by}»{source(rec, 'by_at')})"
+        if rec.get("state") == "conflict":
+            return f"  - UNKNOWN: {text} (daha yeni söz çelişiyor olabilir: «{by}»{source(rec, 'by_at')}; son söz geçerlidir, emin değilsen sor)"
+        if rec.get("unchecked"):
+            return f"  - {text} (önceki karttan; arada kaldırılmış olabilir)"
+        return f"  - {text}"
+
+    def fitted(rows: list[str], room: int) -> list[str]:
+        shown: list[str] = []
+        for row in rows:
+            if sum(map(len, shown)) + len(row) > room:
+                break
+            shown.append(row)
+        return shown
+
+    lines: list[str] = []
+    if held:
+        shown = fitted([held_line(rec) for rec in held], COMPACT_LIMITS_CHARS)
+        lines.append("- **Kullanıcının koyduğu sınırlar** (en yeni üstte; kaydın son bölümünden kelimeyle bulundu, eksik olabilir):")
+        lines += shown
+        hidden = len(held) - len(shown) + int(card.get("limits_dropped") or 0)
+        if hidden:
+            lines.append(f"  - ({hidden} sınır sığmadı, tamamı oturum kaydında)")
+    if ended:
+        shown = fitted(
+            [f"  - «{_fit_text(rec['text'], 120)}» yerine: «{_fit_text(str(rec.get('by') or ''), 120)}»{source(rec, 'by_at')}" for rec in ended],
+            COMPACT_ENDED_CHARS,
+        )
+        lines.append("- **Kullanıcının kaldırdığı ya da değiştirdiği sınırlar** (geçerli DEĞİL, özette geçse de uyma):")
+        lines += shown
+        if len(ended) > len(shown):
+            lines.append(f"  - ({len(ended) - len(shown)} tanesi sığmadı)")
+    for item in card.get("unclear") or []:
+        lines.append(
+            f"- UNKNOWN: «{_fit_text(str(item.get('text') or ''), 80)}» sözünün hangi sınır için söylendiği belli değil{source(item)}; "
+            "hiçbir sınır bununla kaldırılmadı."
+        )
+    return lines
 
 
 def _compact_card_text(card: dict[str, Any] | None, sess: dict[str, Any], transcript: Any) -> str:
@@ -1938,18 +2005,7 @@ def _compact_card_text(card: dict[str, Any] | None, sess: dict[str, Any], transc
         lines.append(f"- UNKNOWN: {card['hidden_requests']} istek gizli bilgi içerdiği için karta alınmadı; son istek onlardan biri olabilir.")
     if card.get("partial"):
         lines.append("- Oturum kaydının tamamı taranmadı: bazı sınırlar burada olmayabilir.")
-    limits = [str(x) for x in card.get("limits") or []]
-    shown: list[str] = []
-    for text in limits:
-        if sum(map(len, shown)) + len(text) > COMPACT_LIMITS_CHARS:
-            break
-        shown.append(text)
-    if limits:
-        lines.append("- **Kullanıcının koyduğu sınırlar** (en yeni üstte; kaydın son bölümünden kelimeyle bulundu, eksik olabilir):")
-        lines += [f"  - {text}" for text in shown]
-        hidden = int(card.get("limits_total") or len(limits)) - len(shown)
-        if hidden > 0:
-            lines.append(f"  - ({hidden} sınır sığmadı, tamamı oturum kaydında)")
+    lines += _limit_lines(card)
     if request:
         cut = _fit_text(request, COMPACT_REQUEST_CHARS)
         total = int(card.get("last_request_chars") or len(request))
@@ -2109,7 +2165,7 @@ def handle_pre_compact(vault: str | Path, payload: dict[str, Any], *, client: st
         return {
             "stdout": (
                 "Brain-Eleven (PreCompact): Özette şunları kaybetme: kullanıcının geçerli son isteği ve koyduğu sınırlar (yasaklar, "
-                "sıra, sayı, kapsam; kendi sözleriyle), verilen kararlar, değişen dosyalar, denenip olmayan yollar ve bitmemiş adımlar. "
+                "sıra, sayı, kapsam; kendi sözleriyle; sonradan kaldırdığını ya da değiştirdiğini geçerli yazma), verilen kararlar, değişen dosyalar, denenip olmayan yollar ve bitmemiş adımlar. "
                 f"Emin olmadığını UNKNOWN yaz. Bitmemiş işlere şunu ekle: {handoff_rel} devir kartı ve {threads_rel} açık konuları güncel mi, bak."
             )
         }

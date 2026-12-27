@@ -350,3 +350,54 @@ def test_message_typed_while_the_agent_works_is_read(tmp_path):
             out.write(json.dumps({"type": "attachment", "attachment": att}, ensure_ascii=False) + "\n")
     ctx = _compact(vault, repo, "a", t)
     assert "**Son istek:** Önce haritayı çiz" in ctx and "Ajan raporu" not in ctx
+
+
+HELD, ENDED = "**Kullanıcının koyduğu sınırlar**", "**Kullanıcının kaldırdığı ya da değiştirdiği sınırlar**"
+
+
+def _held(ctx: str) -> str:
+    return ctx.split(HELD)[1].split("\n- ")[0] if HELD in ctx else ""
+
+
+@pytest.mark.parametrize("client", ["claude", "codex"])
+def test_a_lifted_limit_does_not_come_back_after_compactions(tmp_path, client):
+    vault, repo, _ = _setup(tmp_path)
+    said = ["Veritabanına asla dokunma.\nBelgeleri silme.", "Veritabanına artık dokunabilirsin.", "Rengi mavi yap", "Başlığı büyüt", "Testleri çalıştır"]
+    for more in ([], ["Menüyü ekle"], ["Kaydet düğmesini ekle"]):
+        said += more
+        ctx = _compact(vault, repo, "a", _transcript(tmp_path / "a.jsonl", said, []), client)
+        assert "Veritabanı" not in _held(ctx) and "Belgeleri silme." in _held(ctx)
+        assert ENDED in ctx and "«Veritabanına asla dokunma.» yerine: «Veritabanına artık dokunabilirsin.»" in ctx
+    said.append("Veritabanına asla dokunma.")
+    ctx = _compact(vault, repo, "a", _transcript(tmp_path / "a.jsonl", said, []), client)
+    assert "Veritabanına asla dokunma." in _held(ctx) and ENDED not in ctx
+
+
+def test_limits_are_unchecked_when_messages_between_two_cards_were_not_read(tmp_path):
+    vault, repo, _ = _setup(tmp_path)
+    _stop(vault, repo, "a", _transcript(tmp_path / "a.jsonl", ["Veritabanına asla dokunma."], []))
+    # The permission lies in a part neither card has read.
+    later = [f"iş {i}" for i in range(25)]
+    ctx = _compact(vault, repo, "a", _transcript(tmp_path / "a.jsonl", ["Veritabanına asla dokunma.", "Veritabanına artık dokunabilirsin.", *later], []))
+    assert "Veritabanına asla dokunma. (önceki karttan; arada kaldırılmış olabilir)" in _held(ctx)
+
+
+def test_permission_in_one_session_or_client_leaves_the_others_alone(tmp_path):
+    vault, repo, _ = _setup(tmp_path)
+    ban, free = "Veritabanına asla dokunma.", "Veritabanına artık dokunabilirsin."
+    texts = {("claude", "a"): [ban], ("codex", "a"): [ban, free], ("claude", "b"): [ban, free]}
+    for _ in range(2):  # twice in turn: the second compact reads the cards of the first
+        got = {
+            (client, sid): _compact(vault, repo, sid, _transcript(tmp_path / f"{client}-{sid}.jsonl", said, []), client)
+            for (client, sid), said in texts.items()
+        }
+    assert ban in _held(got["claude", "a"]) and free not in got["claude", "a"]
+    assert not _held(got["codex", "a"]) and not _held(got["claude", "b"])
+
+
+def test_unclear_words_are_shown_with_their_source(tmp_path):
+    vault, repo, _ = _setup(tmp_path)
+    ctx = _compact(vault, repo, "a", _transcript(tmp_path / "a.jsonl", ["Veritabanına asla dokunma.", "iptal et"], []))
+    assert "Veritabanına asla dokunma." in _held(ctx) and "UNKNOWN: «iptal et» sözünün hangi sınır için" in ctx
+    ctx = _compact(vault, repo, "b", _transcript(tmp_path / "b.jsonl", ["Veritabanına asla dokunma.", "Veritabanındaki test tablosuna dokunabilirsin."], []))
+    assert "(sonradan kısmi ya da koşullu izin: «Veritabanındaki test tablosuna dokunabilirsin.»" in _held(ctx)
