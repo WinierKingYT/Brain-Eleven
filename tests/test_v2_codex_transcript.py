@@ -71,9 +71,9 @@ def test_b26_codex_stop_fills_the_fallback_card(tmp_path):
     proj.mkdir()
     subprocess.run(["git", "-C", str(proj), "init", "-q"], check=True)
     main(["--vault", str(vault), "project", "add", str(proj), "--label", "ProjeCodex"])
-    dispatch_hook(vault, "codex", "SessionStart", {"session_id": "c1", "cwd": str(proj)})
+    dispatch_hook(vault, "codex", "SessionStart", {"session_id": "abc", "cwd": str(proj)})
     t = _codex_rollout(tmp_path / "r.jsonl")
-    dispatch_hook(vault, "codex", "Stop", {"session_id": "c1", "cwd": str(proj), "transcript_path": str(t), "stop_hook_active": False})
+    dispatch_hook(vault, "codex", "Stop", {"session_id": "abc", "cwd": str(proj), "transcript_path": str(t), "stop_hook_active": False})
     out = dispatch_hook(vault, "claude", "SessionStart", {"session_id": "c2", "cwd": str(proj)})
     ctx = out["hookSpecificOutput"]["additionalContext"]
     assert "**Son istek:** Testlere zaman aşımı ekle" in ctx

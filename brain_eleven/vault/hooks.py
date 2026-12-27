@@ -7,7 +7,8 @@ PreCompact reminder + fallback backup card, and one-time Stop receipt nudge.
 
 from __future__ import annotations
 
-from contextlib import closing
+from collections import Counter
+from contextlib import closing, contextmanager
 from functools import lru_cache
 from datetime import datetime, timezone
 import hashlib
@@ -23,6 +24,7 @@ from typing import Any, Callable, Iterator
 import unicodedata
 import uuid
 
+from brain_eleven.infrastructure.locking import file_lock
 from brain_eleven.projects.registry import ProjectRegistry, normalize_registry_root
 from brain_eleven.runtime.capture_safety import has_secret as _is_secret_line, scrub_text as _scrub_text
 from brain_eleven.runtime.path_safety import replace_with_retry
@@ -50,7 +52,7 @@ from .session_fit import (
     topics_fitter,
 )
 from .given import given_pieces, given_record, record_given, was_cut_excerpt
-from .search_text import is_harness_report, meaningful_tokens, normalize_turkish, token_matches, tokenize
+from .search_text import is_harness_report, is_setting_command, meaningful_tokens, normalize_turkish, token_matches, tokenize
 from .temporal import TemporalSpan, note_date, parse_temporal, strip_temporal_tokens
 from .standard_usage import record_usage, rule_file_slug, standard_slug_from_rel
 from .standards import essence_from_body, is_ambiguous_match, matching_standards, standard_list
@@ -433,9 +435,11 @@ def prune_stale_session_states(
         removed = 0
         with os.scandir(sessions) as entries:
             for entry in entries:
-                if not entry.name.endswith(".json"):
+                if not entry.name.endswith((".json", ".json.lock")):
                     continue
                 try:
+                    if entry.name.endswith(".lock") and os.path.exists(entry.path[: -len(".lock")]):
+                        continue
                     if entry.is_file(follow_symlinks=False) and entry.stat(follow_symlinks=False).st_mtime < cutoff:
                         os.unlink(entry.path)
                         removed += 1
@@ -486,15 +490,31 @@ def _load_session_state(
     return path, data
 
 
+@contextmanager
+def _session_lock(state_path: Path) -> Iterator[None]:
+    """One writer at a time for a session's state and card. After a second it goes on unlocked: a hook must not hang."""
+    lock = file_lock(state_path, timeout=1.0, poll_interval=0.01)
+    try:
+        lock.__enter__()
+    except OSError:  # also the lock's own timeout
+        yield
+        return
+    try:
+        yield
+    finally:
+        lock.__exit__(None, None, None)
+
+
 def _save_session_state(path: Path, sess: dict[str, Any], *, keep_injected: bool = False) -> None:
     """Write the state, keeping messages counted (and, with *keep_injected*, notes given) by a hook that ran meanwhile."""
-    now = _read_json(path, None)
-    if isinstance(now, dict):
-        if int(now.get("user_events") or 0) > int(sess.get("user_events") or 0):
-            sess.update({key: now[key] for key in ("user_events", "last_user_event") if key in now})
-        if keep_injected and isinstance(now.get("injected"), dict):
-            sess["injected"] = now["injected"]
-    _atomic_write_json(path, sess)
+    with _session_lock(path):
+        now = _read_json(path, None)
+        if isinstance(now, dict):
+            if int(now.get("user_events") or 0) > int(sess.get("user_events") or 0):
+                sess.update({key: now[key] for key in ("user_events", "recent_events") if key in now})
+            if keep_injected and isinstance(now.get("injected"), dict):
+                sess["injected"] = now["injected"]
+        _atomic_write_json(path, sess)
 
 
 def _read_public_note(vault_root: Path, rel_path: str) -> dict[str, Any] | None:
@@ -1222,7 +1242,10 @@ def _build_session_start_response(
             if fb_data.get("summary"):
                 fb_lines.append(f"- **Yedek sıkıştırma özeti:** {fb_data['summary']}")
             if fb_data.get("last_prompt"):
-                fb_lines.append(f"- **Son istek:** {fb_data['last_prompt']}")
+                old = fb_data.get("stale") or (
+                    fb_data is own_card and int(sess.get("user_events") or 0) > int(fb_data.get("user_events") or 0)
+                )
+                fb_lines.append(f"- **{'Kayıtta görülen son istek, güncel olmayabilir' if old else 'Son istek'}:** {fb_data['last_prompt']}")
             earlier = [str(x) for x in (fb_data.get("earlier_prompts") or []) if str(x).strip()]
             if earlier and fb_lines:
                 fb_lines.append("- **Önceki istekler:** " + " · ".join(earlier))
@@ -1604,12 +1627,51 @@ def _count_user_event(vault: str | Path, client: str, session_id: str, prompt: s
     This only says what the hook saw; it is no proof of what the host kept or the model read. Fail-open.
     """
     try:
-        path, sess = _load_session_state(validate_vault_root(vault), client, session_id, None)
-        sess["user_events"] = int(sess.get("user_events") or 0) + 1
-        sess["last_user_event"] = hashlib.sha256(f"{client}:{session_id}:{prompt}".encode("utf-8", "replace")).hexdigest()[:16]
-        _atomic_write_json(path, sess)
+        vault_root = validate_vault_root(vault)
+        with _session_lock(_session_state_path(vault_root, client, session_id)):
+            path, sess = _load_session_state(vault_root, client, session_id, None)
+            sess["user_events"] = int(sess.get("user_events") or 0) + 1
+            recent = sess.get("recent_events") if isinstance(sess.get("recent_events"), list) else []
+            sess["recent_events"] = [*recent, [_event_key(client, session_id, prompt), int(time.time())]][-RECENT_EVENTS_KEPT:]
+            _atomic_write_json(path, sess)
     except Exception:
         pass
+
+
+RECENT_EVENTS_KEPT = 20
+EVENT_CLOCK_SLACK_S = 120  # (tahmin) between the hook's clock and the transcript's time of one message
+
+
+def _event_key(client: str, session_id: str, text: str) -> str:
+    return hashlib.sha256(f"{client}:{session_id}:{' '.join(text.split())}".encode("utf-8", "replace")).hexdigest()[:16]
+
+
+def _epoch(stamp: str) -> float | None:
+    try:
+        return datetime.fromisoformat(stamp.replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
+
+
+def _unseen_events(sess: dict[str, Any], events: list[dict[str, Any]], client: str, session_id: str) -> int | None:
+    """How many of the newest messages the hook counted are not in the transcript yet; ``None`` when nothing can tell.
+
+    The transcript can lag behind the hook, so the hook's counter alone says nothing about what the transcript holds.
+    A text sent twice must be there twice, in the time the hook's list covers.
+    """
+    hook = [e for e in sess.get("recent_events") or [] if isinstance(e, list) and len(e) == 2]
+    if not hook:
+        return None
+    start = float(hook[0][1]) - EVENT_CLOCK_SLACK_S
+    found = Counter(
+        _event_key(client, session_id, e["text"]) for e in events if (at := _epoch(e["at"])) is None or at >= start
+    )
+    keys = [str(key) for key, _ in hook]
+    for unseen in range(len(keys)):
+        kept = keys[: len(keys) - unseen]
+        if found[kept[-1]] >= kept.count(kept[-1]):
+            return unseen
+    return len(keys)
 
 
 def handle_user_prompt(
@@ -1647,7 +1709,7 @@ def handle_user_prompt(
         return {}
     if is_harness_report(prompt):
         return {}
-    if track_corrections and not payload.get("agent_id"):
+    if track_corrections and not payload.get("agent_id") and not is_setting_command(prompt):
         _count_user_event(vault, client, str(payload.get("session_id") or "default"), prompt)
     prompt, m_tokens = searchable_prompt(prompt)
     if len(m_tokens) < 2:
@@ -1713,40 +1775,61 @@ CARD_LIMIT_CHARS = 240
 CARD_LIMITS_KEPT = 60
 
 
-def _transcript_card_fields(t_path: Any) -> tuple[str, list[str], list[str], dict[str, Any]]:
+def _transcript_card_fields(
+    t_path: Any, sess: dict[str, Any] | None = None, client: str = "claude", session_id: str = ""
+) -> tuple[str, list[str], list[str], dict[str, Any]]:
     """Last request, up to two earlier requests, edited file names and the session card's own fields, secret-scrubbed.
 
     The own fields let a compacted session say what was cut: the longer last request, its full length, the limits the
-    user set (newest first) and the transcript they come from.
+    user set (newest first), the transcript they come from, and ``unseen``: the messages the hook counted that the
+    transcript does not hold (``None``: nothing to compare with).
     """
     if not isinstance(t_path, str) or not t_path.strip():
         return "", [], [], {}
     try:
-        from .mining import recent_requests_from_transcript
+        from .mining import newest_requests, recent_requests_from_transcript
 
         recent = recent_requests_from_transcript(t_path)
-        reqs = [_fit_text(" ".join(_scrub_text(r).split()), 240) for r in recent["requests"]]
+        events, others, unseen = _own_events(sess or {}, recent.get("events") or [], client, session_id)
+        requests = newest_requests(events)
+        reqs = [_fit_text(" ".join(_scrub_text(r).split()), 240) for r in requests]
         reqs = [r for r in reqs if r]
         last = reqs.pop() if reqs else ""
         files = [_fit_text(_scrub_text(f), 80) for f in recent["changed_files"]]
-        own: dict[str, Any] = {"transcript": t_path.strip(), "partial": bool(recent.get("partial"))}
+        own: dict[str, Any] = {"transcript": t_path.strip(), "partial": bool(recent.get("partial")), "unseen": unseen, "other_session": others}
         if last:
             from .corrections import MAX_SCAN_CHARS, constraint_sentences
 
-            whole = _scrub_text(recent["requests"][-1])
+            whole = _scrub_text(requests[-1])
             # The whole message is judged, as for the requests: a key cut over two lines is not seen line by line.
-            safe = [text for text in recent["typed"] if not _is_secret_line(" ".join(text.split()))]
+            typed = [e["text"] for e in events]
+            safe = [text for text in typed if not _is_secret_line(" ".join(text.split()))]
             own["partial"] = own["partial"] or any(len(text) > MAX_SCAN_CHARS for text in safe)
             limits = [s for text in reversed(safe) for s in constraint_sentences(_scrub_text(text))]
             limits = list(dict.fromkeys(s for s in limits if not _is_secret_line(s)))
             own.update(
                 last_request=whole[:CARD_REQUEST_CHARS], last_request_chars=len(whole),
                 limits=[_fit_text(s, CARD_LIMIT_CHARS) for s in limits[:CARD_LIMITS_KEPT]], limits_total=len(limits),
-                hidden_requests=len(recent["typed"]) - len(safe),
+                hidden_requests=len(typed) - len(safe), last_hidden=typed[-1:] != safe[-1:],
             )
         return last, reqs[-2:], [f for f in files if f], own
     except Exception:
         return "", [], [], {}
+
+
+def _own_events(
+    sess: dict[str, Any], events: list[dict[str, Any]], client: str, session_id: str
+) -> tuple[list[dict[str, Any]], int, int | None]:
+    """This session's messages, how many carry another session's id (a fork copies them), and the unseen count.
+
+    A host may write an id of its own; a message the hook itself saw then proves the file is this session's.
+    """
+    own = [e for e in events if not session_id or not e["sids"] or session_id in e["sids"]]
+    if events and not own:
+        unseen = _unseen_events(sess, events, client, session_id)
+        if unseen is not None and unseen < len(sess["recent_events"]):
+            return events, 0, unseen
+    return own, len(events) - len(own), _unseen_events(sess, own, client, session_id)
 
 
 def _session_hash(client: str, session_id: str) -> str:
@@ -1773,6 +1856,9 @@ def _write_fallback_card(
     cwd: str | None = None,
     started_epoch: Any = None,
 ) -> None:
+    """*user_events*: the hook's count; the card keeps the count up to the last message the transcript holds."""
+    unseen = int((own or {}).get("unseen") or 0)
+    user_events = max(0, user_events - unseen)
     fb_path = _fallback_card_path(vault_root, companion_proj)
     sess_hash = _session_hash(client, session_id)
     sess_path = _session_card_path(vault_root, companion_proj, sess_hash)
@@ -1803,9 +1889,12 @@ def _write_fallback_card(
         "last_prompt": last_prompt,
         "earlier_prompts": earlier,
         "changed_files": changed_files,
+        "stale": bool(unseen or (own or {}).get("last_hidden")),
     }
-    # The session's own card first: it is the only one a compacted session reads. An empty one never replaces a filled one.
-    if last_prompt or summary or not own_prev.get("last_prompt"):
+    # The session's own card first: it is the only one a compacted session reads. An empty one never replaces a filled
+    # one, nor one read from a transcript that lags one that read further.
+    behind = unseen and own_prev.get("last_prompt") and int(own_prev.get("user_events") or 0) > user_events
+    if not behind and (last_prompt or summary or not own_prev.get("last_prompt")):
         try:
             own = dict(own or {})
             # The transcript is read from its end only: limits seen at an earlier stop stay.
@@ -1829,15 +1918,22 @@ def _compact_card_text(card: dict[str, Any] | None, sess: dict[str, Any], transc
     head = "## Compact Öncesi Kart (bu oturum)"
     source = str((card or {}).get("transcript") or "") or (transcript.strip() if isinstance(transcript, str) else "") or "bilinmiyor"
     request = str((card or {}).get("last_request") or (card or {}).get("last_prompt") or "")
+    missed = int(sess.get("user_events") or 0) - int((card or {}).get("user_events") or 0)
     if card is None or not (request or card.get("summary")):
         return (
             f"{head}\nUNKNOWN: bu oturumun kartı yok, son istek ve sınırlar bilinmiyor. Başka oturumun kartı gösterilmedi. "
             f"Kaynak (oturum kaydı): {source}"
         )
     lines = [head]
-    missed = int(sess.get("user_events") or 0) - int(card.get("user_events") or 0)
     if missed > 0:
-        lines.append(f"- UNKNOWN: karttan sonra {missed} kullanıcı mesajı daha görüldü, içerikleri bu kartta yok.")
+        lines.append(
+            f"- UNKNOWN: karttan sonra {missed} kullanıcı mesajı daha görüldü, içerikleri bu kartta yok. "
+            "Güncel istek bilinmiyor, sınırlar da değişmiş olabilir."
+        )
+    elif card.get("unseen") is None:
+        lines.append("- Mesaj sayacı yok: son isteğin güncel olduğu doğrulanamadı.")
+    if card.get("other_session"):
+        lines.append(f"- UNKNOWN: kayıtta başka oturum kimliği taşıyan {card['other_session']} mesaj var (çatal olabilir), karta alınmadı.")
     if card.get("hidden_requests"):
         lines.append(f"- UNKNOWN: {card['hidden_requests']} istek gizli bilgi içerdiği için karta alınmadı; son istek onlardan biri olabilir.")
     if card.get("partial"):
@@ -1858,7 +1954,8 @@ def _compact_card_text(card: dict[str, Any] | None, sess: dict[str, Any], transc
         cut = _fit_text(request, COMPACT_REQUEST_CHARS)
         total = int(card.get("last_request_chars") or len(request))
         note = f" (istek {total} karakter, başı gösterildi, tamamı oturum kaydında)" if total > len(cut) else ""
-        lines.append(f"- **Son istek:** {cut}{note}")
+        label = "Kayıtta görülen son istek, güncel olmayabilir" if missed > 0 or card.get("stale") else "Son istek"
+        lines.append(f"- **{label}:** {cut}{note}")
     if card.get("summary"):
         lines.append(f"- **Yedek sıkıştırma özeti:** {card['summary']}")
     earlier = [str(x) for x in card.get("earlier_prompts") or [] if str(x).strip()]
@@ -1921,7 +2018,7 @@ def _refresh_stop_card(
     Real sessions often end without a handoff and without compaction; the next session then started
     blind. Returns True when the session state changed and should be saved.
     """
-    last_prompt, earlier, changed_files, own = _transcript_card_fields(payload.get("transcript_path"))
+    last_prompt, earlier, changed_files, own = _transcript_card_fields(payload.get("transcript_path"), sess, client, session_id)
     if not last_prompt:
         return False
     companion_proj = _safe_project_name(project) or _repo_name_hint(vault_root, cwd)
@@ -1938,24 +2035,25 @@ def _refresh_stop_card(
         # B37: a parallel session wrote the handoff; this session's work is still not in it.
         sess["handoff_sha_at_start"] = current_sha
         changed_state = True
-    _write_fallback_card(
-        vault_root,
-        companion_proj,
-        project=project,
-        handoff_rel=handoff_rel,
-        handoff_sha=current_sha,
-        source="stop",
-        session_id=session_id,
-        summary="",
-        last_prompt=last_prompt,
-        earlier=earlier,
-        changed_files=changed_files,
-        client=client,
-        own=own,
-        user_events=int(sess.get("user_events") or 0),
-        cwd=cwd,
-        started_epoch=sess.get("started_epoch"),
-    )
+    with _session_lock(_session_state_path(vault_root, client, session_id)):
+        _write_fallback_card(
+            vault_root,
+            companion_proj,
+            project=project,
+            handoff_rel=handoff_rel,
+            handoff_sha=current_sha,
+            source="stop",
+            session_id=session_id,
+            summary="",
+            last_prompt=last_prompt,
+            earlier=earlier,
+            changed_files=changed_files,
+            client=client,
+            own=own,
+            user_events=int(sess.get("user_events") or 0),
+            cwd=cwd,
+            started_epoch=sess.get("started_epoch"),
+        )
     return changed_state
 
 
@@ -1977,7 +2075,9 @@ def handle_pre_compact(vault: str | Path, payload: dict[str, Any], *, client: st
     safe_prompt = _fit_text(" ".join(_scrub_text(str(raw_prompt)).split()), 240)
     # B17: Claude Code and Codex send no summary or prompt here, only transcript_path; read its tail
     # so the fallback card is not empty in real use.
-    t_prompt, earlier, changed_files, own = _transcript_card_fields(payload.get("transcript_path"))
+    session_id = str(payload.get("session_id") or "default")
+    sess = _load_session_state(vault_root, client, session_id, project)[1]
+    t_prompt, earlier, changed_files, own = _transcript_card_fields(payload.get("transcript_path"), sess, client, session_id)
     if not safe_prompt:
         safe_prompt = t_prompt
     elif t_prompt:
@@ -1987,24 +2087,24 @@ def handle_pre_compact(vault: str | Path, payload: dict[str, Any], *, client: st
     companion_proj = _safe_project_name(project) or _repo_name_hint(vault_root, cwd)
     handoff_rel, _, threads_rel, _ = _project_companion_paths(companion_proj)
     last_sess = _read_public_note(vault_root, handoff_rel)
-    session_id = str(payload.get("session_id") or "default")
-    _write_fallback_card(
-        vault_root,
-        companion_proj,
-        project=project,
-        handoff_rel=handoff_rel,
-        handoff_sha=last_sess["sha256"] if last_sess else None,
-        source="precompact",
-        session_id=session_id,
-        summary=safe_summary,
-        last_prompt=safe_prompt,
-        earlier=earlier,
-        changed_files=changed_files,
-        client=client,
-        own=own,
-        user_events=int(_load_session_state(vault_root, client, session_id, project)[1].get("user_events") or 0),
-        cwd=cwd,
-    )
+    with _session_lock(_session_state_path(vault_root, client, session_id)):
+        _write_fallback_card(
+            vault_root,
+            companion_proj,
+            project=project,
+            handoff_rel=handoff_rel,
+            handoff_sha=last_sess["sha256"] if last_sess else None,
+            source="precompact",
+            session_id=session_id,
+            summary=safe_summary,
+            last_prompt=safe_prompt,
+            earlier=earlier,
+            changed_files=changed_files,
+            client=client,
+            own=own,
+            user_events=int(sess.get("user_events") or 0),
+            cwd=cwd,
+        )
     if client == "claude":
         return {
             "stdout": (

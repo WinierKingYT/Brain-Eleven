@@ -106,5 +106,18 @@ _NOT_TYPED = (
 )
 
 
+# Settings of the program itself, no request to the agent.
+_SETTING_COMMANDS = frozenset(
+    "add-dir agents clear compact config context copy cost doctor effort exit export fast help hooks ide login logout mcp memory"
+    " model output-style permissions plugin privacy-settings quit release-notes rename resume rewind status statusline"
+    " terminal-setup theme usage vim".split()
+)
+
+
+def is_setting_command(text: str) -> bool:
+    words = text.split(maxsplit=1)
+    return bool(words) and words[0].startswith("/") and words[0][1:] in _SETTING_COMMANDS
+
+
 def is_harness_report(prompt: str) -> bool:
     return prompt.lstrip()[:60].casefold().startswith(_NOT_TYPED)

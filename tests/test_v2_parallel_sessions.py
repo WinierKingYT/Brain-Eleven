@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 
 import pytest
 
@@ -198,7 +199,7 @@ def test_card_takes_only_typed_safe_messages(tmp_path):
     side = {"type": "user", "isSidechain": True, "message": {"role": "user", "content": "Belgelere asla dokunma."}}
     t.write_text(t.read_text(encoding="utf-8") + json.dumps(side, ensure_ascii=False) + "\n", encoding="utf-8")
     ctx = _compact(vault, repo, "a", t)
-    assert "Sadece ödeme klasöründe çalış." in ctx and "**Son istek:** Ödemeyi düzelt." in ctx
+    assert "Sadece ödeme klasöründe çalış." in ctx and "güncel olmayabilir:** Ödemeyi düzelt." in ctx
     assert not any(s in ctx for s in ("Testlere", "Git'e", "Belgelere", "hunter2", "Günlüğe"))
     assert "1 istek gizli bilgi içerdiği için" in ctx
 
@@ -281,3 +282,71 @@ def test_commands_and_level_words_in_the_card(tmp_path):
     ctx = _compact(vault, repo, "b", t)
     assert "**Son istek:** /yayinla" in ctx and "tamamı taranmadı" in ctx
     assert constraint_sentences("DEBUG modunu asla açma.") and not constraint_sentences("DEBUG: never retry this one")
+
+
+def _say(vault: Path, cwd: Path, sid: str, *texts: str, client: str = "claude") -> None:
+    for text in texts:
+        dispatch_hook(vault, client, "UserPromptSubmit", {"session_id": sid, "cwd": str(cwd), "prompt": text})
+
+
+def test_parallel_processes_lose_no_message_count(tmp_path):
+    from brain_eleven.vault import hooks
+
+    vault, _repo, _ = _setup(tmp_path)
+    code = (
+        "import sys; from brain_eleven.vault import hooks\n"
+        "for i in range(10): hooks._count_user_event(sys.argv[1], 'claude', 's', f'{sys.argv[2]}-{i}')"
+    )
+    root = str(Path(__file__).resolve().parents[1])
+    runs = [subprocess.Popen([sys.executable, "-c", code, str(vault), str(n)], cwd=root) for n in range(6)]
+    assert [run.wait(timeout=60) for run in runs] == [0] * 6
+    sess = hooks._load_session_state(vault, "claude", "s", None)[1]
+    assert sess["user_events"] == 60 and len(sess["recent_events"]) == hooks.RECENT_EVENTS_KEPT
+
+
+@pytest.mark.parametrize("client", ["claude", "codex"])
+def test_lagging_transcript_is_not_shown_as_the_current_request(tmp_path, client):
+    vault, repo, _ = _setup(tmp_path)
+    label = "Kayıtta görülen son istek, güncel olmayabilir:**"
+    _say(vault, repo, "a", "Girişi düzelt", "devam", "devam", client=client)
+    # The same text twice: once in the transcript is one short.
+    ctx = _compact(vault, repo, "a", _transcript(tmp_path / "a.jsonl", ["Girişi düzelt", "devam"], []), client)
+    assert "UNKNOWN: karttan sonra 1 kullanıcı mesajı" in ctx and f"{label} devam" in ctx and "**Son istek:**" not in ctx
+    whole = _transcript(tmp_path / "a.jsonl", ["Girişi düzelt", "devam", "devam"], [])
+    ctx = _compact(vault, repo, "a", whole, client)
+    assert "UNKNOWN" not in ctx and "**Son istek:** devam" in ctx
+    # An older copy read later (or a second compact) does not replace what was read further.
+    _say(vault, repo, "a", "Rengi mavi yap", client=client)
+    ctx = _compact(vault, repo, "a", _transcript(tmp_path / "eski.jsonl", ["Girişi düzelt"], []), client)
+    assert "karttan sonra 1 kullanıcı mesajı" in ctx and f"{label} devam" in ctx
+    assert label in dispatch_hook(vault, client, "SessionStart", {"session_id": "a", "cwd": str(repo), "source": "resume"})["hookSpecificOutput"]["additionalContext"]
+
+
+def test_messages_of_another_session_id_stay_out(tmp_path):
+    vault, repo, _ = _setup(tmp_path)
+
+    def rows(*pairs):
+        t = tmp_path / "f.jsonl"
+        t.write_text("".join(json.dumps({"type": "user", "sessionId": sid, "message": {"role": "user", "content": text}}, ensure_ascii=False) + "\n" for sid, text in pairs), encoding="utf-8")
+        return t
+
+    forked = rows(("eski", "Envanteri bitir, veritabanına asla dokunma."), ("yeni", "Savaşı yaz"))
+    ctx = _compact(vault, repo, "yeni", forked)
+    assert "**Son istek:** Savaşı yaz" in ctx and "başka oturum kimliği taşıyan 1 mesaj" in ctx and "nvanter" not in ctx
+    ctx = _compact(vault, repo, "baska", rows(("eski", "Envanteri bitir")))
+    assert "UNKNOWN: bu oturumun kartı yok" in ctx and "nvanter" not in ctx
+    # The host's own id differs, but the hook saw this very message.
+    _say(vault, repo, "kimlik", "Haritayı çiz")
+    assert "**Son istek:** Haritayı çiz" in _compact(vault, repo, "kimlik", rows(("ic", "Haritayı çiz")))
+
+
+def test_message_typed_while_the_agent_works_is_read(tmp_path):
+    vault, repo, _ = _setup(tmp_path)
+    t = _transcript(tmp_path / "a.jsonl", ["Savaşı yaz"], [])
+    queued = [("human", "Önce haritayı çiz"), ("peer", "Ajan raporu burada")]
+    with t.open("a", encoding="utf-8") as out:
+        for kind, text in queued:
+            att = {"type": "queued_command", "commandMode": "prompt", "origin": {"kind": kind}, "prompt": text}
+            out.write(json.dumps({"type": "attachment", "attachment": att}, ensure_ascii=False) + "\n")
+    ctx = _compact(vault, repo, "a", t)
+    assert "**Son istek:** Önce haritayı çiz" in ctx and "Ajan raporu" not in ctx
