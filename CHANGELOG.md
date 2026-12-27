@@ -17,6 +17,10 @@ Paket kayıtlarına (PyPI vb.) yayın yapılmaz.
 
 ## [Yayınlanmadı]
 
+- **Doğru ders karta geçer:** `standard-record --promote` ve `--supersedes` sıra numarası yerine dersin kimliğini de alır (`"aas-0123456789 v1"`). Kimlikle çağırırken okunan satırın SHA-256 özeti (`--expected-hash`) zorunludur; satır değişmişse hiçbir şey yazılmaz. Numaralı yol çalışmaya devam eder.
+- `GERİ ÇEKİLDİ [kimlik]` satırı olan ya da karttan emekli edilmiş ders, aynı sürümle bir daha karta alınamaz; eski kaydı silinmez.
+- **AI Asset Studio dersi kanıtsız karta geçmez:** kaynağı AI Asset Studio olan ya da `[aas-… v1]` kimliği taşıyan ders `--diff-note` ile yazılamaz; yalnız aday olarak eklenip kimlik ve özetle alınır. Kanıtı, geçerli olduğu ve olmadığı yer ya da başka bir asset ailesinde bağımsız kalite sonucu eksikse reddedilir; teknik pilot yetmez. Öteki kartlarda bir şey değişmez.
+- Kart özü uzun bir dersi kısaltırken "geçerli değil:" koşulunu artık kesmez; önceden 237 karakterden uzun ilk cümlede koşulun sonu düşüyordu.
 - **Kaldırdığın sınır geri gelmez:** "X'e dokunma" dedikten sonra "artık dokunabilirsin" dersen sıkıştırmadan sonra eski yasak geçerli sayılmaz, kaldırıldığı ayrıca yazılır. Bunun için izin aynı şeyi aynı sözlerle ve tek başına söylemelidir. Kısmi, koşullu ya da başka sözlerle verilen izinde sınır kalır, yanında yeni sözün görünür. "Evet" ve "iptal et" gibi belirsiz sözler hiçbir sınırı kaldırmaz, UNKNOWN olarak gösterilir.
 - **Eski istek güncel gösterilmez:** Oturum kaydı son mesajını henüz içermiyorsa kart bunu söyler ve son isteği "güncel olmayabilir" diye verir. Ajan çalışırken yazdığın mesajlar da okunur. Aynı anda gelen mesajların sayısı artık kaybolmaz.
 - **Sıkıştırmadan sonra karışma yok:** Uzun oturum sıkıştırılınca ajan yalnız kendi oturumunun son isteğini ve senin koyduğun sınırları geri alır. Kart yoksa başka oturumunkini göstermez, UNKNOWN yazar; sığmayan ya da kaçan ne varsa sayısını ve yerini söyler.

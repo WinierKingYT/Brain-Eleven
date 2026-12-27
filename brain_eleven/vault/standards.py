@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from datetime import datetime
+import functools
+import hashlib
 from pathlib import Path
 import re
 from typing import Any
@@ -17,6 +19,7 @@ from .writer import (
     NoteConflictError,
     note_create,
     note_edit,
+    note_lock,
     note_read,
     validate_note_content_safe,
 )
@@ -403,6 +406,107 @@ def _remove_item_text(body: str, heading: str, item: str) -> str:
         number += 1
 
 
+def _lesson_id(item: str) -> str:
+    """The stable id a lesson line starts with (``- date · source · [aas-<10 hex> v<n>] ...``), or ""."""
+    m = _LESSON_ID_RE.match(_LEARNED_PREFIX_RE.sub(r"\1", item))
+    return m.group(1) if m else ""
+
+
+def _has_difference(lines: list[str], diff: str) -> bool:
+    return any(ln.split(" · ", 2)[2:] == [diff] for ln in lines)
+
+
+def _is_aas(source: str, text: str) -> bool:
+    """AI Asset Studio material, known only by its own marks: a lesson id or the source name."""
+    name = re.sub(r"[^a-z0-9]+", "-", normalize_turkish(source)).strip("-")
+    return bool(_AAS_ID_RE.search(text)) or f"{name}-".startswith("ai-asset-studio-")
+
+
+def _aas_proof_ok(line: str) -> bool:
+    """Every field is there and filled, and the quality was judged on another asset family than the lesson's own."""
+    fields: dict[str, str] = {}
+    _, found, rest = line.partition(_AAS_FIELDS[0])
+    for name, following in zip(_AAS_FIELDS, (*_AAS_FIELDS[1:], "")):
+        if not found:
+            return False
+        fields[name], found, rest = rest.partition(following) if following else (rest, "", "")
+    fields[_AAS_FIELDS[0]] = re.split(r" (?:Hata|Başarı):", fields[_AAS_FIELDS[0]], maxsplit=1)[0]
+    if not all(re.search(r"\w", value) for value in fields.values()) or not re.search(r"sha256 [0-9a-f]{12}\b", fields[" Kanıt:"]):
+        return False
+    quality = fields[" Kalite:"].strip()
+    _, independent, judged = quality.removesuffix(").").rpartition("(bağımsız,")
+    if not independent or not quality.endswith(").") or not re.search(r"\w", judged):
+        return False
+    depth = 0
+    for ch in judged:  # the family ends at its own ")": text after it must not make the same family look different
+        depth += (ch == "(") - (ch == ")")
+        if depth < 0:
+            return False
+    own, judged = (normalize_turkish(v).strip(" .") for v in (fields[" Aile:"], judged))
+    return depth == 0 and own != judged
+
+
+def _check_aas_candidate(item: str, ref: int | str) -> None:
+    """An AI Asset Studio lesson reaches the card only by id and with the proof its line has to carry."""
+    parts = item.split(" · ", 2)
+    if not _is_aas(parts[1] if len(parts) == 3 else "", item):
+        return
+    if isinstance(ref, int) or not _lesson_id(item):
+        raise ValueError("AI Asset Studio dersi numarayla karta alınmaz; kimliğini ve --expected-hash ver")
+    line = " ".join(item.split())
+    if "Kalite: kanıtlanmadı" in line:
+        raise ValueError("Bu dersin kalitesi kanıtlanmamış (teknik pilot kalite kanıtı değildir); aday olarak kalır")
+    if not _aas_proof_ok(line):
+        raise ValueError(
+            "AI Asset Studio dersinde geçerli değil, Geçerli, Aile, başka ailede bağımsız Kalite ve Kanıt alanları olmalı; aday olarak kalır"
+        )
+
+
+def _one_at_a_time(func):
+    """One change at a time per standard: a withdrawal cannot slip in between a promotion's check and its write."""
+
+    @functools.wraps(func)
+    def run(vault, slug, *args, **kwargs):
+        with note_lock(validate_vault_root(vault), f"Bilgi/Standartlar/{_slug(_require_str(slug, 'slug'))}"):
+            return func(vault, slug, *args, **kwargs)
+
+    return run
+
+
+def _check_item_ref(ref: int | str, expected_hash: str, field: str) -> int | str:
+    """An item number (the old way) or a bare lesson id; an id always needs the hash of the line that was read."""
+    if isinstance(ref, str):
+        clean = ref.strip().removeprefix("[").removesuffix("]")
+        if not _LESSON_ID_RE.match(f"[{clean}]"):
+            raise ValueError(f"{field} must be an item number >= 1 or a lesson id like 'aas-0123456789 v1'")
+        if not expected_hash:
+            raise ValueError(f"{field} with a lesson id needs --expected-hash (SHA-256 of the line you read)")
+        return clean
+    if isinstance(ref, bool) or not isinstance(ref, int) or ref < 1:
+        raise ValueError(f"{field} must be an item number >= 1")
+    return ref
+
+
+def _find_item(body: str, heading: str, ref: int | str, expected_hash: str) -> str:
+    """The item *ref* names; refused when it no longer reads as the caller saw it."""
+    if isinstance(ref, int):
+        _, item = remove_section_item(body, heading, ref)
+    else:
+        found: list[str] = []
+        while True:
+            try:
+                found.append(remove_section_item(body, heading, len(found) + 1)[1])
+            except ValueError:
+                break
+        found = [i for i in found if _lesson_id(i) == ref]
+        if len(found) != 1:
+            raise ValueError(f"'{heading}' bölümünde [{ref}] kimlikli madde {'birden çok' if found else 'yok'}")
+        item = found[0]
+    if expected_hash and hashlib.sha256(item.encode("utf-8")).hexdigest() != expected_hash.strip().lower():
+        raise ValueError(f"'{heading}' bölümündeki madde okunduğundan beri değişmiş; yeniden oku, özetini yeniden hesapla")
+    return item
+
+
 def _edit_trials_section(vault_root: Path, trials_rel: str, heading: str, new_lines: list[str]) -> None:
     for attempt in range(5):
         cur = note_read(vault_root, trials_rel)
@@ -419,6 +523,7 @@ def _edit_trials_section(vault_root: Path, trials_rel: str, heading: str, new_li
                 raise
 
 
+@_one_at_a_time
 def standard_add_candidate(vault: str | Path, slug: str, text: str, *, source: str = "maden") -> dict[str, Any]:
     """B10: write a candidate difference to Denemeler.md "## Aday Farklar" (never to the card)."""
     clean = _single_line(_require_str(text, "text"))
@@ -435,21 +540,36 @@ def standard_add_candidate(vault: str | Path, slug: str, text: str, *, source: s
     return {"status": "CANDIDATE_ADDED", "slug": std_slug, "trials_path": trials_rel}
 
 
-def standard_promote(vault: str | Path, slug: str, number: int) -> dict[str, Any]:
-    """B10: move candidate *number* from Denemeler.md "Aday Farklar" to the card's "Öğrenilen Farklar"."""
-    if isinstance(number, bool) or not isinstance(number, int) or number < 1:
-        raise ValueError("promote must be an item number >= 1")
+@_one_at_a_time
+def standard_promote(vault: str | Path, slug: str, ref: int | str, *, expected_hash: str = "") -> dict[str, Any]:
+    """B10: move candidate *ref* from Denemeler.md "Aday Farklar" to the card's "Öğrenilen Farklar".
+
+    *ref* is an item number or a lesson id (``aas-<10 hex> v<n>``). *expected_hash* is the SHA-256 of the whole item
+    as the caller read it (UTF-8, from its "- ", no line end); an id needs it. A withdrawn or retired lesson is refused,
+    and so is an AI Asset Studio lesson without its proof (:func:`_check_aas_candidate`).
+    """
+    ref = _check_item_ref(ref, expected_hash, "promote")
     vault_root = validate_vault_root(vault)
     std_slug = _slug(_require_str(slug, "slug"))
     card_rel = _card_rel(std_slug)
     trials_rel = f"Bilgi/Standartlar/{std_slug}/Denemeler.md"
     note_read(vault_root, card_rel)
-    _, item = remove_section_item(note_read(vault_root, trials_rel)["body"], CANDIDATE_SECTION, number)
+    trials_body = note_read(vault_root, trials_rel)["body"]
+    item = _find_item(trials_body, CANDIDATE_SECTION, ref, expected_hash)
+    withdrawn = {m.group(1) for ln in trials_body.splitlines() if (m := _WITHDRAWN_RE.match(_LEARNED_PREFIX_RE.sub(r"\1", ln)))}
+    if _WITHDRAWN_RE.match(_LEARNED_PREFIX_RE.sub(r"\1", item)) or _lesson_id(item) in withdrawn:
+        raise ValueError("Bu aday geri çekilmiş; karta alınamaz")
+    lesson = _lesson_id(item)
+    if lesson and any(f" · [{lesson}] " in ln for ln in _section_lines(trials_body, RETIRED_SECTION)):
+        raise ValueError(f"[{lesson}] karttan emekli edilmiş; yeniden almak için sürümü artır")
+    _check_aas_candidate(item, ref)
     # The card first: when that write fails the candidate is still in Denemeler.md.
     for attempt in range(5):
         card_cur = note_read(vault_root, card_rel)
         if _remove_item_text(card_cur["body"], LEARNED_SECTION, item) != card_cur["body"]:
             break  # already there: an earlier run stopped before the candidate was removed
+        if lesson and any(_lesson_id(ln) == lesson for ln in _section_lines(card_cur["body"], LEARNED_SECTION)):
+            raise ValueError(f"[{lesson}] kartta başka metinle var; önce --supersedes ile emekli et ya da sürümü artır")
         try:
             note_edit(
                 vault_root,
@@ -498,6 +618,7 @@ def _write_taste(vault_root: Path, card_rel: str, work: str, line: str) -> None:
                 raise
 
 
+@_one_at_a_time
 def standard_record(
     vault: str | Path,
     slug: str,
@@ -509,7 +630,8 @@ def standard_record(
     turns: int | None = None,
     diff_note: str = "",
     source: str = "",
-    supersedes: int | None = None,
+    supersedes: int | str | None = None,
+    expected_hash: str = "",
     verdict: str = "",
     reason: str = "",
     soz: str = "",
@@ -522,6 +644,7 @@ def standard_record(
     B10: the card line is ``- YYYY-MM-DD · <kaynak> · <fark>`` added at the end of "Öğrenilen Farklar"
     (existing items stay as they are). ``supersedes=N`` moves item N of that section out of the card into
     Denemeler.md "## Eskiyen Farklar" with a ``yerine: <yeni fark>`` note; nothing is struck through.
+    A lesson id works in place of N and needs *expected_hash*, as in :func:`standard_promote`.
     """
     if mode not in _MODES:
         raise ValueError(f"mode must be one of {sorted(_MODES)}")
@@ -537,8 +660,9 @@ def standard_record(
     if supersedes is not None:
         if not clean_diff:
             raise ValueError("--supersedes needs --diff-note (the item that replaces it)")
-        if isinstance(supersedes, bool) or not isinstance(supersedes, int) or supersedes < 1:
-            raise ValueError("supersedes must be an item number >= 1")
+        supersedes = _check_item_ref(supersedes, expected_hash, "supersedes")
+    elif expected_hash:
+        raise ValueError("--expected-hash needs --supersedes or --promote")
     clean_reason = _single_line(_require_str(reason, "reason"))
     clean_soz = validate_soz(soz)
     taste_line = ""
@@ -572,13 +696,26 @@ def standard_record(
     card_project = str(card_info["frontmatter"].get("project") or "")
 
     # An earlier run that died after the card was written: the number now points to another item.
+    by_id = isinstance(supersedes, str)
+    learned = _section_lines(card_info["body"], LEARNED_SECTION)
     replaced = supersedes is not None and (
-        any(ln.split(" · ", 2)[2:] == [clean_diff] for ln in _section_lines(card_info["body"], LEARNED_SECTION))
-        and any(ln.endswith(f" · yerine: {clean_diff}") for ln in _section_lines(note_read(vault_root, trials_rel)["body"], RETIRED_SECTION))
+        _has_difference(learned, clean_diff)
+        and any(
+            ln.endswith(f" · yerine: {clean_diff}") and (not by_id or f" · [{supersedes}] " in ln)
+            for ln in _section_lines(note_read(vault_root, trials_rel)["body"], RETIRED_SECTION)
+        )
+        and not (by_id and any(_lesson_id(ln) == supersedes for ln in learned))
     )
+    # A lesson that is already on the card may replace an older one; any other goes through the candidates.
+    if clean_diff and _is_aas(_single_line(source), clean_diff) and not (by_id and _has_difference(learned, clean_diff)):
+        raise ValueError("AI Asset Studio dersi --diff-note ile karta yazılmaz; aday olarak ekle (tools.aday), sonra --promote <kimlik> --expected-hash ile al")
+    if _AAS_ID_RE.search(taste_line):
+        raise ValueError("AI Asset Studio dersi beğeni olarak yazılmaz; aday olarak ekle (tools.aday)")
     superseded = ""
     if supersedes is not None and not replaced:
-        _, superseded = remove_section_item(card_info["body"], LEARNED_SECTION, supersedes)  # a wrong number stops here, before anything is written
+        superseded = _find_item(card_info["body"], LEARNED_SECTION, supersedes, expected_hash)  # a wrong item stops here, before anything is written
+        if by_id and superseded.split(" · ", 2)[2:] == [clean_diff]:
+            raise ValueError("Yerine geçen fark emekli edilen dersle aynı")
 
     now = _local_now()
     entry_lines = [f"## {now.strftime('%Y-%m-%d %H:%M')} · {mode}", "", f"- **Sonuç:** {clean_outcome}"]
@@ -620,7 +757,10 @@ def standard_record(
             body = card_cur["body"]
             if superseded:
                 body = _remove_item_text(body, LEARNED_SECTION, superseded)
-            body = insert_section_lines(body, LEARNED_SECTION, [diff_line])
+                if by_id and body == card_cur["body"]:
+                    raise ValueError(f"[{supersedes}] bu sırada değişti; kart aynı kaldı, yeniden oku")
+            if not (by_id and _has_difference(_section_lines(body, LEARNED_SECTION), clean_diff)):  # one difference may replace several lessons
+                body = insert_section_lines(body, LEARNED_SECTION, [diff_line])
             try:
                 note_edit(vault_root, card_rel, expected_hash=card_cur["sha256"], body=body)
                 card_updated = True
@@ -655,7 +795,7 @@ def standard_record(
     if superseded:
         out["superseded"] = superseded
     if replaced:
-        out["warning"] = f"Bu fark kartta zaten var ve bir maddenin yerine geçmiş; {supersedes}. maddeye dokunulmadı."
+        out["warning"] = f"Bu fark kartta zaten var ve bir maddenin yerine geçmiş; {supersedes if by_id else f'{supersedes}.'} maddeye dokunulmadı."
     if daily_status == "skipped":
         out["daily_note"] = "skipped"
     return out
@@ -677,9 +817,15 @@ _DATE_PREFIX_RE = re.compile(r"^([-*]\s+)\d{4}-\d{2}-\d{2} · ")
 _UNSAID_REASON_RE = re.compile(r" · nedenini söylemedi( \(ajanın tahmini: .*)?$")  # a guess stays in the card
 _LEARNED_PREFIX_RE = re.compile(r"^([-*]\s+)\d{4}-\d{2}-\d{2} · [^·]* · ")
 ESSENCE_LEARNED_CHARS = 240  # one long difference must not take the room of the others
+_LESSON_ID_RE = re.compile(r"(?:[-*]\s+)?\[(aas-[0-9a-f]{10} v[1-9][0-9]*)\]")
+_AAS_ID_RE = re.compile(r"\baas-[0-9a-f]{10}\b")
+# The fields AI Asset Studio's tools/aday.py writes, in its order.
+_AAS_FIELDS = ("; geçerli değil:", " Geçerli:", " Aile:", " Teknik:", " Beğeni:", " Kalite:", " Kaynak:", " Kanıt:")
+_WITHDRAWN_RE = re.compile(r"(?:[-*]\s+)?GERİ ÇEKİLDİ \[([^\]]+)\]")
+_EXCLUSION_RE = re.compile(r"geçerli değil:", re.IGNORECASE)
 _ITEM_START_RE = re.compile(r"^(?:[-*]|\d+[.)])\s+")
 _SENTENCE_END_RE = re.compile(r"[.!?]\s+(?=(?:\*\*)?[A-ZÇĞİÖŞÜ])")
-_NOT_SENTENCE_END_RE = re.compile(r"^(?:[-*]\s+(?:\[[ xX]\]\s*)?)?\d+$|(?:^|[\s(])(?:örn|vb|vs|bkz|yak|yakl|min|maks|max|no)$", re.IGNORECASE)
+_NOT_SENTENCE_END_RE = re.compile(r"^(?:[-*]\s+(?:\[[ xX]\]\s*)?)?\d+$|(?:^|[\s(])(?:örn|vb|vd|vs|bkz|yak|yakl|min|maks|max|no)$", re.IGNORECASE)
 DEFAULT_ESSENCE_CHARS = 2000
 _PLACEHOLDER_RE = re.compile(r"^\s*(?:[-*]\s*(?:\[[ xX]\]\s*)?)?\([^()]*\)\s*$")
 
@@ -736,6 +882,17 @@ def _first_sentence(text: str) -> str:
     return text
 
 
+def _clip_item(text: str, room: int) -> str:
+    """Clip to *room*, but never inside or before a "geçerli değil:" sentence: a rule without its limit misleads."""
+    if len(text) <= room:
+        return text
+    m = _EXCLUSION_RE.search(text)
+    end = m.start() + len(_first_sentence(text[m.start() :])) if m else 0
+    if end == len(text):
+        return text
+    return text[: max(end, room - 1)].rstrip() + "…"
+
+
 def _essence_items(name: str, lines: list[str]) -> list[str]:
     """Items as the essence shows them: newest learned differences first, only the first sentence of a technique."""
     items = _section_items(lines)
@@ -757,7 +914,7 @@ def _essence_items(name: str, lines: list[str]) -> list[str]:
         else (_LEARNED_PREFIX_RE, ESSENCE_LEARNED_MAX, ESSENCE_LEARNED_CHARS)
     )
     recent = [prefix.sub(r"\1", t) for t in reversed(joined)][:most]
-    return [t if len(t) <= room else t[: room - 1].rstrip() + "…" for t in recent]
+    return [_clip_item(t, room) for t in recent]
 
 
 def essence_from_body(body: str, slug: str, *, max_chars: int = DEFAULT_ESSENCE_CHARS, header: str | None = None) -> str:
