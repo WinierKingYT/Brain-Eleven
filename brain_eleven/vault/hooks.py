@@ -30,7 +30,8 @@ from brain_eleven.runtime.capture_safety import has_secret as _is_secret_line, s
 from brain_eleven.runtime.path_safety import replace_with_retry
 
 from .compact import STALE_TOPIC_DAYS, _split_sections, has_closed_topic, companion_compact, open_topic_counts
-from .frontmatter import decode_note_bytes, is_private, is_untrusted, parse_note, read_note_text, soz_suffix
+from .frontmatter import SOZ_DECISION, decode_note_bytes, is_private, is_untrusted, note_soz, parse_note, read_note_text, soz_suffix
+from .index import _infer_project, _replaced_paths, _row_soz
 from .index import HOOK_SYNC_INTERVAL_S, build_match_excerpt, index_db_path, origin_suffix, search_notes, sync_vault, sync_vault_if_needed, term_spread
 from .paths import is_safe_vault_file, is_v2_vault, state_dir_for_vault, validate_vault_root
 from .session_fit import (
@@ -549,7 +550,21 @@ def _has_real_markdown_content(body: str) -> bool:
     return bool(meaningful)
 
 
-def _find_project_main_note(vault_root: Path, project: str | None) -> dict[str, Any] | None:
+def _opening_replaced_paths(vault_root: Path) -> set[str]:
+    db_path = index_db_path(vault_root)
+    if not db_path.is_file():
+        return set()
+    try:
+        with closing(sqlite3.connect(db_path.resolve().as_uri() + "?mode=ro", uri=True, timeout=2.0)) as conn:
+            conn.row_factory = sqlite3.Row
+            return _replaced_paths(conn)
+    except sqlite3.Error:
+        return set()
+
+
+def _find_project_main_note(
+    vault_root: Path, project: str | None, replaced: set[str] | None = None
+) -> dict[str, Any] | None:
     clean_proj = _safe_project_name(project)
     if not clean_proj:
         return None
@@ -561,15 +576,15 @@ def _find_project_main_note(vault_root: Path, project: str | None) -> dict[str, 
         f"Projeler/{clean_proj}/README.md",
         f"Projeler/{clean_proj}/index.md",
     ]
-    for rel in candidates:
-        note = _read_public_note(vault_root, rel)
-        if note is not None:
-            return note
     for md in sorted(proj_dir.glob("[!.]*.md")):
         if md.name.casefold() in {"kurallar.md", "last-session.md", "threads.md"}:
             continue
-        note = _read_public_note(vault_root, f"Projeler/{clean_proj}/{md.name}")
-        if note is not None:
+        candidates.append(f"Projeler/{clean_proj}/{md.name}")
+    for rel in dict.fromkeys(candidates):
+        if replaced and rel in replaced:
+            continue
+        note = _read_public_note(vault_root, rel)
+        if note is not None and _infer_project(rel, note["fm"]) == clean_proj:
             return note
     return None
 
@@ -696,6 +711,54 @@ def get_model_cards_text(vault: str | Path, project: str | None = None, max_char
     vault_root = validate_vault_root(vault)
     text, _ = _collect_model_cards(vault_root, project, max_chars=max_chars)
     return text
+
+
+def _recent_project_decisions(
+    vault_root: Path, project: str, room: int, measure: Callable[[str], int], main_rel: str, replaced: set[str]
+) -> Section | None:
+    """Use spare opening space only. The index orders candidates, the files decide what can be shown."""
+    if room < 80 or (vault_root / "Projeler" / project / "Harita.md").exists():
+        return None
+    db_path = index_db_path(vault_root)
+    if not db_path.is_file():
+        return None
+    try:
+        with closing(sqlite3.connect(db_path.resolve().as_uri() + "?mode=ro", uri=True, timeout=2.0)) as conn:
+            rows = conn.execute(
+                "SELECT rel_path, note_type, frontmatter_json FROM notes "
+                "WHERE project = ? AND note_type IN ('decision', 'learning') "
+                "ORDER BY updated_at DESC, mtime_ns DESC, rel_path",
+                (project,),
+            ).fetchall()
+    except sqlite3.Error:
+        return None
+
+    text = f"## Son Proje Kararları ({project})"
+    refs = {}
+    for rel, kind, metadata in rows:
+        if kind == "learning" and _row_soz(metadata) != SOZ_DECISION:
+            continue
+        if rel == main_rel or rel in replaced or _is_archive_rel(rel):
+            continue
+        if not rel.startswith(("Bilgi/", f"Projeler/{project}/")) or any(part.startswith(".") for part in rel.split("/")):
+            continue
+        note = _read_public_note(vault_root, rel)
+        if not note or _infer_project(rel, note["fm"]) != project:
+            continue
+        fm = note["fm"]
+        if fm.get("type") != "decision" and not (fm.get("type") == "learning" and note_soz(fm) == SOZ_DECISION):
+            continue
+        body = _scrub_text(note["body"])
+        if not _has_real_markdown_content(body):
+            continue
+        line = "\n- " + _fit_text(" ".join(body.split()).removeprefix("# "), 200)
+        if len(text + line) > 800 or measure(text + line) > room:
+            break
+        text += line
+        refs[rel] = note["sha256"]
+        if len(refs) == 8:
+            break
+    return Section(text, refs) if refs else None
 
 
 def _recent_receipts_block(vault_root: Path, project: str | None, *, limit: int = 3, max_chars: int = 800) -> str:
@@ -1220,10 +1283,12 @@ def _build_session_start_response(
     # 1b. B3: essence of the matching standard (kontrol listesi, öğrenilen farklar, teknikler), up to
     # SESSION_STANDARD_CHARS, ahead of Core so a full vault cannot crowd it out. Unused room rolls over.
     std_proj = _safe_project_name(project)
+    replaced = _opening_replaced_paths(vault_root) if std_proj else set()
+    proj_note = _find_project_main_note(vault_root, std_proj, replaced)
     std_block, std_refs = _standards_block(
         vault_root,
         std_proj,
-        _find_project_main_note(vault_root, std_proj),
+        proj_note,
         max_chars=SESSION_STANDARD_CHARS,
         closing=True,
     )
@@ -1343,7 +1408,6 @@ def _build_session_start_response(
         candidates.insert(threads_warning_at, Section(f"Açık konular sınırı aşıyor: {warning}. Bitenlerin durumunu kapandı yap.", {}))
 
     # 7. Project main note
-    proj_note = _find_project_main_note(vault_root, clean_proj)
     candidates += _note_section(proj_note, f"Proje Notu ({clean_proj})", 800, text_fitter)
 
     # 8. Active tasks
@@ -1392,6 +1456,15 @@ def _build_session_start_response(
         left_out = _fit_measured(_left_out_line(candidates, texts), room, measure)
     kept_sections = [text for text in (*texts, left_out) if text]
     whole = "\n\n".join(kept_sections)
+    if clean_proj and not left_out:
+        room = min(budget - measure(whole), MAX_SESSION_START_CHARS - len(whole)) - 2
+        main_rel = proj_note["rel_path"] if proj_note else ""
+        decisions = _recent_project_decisions(vault_root, clean_proj, room, measure, main_rel, replaced)
+        if decisions:
+            candidates.append(decisions)
+            texts.append(decisions.text)
+            kept_sections.append(decisions.text)
+            whole = "\n\n".join(kept_sections)
     context_text = _cap_for_client(whole, client, MAX_SESSION_START_CHARS)
     injected = dict(sess.get("injected", {}))
     left = len(os.path.commonprefix([whole, context_text]))

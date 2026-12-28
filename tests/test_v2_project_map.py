@@ -9,6 +9,7 @@ import time
 import pytest
 
 from brain_eleven.__main__ import main
+from brain_eleven.vault.hooks import handle_session_start
 from brain_eleven.vault import (
     companion_compact,
     doctor,
@@ -29,6 +30,58 @@ def isolated_state(tmp_path, monkeypatch):
     monkeypatch.setenv("BRAIN_ELEVEN_STATE_DIR", str(tmp_path / "b11_state"))
     monkeypatch.delenv("BRAIN_ELEVEN_DEFAULT_VAULT", raising=False)
     monkeypatch.delenv("ORCHESTRA_TRACE_ID", raising=False)
+
+
+def test_session_start_recent_decisions_without_map(tmp_path, monkeypatch):
+    monkeypatch.setenv("BRAIN_ELEVEN_STATE_DIR", str(tmp_path / "state#test"))
+    vault = tmp_path / "kasa"
+    init_vault(vault)
+    project_dir = vault / "Projeler" / "Alpha"
+    project_dir.mkdir()
+    for i in range(8):
+        args = ["learn", f"Karar {i}", f"Tercih-{i} kullan.", "--project", "Alpha", "--soz", "eleven-karar", "--new"]
+        assert main(["--vault", str(vault), *args]) == 0
+
+    for name, metadata in [
+        ("Gizli", {"visibility": "private"}),
+        ("Yabancı", {"project": "Beta", "scope": "shared"}),
+        ("Reddedildi", {"validity": "rejected"}),
+        ("Güvensiz", {"trust": "untrusted"}),
+        ("Fikir", {"type": "learning", "soz": "eleven-fikir"}),
+    ]:
+        fm = {"type": "decision", "project": "Alpha", **metadata}
+        note_create(vault, f"Bilgi/{name}.md", f"# {name}\n\n{name} içerik", frontmatter=fm)
+
+    def start():
+        result = handle_session_start(vault, {"cwd": str(tmp_path / "Alpha"), "session_id": "s"})
+        return result.get("hookSpecificOutput", {}).get("additionalContext", "")
+
+    context = start()
+    assert not (project_dir / "Harita.md").exists()
+    assert sum(f"Tercih-{i}" in context for i in range(8)) == 8
+    assert context.index("Tercih-7") < context.index("Tercih-0")
+    assert "içerik" not in context
+    note_create(vault, "Projeler/Alpha/README.md", "# Alpha\n\nKapsam korunur.")
+    assert "Kapsam korunur." in start()
+    generate_project_map(vault, "Alpha")
+    assert "Tercih-" not in start()
+
+
+@pytest.mark.parametrize("filename", ["Alpha.md", "Eski.md"])
+def test_session_start_skips_replaced_and_foreign_project_notes(tmp_path, filename):
+    vault = tmp_path / "kasa"
+    init_vault(vault)
+    old = f"Projeler/Alpha/{filename}"
+    note_create(vault, old, "# Karar\n\nEski tercih", frontmatter={"type": "decision", "soz": "eleven-karar"})
+    for project in ("Beta", "Alphâ"):
+        note_create(vault, f"Projeler/Alpha/{project}.md", f"# {project}\n\nYabancı tercih", frontmatter={"project": project})
+    args = ["learn", "Karar", "Yeni tercih", "--new", "--project", "Alpha", "--soz", "eleven-karar", "--yerine", old]
+    assert main(["--vault", str(vault), *args]) == 0
+    result = handle_session_start(vault, {"cwd": str(tmp_path / "Alpha"), "session_id": "s"})
+    context = result["hookSpecificOutput"]["additionalContext"]
+    assert "Yeni tercih" in context
+    assert "Eski tercih" not in context
+    assert "Yabancı tercih" not in context
 
 
 def test_g17_sections_caps_backlinks_markers_idempotency_and_scope(tmp_path, capsys):
