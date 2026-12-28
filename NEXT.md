@@ -15,7 +15,11 @@ geçemez (`tests/test_v2_status_file.py`): biten işin ayrıntısı PR'da ve
 - Birleşmiş PR dallarını silmek: "dalları sil" dersen yalnız birleşmiş dallar silinir.
 - `.secrets.baseline` eski v1 dosyalarını listeliyor, hiçbir iş akışı kullanmıyor: yerelde pre-commit ile kullanmıyorsan silinebilir.
 
-## Şu an (2026-12-28)
+## Şu an (2026-12-29)
+
+- **2.27.** Standart kartlı örnekte açılış ortalaması 266 → 255, mesaj 307 → 296 tahmini token. Kartsız mesaj 293 ve paket ortalaması 431 kaldı. İki farklı bölüme aday not artık hem seçilmiş hem dışarıda görünmüyor (231 → 216 token). Üretim kodu 18 satır azaldı. Yedi komutun kaldırılmasını destekleyen kanıt yok. Tek altyapı sözleşmesindeki `tags` alan adı.
+- **14 gün başlamadı.** Kurulum onayı sonrası iki istemcinin aynı sürümü çalıştırdığını doğrula. İlk gün geçici kasada bir sınır koy, gerçek sıkıştır, kartta kaldığını ve iptalden sonra dönmediğini denetle. Claude limitte, ayrı Codex profili oturumsuz. İkisi doğrulanınca başlangıç tarihini ve commit’i buraya yaz.
+- Gün 0, 7 ve 14’te kopyada `doctor --ozet` ve `rapor --days 7 --ozet` sonuçlarını karşılaştır. Her gün iki istemcide çağrı ve hata sayılarını kontrol et. Kayıp, sızıntı veya sessiz kesintide düzeltip sayacı sıfırla. Kayıtsız günü başarılı sayma.
 
 - **2.26 doğruluk.** Haritasız açılışta kısa kararlar 0/8 → 8/8 (#261). Açık geliştirme sorularında çekimli sözcüklerle doğru not ilk üçte 13/18 → 16/18, uzun notta yanıt 7/22 → 8/22. Zor grupta 32/45 aynı, ilgisiz mesaja not 3/33. Bunlar gerçek kasadaki 22 sorudan ayrı.
 

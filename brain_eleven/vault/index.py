@@ -1792,9 +1792,8 @@ def search_notes(
                         ).fetchall()
                     )
 
-        pre_scored: list[tuple[float, sqlite3.Row, str]] = []
-        for row in meta_rows:
-            eligible, note_project = _filter_row_eligible(
+        def filter_row(row: sqlite3.Row) -> tuple[bool, str]:
+            return _filter_row_eligible(
                 row,
                 vault_root=vault_root,
                 project_norm=project_norm,
@@ -1808,6 +1807,20 @@ def search_notes(
                 replaced=replaced,
                 trusted_only=trusted_only,
             )
+
+        def load_bodies(paths: list[str]) -> None:
+            for start in range(0, len(paths), _SQL_CHUNK):
+                batch = paths[start : start + _SQL_CHUNK]
+                placeholders = ",".join("?" for _ in batch)
+                for b_row in conn.execute(
+                    f"SELECT rel_path, body, norm_title, norm_body FROM notes WHERE rel_path IN ({placeholders})",
+                    batch,
+                ):
+                    body_map[b_row["rel_path"]] = (b_row["body"], b_row["norm_title"], b_row["norm_body"])
+
+        pre_scored: list[tuple[float, sqlite3.Row, str]] = []
+        for row in meta_rows:
+            eligible, note_project = filter_row(row)
             if eligible == only_dropped:
                 continue
             if only_dropped:
@@ -1832,14 +1845,7 @@ def search_notes(
             top_k = max(kw_limit * 4, 32)
             shortlisted = pre_scored[:top_k]
             short_paths = [item[1]["rel_path"] for item in shortlisted]
-            for start in range(0, len(short_paths), _SQL_CHUNK):
-                batch = short_paths[start : start + _SQL_CHUNK]
-                placeholders = ",".join("?" for _ in batch)
-                for b_row in conn.execute(
-                    f"SELECT rel_path, body, norm_title, norm_body FROM notes WHERE rel_path IN ({placeholders})",
-                    batch,
-                ):
-                    body_map[b_row["rel_path"]] = (b_row["body"], b_row["norm_title"], b_row["norm_body"])
+            load_bodies(short_paths)
 
             scored_with_phrase: list[tuple[float, sqlite3.Row, str, str]] = []
             for base_score, row, note_project in shortlisted:
@@ -1868,20 +1874,7 @@ def search_notes(
                 """
             ).fetchall()
             for row in all_meta_rows:
-                eligible, note_project = _filter_row_eligible(
-                    row,
-                    vault_root=vault_root,
-                    project_norm=project_norm,
-                    all_projects=all_projects,
-                    include_archive=include_archive,
-                    allow_daily=allow_daily,
-                    allow_synonyms=allow_synonyms,
-                    wanted_types=wanted_types,
-                    wanted_tags=wanted_tags,
-                    tag_dict_data=tag_dict_data,
-                    replaced=replaced,
-                    trusted_only=trusted_only,
-                )
+                eligible, note_project = filter_row(row)
                 if eligible:
                     allowed_meta[row["rel_path"]] = (row, note_project)
 
@@ -1907,14 +1900,7 @@ def search_notes(
                 fused_raw = rrf_fuse(kw_paths, vec_paths, k=RRF_K, scale=RRF_SCALE)
                 fused_paths = [rp for rp, _ in fused_raw[: max(limit * 2, VECTOR_TOP_K)]]
                 missing_bodies = [rp for rp in fused_paths if rp not in body_map]
-                for start in range(0, len(missing_bodies), _SQL_CHUNK):
-                    batch = missing_bodies[start : start + _SQL_CHUNK]
-                    placeholders = ",".join("?" for _ in batch)
-                    for b_row in conn.execute(
-                        f"SELECT rel_path, body, norm_title, norm_body FROM notes WHERE rel_path IN ({placeholders})",
-                        batch,
-                    ):
-                        body_map[b_row["rel_path"]] = (b_row["body"], b_row["norm_title"], b_row["norm_body"])
+                load_bodies(missing_bodies)
 
                 kw_by_path = {row["rel_path"]: (row, note_project, sc) for sc, row, note_project, _ in kw_results}
                 vec_only = {rp: chunk for rp, chunk in best_chunks.items() if rp not in kw_by_path}

@@ -581,6 +581,11 @@ def doctor(
     for cycle in replace_problems["cycles"]:
         advice.append("`yerine` döngüsü: " + " → ".join(cycle + cycle[:1]) + ". Hangisinin güncel olduğunu seç.")
 
+    link_summary: dict[str, Any] = {}
+    for key in ("broken_links", "unresolved_links", "ambiguous_links"):
+        link_summary[key] = quality[key][:20]
+        link_summary[f"{key}_count"] = len(quality[key])
+
     ready = vault_ok and index_ok and configured and skills_ok and hook_ok
     result: dict[str, Any] = {
         "status": "READY" if ready else "ATTENTION",
@@ -608,12 +613,7 @@ def doctor(
         "project_roots_missing": roots_missing,
         "last_hook": last_hook,
         "quality": {
-            "broken_links": quality["broken_links"][:20],
-            "broken_links_count": len(quality["broken_links"]),
-            "unresolved_links": quality["unresolved_links"][:20],
-            "unresolved_links_count": len(quality["unresolved_links"]),
-            "ambiguous_links": quality["ambiguous_links"][:20],
-            "ambiguous_links_count": len(quality["ambiguous_links"]),
+            **link_summary,
             "stale_drafts": quality["stale_drafts"],
             "conflicts": quality["conflicts"],
             "oversized_companion": oversized_companion,

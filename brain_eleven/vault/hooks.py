@@ -823,10 +823,10 @@ def _card_slug(item: dict[str, Any]) -> str:
 # Without this line a finished job never went back into the card. Only the main agent gets it, so parallel
 # sub-agents do not write to one card.
 _STD_CLOSING = (
-    "Bu kartla iş yaptıysan bitince sonucu örnekle karşılaştır, kalan farkı yaz: "
+    "Kartı kullandıysan iş sonunda örnekle kıyasla, farkı yaz: "
     '`standard-record {slug} --outcome "..." --diff-note "..."`. '
-    'Eleven beğenisini söylerse ekle: `--verdict begendi|begenmedi --source "<iş>"`, '
-    'nedenini de söylerse `--reason "..." --soz eleven-fikir`'
+    'Eleven söylerse beğeniyi `--verdict begendi|begenmedi --source "<iş>"`, '
+    'gerekçeyi `--reason "..." --soz eleven-fikir` ekle.'
 )
 
 
