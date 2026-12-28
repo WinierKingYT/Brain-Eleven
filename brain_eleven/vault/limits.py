@@ -227,6 +227,9 @@ _PERMIT_TR_RE = re.compile(
     r"|m[ae](?:k|n[ae]?|n[iu]z[ae]?|kta|kte|nd[ae]) (?:serbest|izin (?:veriyorum|verdim|var)|sakinca(?:si)? yok|sorun (?:yok|degil))"
     r"|m[ae] (?:yasagi|kurali)(?:ni)? (?:kaldirdim|kaldiriyorum|kalkti|iptal ettim|iptal ediyorum|gecersiz|gecerli degil))"
 )
+_LIFT_ACTION_RE = re.compile(
+    r"(.+) yasagi(?:ni)? (?:kaldirdim|kaldiriyorum|kalkti|iptal ettim|iptal ediyorum|gecersiz|gecerli degil)"
+)
 _PERMIT_EN_RE = re.compile(
     r"(?:you (?:can|may)|feel free to|(?:it is|its) (?:ok|okay|fine|allowed) to|you are allowed to|i allow you to) (.+?)(?: again)?"
 )
@@ -271,7 +274,14 @@ def _ban_words(text: str) -> tuple[str, str] | None:
 def _permit_words(text: str) -> tuple[str, str] | None:
     words = _words(text)
     english = _PERMIT_EN_RE.fullmatch(words)
-    return (english[1], "") if english else _tr_key(_PERMIT_TR_RE.fullmatch(words))
+    if english:
+        return english[1], ""
+    key = _tr_key(_PERMIT_TR_RE.fullmatch(words))
+    if key:
+        return key
+    # "Yayın yasağını kaldırdım" names the whole action in "Yayın yapma".
+    action = _LIFT_ACTION_RE.fullmatch(words)
+    return (action[1], "yap") if action else None
 
 
 def _adds_nothing(plain: str, before: bool, bans: set[Any]) -> bool:

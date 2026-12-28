@@ -375,7 +375,13 @@ _TASK_GATE_RE = re.compile(
     r"|\b(?:onayla|izin ver|izn\w* gel|tamam de|olur ver)\w*(?:s[ae][mn]?|[iu]nc[ae]|[ae]n[ae] (?:kadar|dek)|d[iu]kt[ae]n sonra)\b"
 )
 _TASK_DIRECT_RE = re.compile(
-    r"\b(?:sinirla(?:yin|yiniz)?|muhafaza et|muhafaza ed(?:in|iniz)|yetin(?:in|iniz)?)$"
+    r"\b[a-z]+(?:[iu]l|[ae]n)m[ae]z$"
+    r"|\b[a-z]+m[ae]k yasakt[iu]r$"
+    r"|\b[a-z]+m[ae]m[ae]k (?:sartiyla|kosuluyla|uzere) \w+$"
+    r"|\b[a-z]+m[ae]m[ae](?:y|n(?:iz)?|s[iu]n|m[iu]z)i (?:rica ed(?:erim|eriz|iyorum|iyoruz)|istiyor(?:um|uz)|bekliyor(?:um|uz))$"
+    r"|\b[a-z]+m[ae]s[iu]n[ae] (?:izin|onay) yok$"
+    r"|\b[a-z]+(?:y[iu]|n[iu]|l[ae]r[iu]) (?:[a-z]+ )?tut(?:un|unuz|alim)?$"
+    r"|\b(?:sinirla(?:yin|yiniz)?|muhafaza et|muhafaza ed(?:in|iniz)|yetin(?:in|iniz)?)$"
     r"|\b(?!(?:bu|su|o|bir|her) )\w+ (?:gerek|gerekiyor|gerekli|sart|zorunlu|yasak|mecburi|zorunday(?:im|iz)|zorundasin(?:iz)?)$"
     r"|\b[a-z]+(?:m[ae]l[iu](?:s[iu]n(?:iz)?|y[iu]z)?|[ae]m[ae]z|m[ae]y[ae]c[ae]ks[iu]n(?:iz)?)$"
     r"|\b[a-z]+(?:y[iu]|l[ae]r[iu]) [a-z]+m[ae]y[ae]c[ae]k$"
@@ -425,7 +431,21 @@ _TASK_SCOPE_PREDICATE_RE = re.compile(r"\b[a-z]+(?:[ae]bil[iu]r|[ae]r[iu]m)$")
 _TASK_APPROVAL_RE = re.compile(r"\b(?:onay|izin|izn|yetki|hak)\w*\b")
 
 
+_TASK_TIME_HEADING_RE = re.compile(
+    r"^(?:(?:dun|bugun|yarin) (?:sabah|ogle|aksam|gece)|(?:gecen|gelecek|bu) (?:hafta|ay|yil)"
+    r"|dun|bugun|yarin|sabah|ogle|aksam|gece)k[iu] ([a-z]+m[ae])[.!]?$"
+)
+_TASK_STEP_HEADING_RE = re.compile(
+    r"^(?:sirada|(?:sonraki|onceki) (?:islem|adim|asama)) (?:\w+ )?[a-z]+m[ae][.!]?$"
+)
+
+
 def _task_summary(clause: str) -> bool:
+    timed = _TASK_TIME_HEADING_RE.fullmatch(clause)
+    if timed:
+        return timed[1] in _NOUN_LIKE or timed[1] in {"konusma", "tartisma", "gorusme", "bulusma"}
+    if _TASK_STEP_HEADING_RE.fullmatch(clause):
+        return clause.split()[-2] in {"sirada", "islem", "adim", "asama", "dosya", "klasor", "veri", "kod", "belge"}
     if not _TASK_SUMMARY_RE.fullmatch(clause):
         return False
     return not _OBJECT_RE.search(clause.split()[-2])
@@ -547,11 +567,16 @@ def _task_limit(n: str) -> bool:
         if not negative:
             continue
         stem, suffix = negative.groups()
+        verb = stem in _TASK_ACTIONS or bool(_VERB_STEM_RE.fullmatch(stem))
+        if not verb and re.fullmatch(r"[a-z]{2,}[aeiou]", stem):
+            # An inflected object or a plural imperative can disambiguate a vowel-final stem.
+            verb = bool(re.search(r"\b\w+(?:y[iu]|n[iu]|l[ae]r[iu]|[dt][ae]n)$", before)
+                        or (suffix and suffix.startswith(("yi", "yu", "ya", "ye"))))
         if suffix:
-            if (suffix == "k") == no_action and (stem in _TASK_ACTIONS or _VERB_STEM_RE.fullmatch(stem)):
+            if (suffix == "k") == no_action and verb:
                 return True
             continue
-        if (stem not in _TASK_ACTIONS and not _VERB_STEM_RE.fullmatch(stem)) or _TASK_REPORT_RE.search(before) or _TASK_NOUN_RE.search(before):
+        if not verb or _TASK_REPORT_RE.search(before) or _TASK_NOUN_RE.search(before):
             continue
         if _task_summary(clause) or (no_action and re.search(r"\b[a-z]+[dt][ae]$", before)):
             continue

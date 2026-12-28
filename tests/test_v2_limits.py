@@ -8,6 +8,10 @@ from brain_eleven.vault.limits import MAX_PER_PASTE, follow_limits
 
 # messages in order, the state of each limit at the end, sentences left without a known scope
 CASES = [
+    (["Yayın yapma.", "Yayın yasağını kaldırdım."], {"Yayın yapma.": "lifted"}, 0),
+    (["Canlı yayın yapma.", "Yayın yasağını kaldırdım."], {"Canlı yayın yapma.": "conflict"}, 0),
+    (["Yayın yapma.", "Yayın yasağını kaldırmadım."], {"Yayın yapma.": "active"}, 0),
+    (["Yayın yapma.", "Yayın yasağını kaldırdım ama sadece bugün."], {"Yayın yapma.": "partial", "sadece bugün.": "active"}, 0),
     (["İzin belgesi lazım. Dosyayı silme.", "Artık izin belgesi lazım değil."], {"İzin belgesi lazım.": "lifted", "Dosyayı silme.": "active"}, 0),
     (["Onay lazım. Onay almadan yayınlama.", "Artık onay gerekmiyor."], {"Onay lazım.": "lifted", "Onay almadan yayınlama.": "active"}, 0),
     (["Onay lazım.", "Şimdilik onay gerekmiyor."], {"Onay lazım.": "active"}, 0),
@@ -295,6 +299,18 @@ def _msgs(*texts, asked=None):
     "Ayarları elleme.",
     "Klasörden uzak durun.",
     "Bu dizine hiç dokunma.",
+    "Bugünkü raporu hiç silme.", "Bugünkü dosyayı kesinlikle silme.",
+    "Bu haftaki taslağa dokunma.", "Bu ayki faturaları hesaba katma.",
+    "Sırada dosyayı hiç silme.", "Sözleşmedeki tarihlere dokunma.", "Masadaki dosyaları taşıma.",
+    "Bu alanda sigara içilmez.", "İçeriye yiyecek sokmak yasaktır.",
+    "Üç saati aşmamak şartıyla yap.", "Düzeni bozmamanı rica ederim.", "Düzeni bozmamayı rica ediyorum.",
+    "Dosyaların silinmesini istemem.", "İçeri girilmez.", "Bu alanda gezinilmez.",
+    "Kapıyı tıkamasınlar.", "İşin hızlandırılmamasını rica ediyoruz.",
+    "İsimleri anonim tut.", "Çiçekleri koparma.", "Saksıya basma.",
+    "Kapıyı çarpma.", "Kapağını aralama.", "Perdeyi sıvama.", "Kapıyı tıkama.", "Kapıyı tıkamayın.", "Mührü zedeleme.",
+    "Kartonları bükmeyin.", "Levha eğilmesin.", "Kilit zorlanmasın.",
+    "Çerçeveyi oynatmayalım.", "Kutuların ezilmemesini istiyorum.",
+    "Kayıtların paylaşılmasına izin yok.", "Mührün kırılması yasak.",
 ])
 def test_short_turkish_limits_stay_active(text):
     limits, vague, dropped = follow_limits(_msgs(text))
@@ -490,6 +506,9 @@ def test_short_turkish_limits_stay_active(text):
     "Ödeme sayfasını aç.",
     "Veritabanına dokunma uyarısını göster.",
     "Parlak renk olmasın mı?",
+    "Sırada dosya taşıma.", "Dünkü görüşme.", "Geçen haftaki çalışma.",
+    "Dün akşamki buluşma.", "Bugünkü konuşma.", "Sonraki işlem dosya silme.",
+    "Bugünkü tartışma.", "Bir sonraki aşama.", "Çocuklar okula gitmez.",
 ])
 def test_ordinary_sentences_are_not_limits(text):
     assert follow_limits(_msgs(text)) == ([], [], 0)
