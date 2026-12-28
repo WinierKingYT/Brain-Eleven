@@ -17,6 +17,8 @@ geçemez (`tests/test_v2_status_file.py`): biten işin ayrıntısı PR'da ve
 
 ## Şu an (2026-12-28)
 
+- **2.26 doğruluk.** Haritasız açılışta kısa kararlar 0/8 → 8/8 (#261). Açık geliştirme sorularında çekimli sözcüklerle doğru not ilk üçte 13/18 → 16/18, uzun notta yanıt 7/22 → 8/22. Zor grupta 32/45 aynı, ilgisiz mesaja not 3/33. Bunlar gerçek kasadaki 22 sorudan ayrı.
+
 - **S1 (#259).** Aynı 60 yeni sınırda eski sürüm 30, son iki aday 56 doğru verdi. 60 sıradan cümlede yanlış alarm 1’den 0’a indi. Önceki yedi sınavın sonuçları PR’da. Canlı kurulum değişmedi.
 - **2.25 ölçümü.** Windows’ta 311 notun ve çalışma kayıtlarının yalıtılmış kopyası, model kapalı. İlk üçte doğru not 22 soruda doğrudan aramada 18, mesajla otomatik sunumda 8. Kapsam dışına taşma 0. Otomatik seçim düzeltilecek.
 - **Son 7 gün.** Verilen 131 nottan 27’si açıldı, 2’si yanıtta anıldı. Ölçülebilen kullanım alt sınırı %22,14. Doğru uygulama bilinmiyor. 5 oturumda 47 düzeltme adayı var. Aynı düzeltmenin tekrarı ve kullanılmayan komutlar için kanıt yetersiz. Silme adayı yok.

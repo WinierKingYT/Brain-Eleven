@@ -175,6 +175,26 @@ def test_original_outranks_synonym_and_hook_expansion_threshold(
     assert "--explain" in cmds["context"]["flags"]
 
 
+def test_synonyms_with_plural_possessive_and_case_endings() -> None:
+    from brain_eleven.vault.synonyms import expand_query_tokens
+
+    words = ["seslerimizden", "renklerimizdeki", "sesiyle", "sesli", "seslendirme"]
+    _, expanded = expand_query_tokens(words, synonyms_map={"ses": ["audio"], "renk": ["color"]})
+    assert expanded == {"seslerimizden": ["audio"], "renklerimizdeki": ["color"]}
+
+
+def test_negative_suffix_does_not_expand_positive_synonyms() -> None:
+    from brain_eleven.vault.synonyms import expand_query_tokens
+
+    words = ["anlamsiz", "butcesiz", "sorunsuz", "renksiz"]
+    _, expanded = expand_query_tokens(words)
+    assert expanded == {}
+
+    custom = {"anlam": ["semantic"], "anlamsiz": ["meaningless"]}
+    _, expanded = expand_query_tokens(["anlamsiz"], synonyms_map=custom)
+    assert expanded == {"anlamsiz": ["meaningless"]}
+
+
 def test_g29_retrieval_gate_unchanged(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -2144,7 +2144,10 @@ def build_match_excerpt(
             continue
         heading = {headings[best]} - {None}
         near = {i for i in (best - 1, best, best + 1) if 0 <= i < len(pieces) and headings[i] == headings[best]} - old
-        _add(heading | near) or _add(heading | {best}) or _add({best})
+        # Matching neighbours have their own rank. Keep room for stronger matches elsewhere.
+        if any(not scores[i] for i in near) and _add(heading | near):
+            continue
+        _add(heading | {best}) or _add({best})
 
     # Free room goes to the rest of the best sentence's section, nearest first.
     section = [i for i in range(len(pieces)) if headings[i] == headings[top]]

@@ -17,6 +17,8 @@ Paket kayıtlarına (PyPI vb.) yayın yapılmaz.
 
 ## [Yayınlanmadı]
 
+- Harita yoksa oturum başında kalan alana aynı projenin son kararları eklenir. Değiştirilen kararlar elenir. Arama, kısa köklerin çoğul biçimlerini tanır ve olumsuzluk ekiyle anlamı tersine dönen sözcükleri ayırır. Uzun notlarda güçlü eşleşmeye ayrılan alanı komşu cümleler daha az doldurur.
+
 - **Sıkıştırma sonrası kısa Türkçe sınırlar (S1).** “Para harcama”, “main dalına push yok”, “Parlak renk olmasın”, “Oyunun adı değişmesin” ve “Şu ayar dosyalarından uzak dur” gibi istekler oturum kartına taşınır. Bu kalıplar tek başına kalıcı tercih veya düzeltme sayılmaz. Algılama sözcüklere dayanır ve her cümleyi yakalamayabilir.
 - **Doğru ders karta geçer:** `standard-record --promote` ve `--supersedes` sıra numarası yerine dersin kimliğini de alır (`"aas-0123456789 v1"`). Kimlikle çağırırken okunan satırın SHA-256 özeti (`--expected-hash`) zorunludur; satır değişmişse hiçbir şey yazılmaz. Numaralı yol çalışmaya devam eder.
 - `GERİ ÇEKİLDİ [kimlik]` satırı olan ya da karttan emekli edilmiş ders, aynı sürümle bir daha karta alınamaz; eski kaydı silinmez.
