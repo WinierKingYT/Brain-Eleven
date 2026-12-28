@@ -20,7 +20,7 @@ import sqlite3
 import subprocess
 import threading
 import time
-from typing import Any, Callable, Iterator
+from typing import Any, Callable, Iterable, Iterator
 import unicodedata
 import uuid
 
@@ -550,12 +550,16 @@ def _has_real_markdown_content(body: str) -> bool:
     return bool(meaningful)
 
 
+def _read_only_index(db_path: Path) -> closing[sqlite3.Connection]:
+    return closing(sqlite3.connect(db_path.resolve().as_uri() + "?mode=ro", uri=True, timeout=2.0))
+
+
 def _opening_replaced_paths(vault_root: Path) -> set[str]:
     db_path = index_db_path(vault_root)
     if not db_path.is_file():
         return set()
     try:
-        with closing(sqlite3.connect(db_path.resolve().as_uri() + "?mode=ro", uri=True, timeout=2.0)) as conn:
+        with _read_only_index(db_path) as conn:
             conn.row_factory = sqlite3.Row
             return _replaced_paths(conn)
     except sqlite3.Error:
@@ -604,7 +608,7 @@ def _model_card_candidates(vault_root: Path) -> list[str] | None:
     if not db_path.is_file():
         return None
     try:
-        with closing(sqlite3.connect(f"file:{db_path.as_posix()}?mode=ro", uri=True, timeout=2.0)) as conn:
+        with _read_only_index(db_path) as conn:
             rows = conn.execute(
                 "SELECT rel_path FROM notes WHERE LOWER(COALESCE(note_type, '')) = 'model_card' "
                 "OR norm_title LIKE '%model karnesi%'"
@@ -638,28 +642,7 @@ def _model_card_from_note(note: dict[str, Any], proj_fold: str) -> str | None:
     return _scrub_text(note["body"]) or None
 
 
-def _collect_model_cards(vault_root: Path, project: str | None, max_chars: int = 800) -> tuple[str, dict[str, str]]:
-    """Collect active ``Model karnesi`` notes (global or matching project)."""
-    cards: list[tuple[str, str]] = []
-    injected: dict[str, str] = {}
-    proj_fold = normalize_turkish(project) if project else ""
-
-    # B15: the index names the few candidate notes, so SessionStart/SubagentStart don't read the whole vault.
-    candidates = _model_card_candidates(vault_root) if MODEL_CARDS_FROM_INDEX else None
-    if candidates is not None:
-        for rel in candidates:
-            note = _read_public_note(vault_root, rel)
-            if note is None:
-                continue
-            body = _model_card_from_note(note, proj_fold)
-            if body:
-                cards.append((rel, body))
-                injected[rel] = note["sha256"]
-        if not cards:
-            return "", {}
-        text = _fit_text("## MODEL KARNESİ\n" + "\n\n".join(t for _, t in cards), max_chars)
-        return text, injected
-
+def _walk_model_card_candidates(vault_root: Path) -> Iterator[str]:
     for dirpath, dirnames, filenames in os.walk(vault_root, followlinks=False):
         current = Path(dirpath)
         rel_dir = current.relative_to(vault_root).as_posix()
@@ -676,29 +659,27 @@ def _collect_model_cards(vault_root: Path, project: str | None, max_chars: int =
         for fname in sorted(filenames):
             if not fname.lower().endswith(".md") or fname.startswith("."):
                 continue
-            full = current / fname
-            rel = full.relative_to(vault_root).as_posix()
-            note = _read_public_note(vault_root, rel)
-            if note is None:
-                continue
-            fm = note["fm"]
-            note_type = str(fm.get("type") or "").strip().lower()
-            topic = str(fm.get("topic") or "").strip()
-            title = str(fm.get("title") or "").strip()
-            is_card = (
-                note_type == "model_card"
-                or normalize_turkish(topic).startswith("model karnesi")
-                or normalize_turkish(title).startswith("model karnesi")
-            )
-            if not is_card:
-                continue
-            note_proj = str(fm.get("project") or "").strip()
-            if note_proj and (not proj_fold or normalize_turkish(note_proj) != proj_fold):
-                continue
-            body = _scrub_text(note["body"])
-            if body:
-                cards.append((rel, body))
-                injected[rel] = note["sha256"]
+            yield (current / fname).relative_to(vault_root).as_posix()
+
+
+def _collect_model_cards(vault_root: Path, project: str | None, max_chars: int = 800) -> tuple[str, dict[str, str]]:
+    """Collect active ``Model karnesi`` notes (global or matching project)."""
+    cards: list[tuple[str, str]] = []
+    injected: dict[str, str] = {}
+    proj_fold = normalize_turkish(project) if project else ""
+
+    # B15: the index names the few candidate notes, so SessionStart/SubagentStart don't read the whole vault.
+    candidates: Iterable[str] | None = _model_card_candidates(vault_root) if MODEL_CARDS_FROM_INDEX else None
+    if candidates is None:
+        candidates = _walk_model_card_candidates(vault_root)
+    for rel in candidates:
+        note = _read_public_note(vault_root, rel)
+        if note is None:
+            continue
+        body = _model_card_from_note(note, proj_fold)
+        if body:
+            cards.append((rel, body))
+            injected[rel] = note["sha256"]
 
     if not cards:
         return "", {}
@@ -723,7 +704,7 @@ def _recent_project_decisions(
     if not db_path.is_file():
         return None
     try:
-        with closing(sqlite3.connect(db_path.resolve().as_uri() + "?mode=ro", uri=True, timeout=2.0)) as conn:
+        with _read_only_index(db_path) as conn:
             rows = conn.execute(
                 "SELECT rel_path, note_type, frontmatter_json FROM notes "
                 "WHERE project = ? AND note_type IN ('decision', 'learning') "
