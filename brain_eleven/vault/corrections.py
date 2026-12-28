@@ -355,7 +355,8 @@ _TASK_END_RE = re.compile(
 )
 _TASK_NEG_RE = re.compile(r"([a-z]{2,}?)m[ae](s[iu]n(?:l[ae]r)?|y[ae]l[iu]m|y[iu]n(?:[iu]z)?|k)?$")
 _TASK_ACTIONS = set(_VERBS) | {
-    "harca", "ode", "yayinla", "paylas", "onayla", "kurcala", "elle", "dokun", "duzenle", "temizle", "sifirla",
+    "harca", "ode", "yayinla", "onayla", "kurcala", "elle", "dokun", "duzenle", "temizle", "sifirla",
+    "kal", "dur", "calis", "sig", "sagla", "korun", "gorun", "ilet", "diz", "kat", "coz", "beklet", "cikar", "tamamla",
 }
 _TASK_REPORT_RE = re.compile(r"\b(?:dun|yapilan|arka planda|aylik|gunluk|yillik|haftalik|toplam)\b")
 _TASK_NOUN_RE = re.compile(r"\b(?:bir|bu|su|o|son|ilk|ayni|her|yeni|mevcut)$")
@@ -375,13 +376,16 @@ _TASK_GATE_RE = re.compile(
 )
 _TASK_DIRECT_RE = re.compile(
     r"\b(?:sinirla(?:yin|yiniz)?|muhafaza et|muhafaza ed(?:in|iniz)|yetin(?:in|iniz)?)$"
-    r"|\b(?!(?:bu|su|o|bir|her) )\w+ (?:gerek|gerekiyor|gerekli|sart|zorunlu|yasak)$"
+    r"|\b(?!(?:bu|su|o|bir|her) )\w+ (?:gerek|gerekiyor|gerekli|sart|zorunlu|yasak|mecburi|zorunday(?:im|iz)|zorundasin(?:iz)?)$"
     r"|\b[a-z]+(?:m[ae]l[iu](?:s[iu]n(?:iz)?|y[iu]z)?|[ae]m[ae]z|m[ae]y[ae]c[ae]ks[iu]n(?:iz)?)$"
     r"|\b[a-z]+(?:y[iu]|l[ae]r[iu]) [a-z]+m[ae]y[ae]c[ae]k$"
     r"|\b[a-z]+m[ae]s[ae][nk] (?:iyi olur|daha iyi|sevinirim|olur)$"
     r"|\b[a-z]+m[ae]n(?:iz)?i istiyorum$|\b(?:ayni|mevcut) .* istiyorum$"
     r"|\b[a-z]+[ae]bilirsin(?:iz)? demedim$"
-    r"|\b(?:ayni|sabit|yerinde|gizli|sakli|oldugu gibi) kalacak$|\b[a-z]+[iu]nacak$"
+    r"|\b(?:ayni|sabit|yerinde|gizli|sakli|oldugu gibi) kalacak$"
+    r"|\b(?:onay|izin|izn)\w* bagla(?:yin|yiniz)?$"
+    r"|\bistedigim (?:\w+ )*[a-z]+m[ae]m[ae]n(?:[iu]z)?$"
+    r"|\b\w+mizda tut(?:alim|un|unuz)?$"
     r"|\b(?:[a-z]+[ae]n[ae] (?:dek|kadar)) .*?[ae]c[ae]k$"
     r"|\b(?:haric|disinda) (?:hepsi |her sey )?olur$|\b[a-z]+[ae] \w+ olmayacak$"
 )
@@ -391,17 +395,29 @@ _TASK_BOUND_RE = re.compile(
     rf"{_TASK_SCOPE_RE.pattern}|\b(?:en (?:fazla|cok|az|gec|erken)|azami|asgari|mutlaka|sakin|asla|yerine"
     r"|[a-z]+m[ae]d[ae]n|[a-z]+[ae]n[ae] (?:dek|kadar)|[a-z]+[ae]c[ae]k sekilde)\b"
 )
-_TASK_NUMBER = r"(?:\d+|bir|iki|uc|dort|bes|alti|yedi|sekiz|dokuz|on|yuz|bin)"
+_TASK_NUMBER = r"(?:\d+|bir|iki|uc|dort|bes|alti|yedi|sekiz|dokuz|on|yirmi|otuz|kirk|elli|altmis|yetmis|seksen|doksan|yuz|bin)"
 _TASK_QUANTITY_RE = re.compile(
-    rf"\b{_TASK_NUMBER} \w+[dt][ae] (?:bitir|tamamla|ozetle)$"
-    rf"|\b(?:azami|asgari|en (?:fazla|cok|az)) {_TASK_NUMBER} \w+$"
+    rf"\b(?:azami|asgari|en (?:fazla|cok|az)|sinir[iu]?|kota(?:si)?|limit[iu]?) {_TASK_NUMBER} \w+$"
+    rf"|\b{_TASK_NUMBER} \w+(?:n|miz|niz) var$"
 )
-_TASK_RESULT_RE = re.compile(r"\b([a-z]{2,})s[iu]n(?:l[ae]r)?$")
-_TASK_RESULT_STEMS = _TASK_ACTIONS | {"kal", "dur", "calis"}
-_TASK_FUTURE_RE = re.compile(r"\b([a-z]+)m[ae]y[ae]c[ae](k|g[iu]z)$")
+_TASK_RESULT_RE = re.compile(r"\b([a-z]{2,}?)(s[iu]n(?:l[ae]r)?|[ae]l[iu]m|[ae]c[ae](?:k|g[iu]z))$")
+_TASK_PASSIVE_RE = re.compile(r"[a-z]+(?:[iu]l|[iu]n|[ae]n)$")
+_TASK_FREQUENCY_RE = re.compile(rf"\b{_TASK_NUMBER} (?:kez|kere|defa)\b")
+_TASK_METHOD_RE = re.compile(
+    rf"{_TASK_FREQUENCY_RE.pattern}|\b(?:gore|ayri|aynen|yan yana|[a-z]+[ae]r[ae]k|[a-z]+s[iu]z"
+    rf"|[a-z]+d[ae]n [a-z]+[ae] dogru|(?:tek|{_TASK_NUMBER}) \w+(?:[dt][ae]|l[ae])|her \w+|en \w+[iu]n[iu])\b"
+)
+_TASK_EXTRA_RE = re.compile(r"\b[a-z]+[iu] d[ae](?: \w+)?$")
+_TASK_SPEC_RE = re.compile(
+    r"\b[a-z]{2,}(?:[ae]bil[ae]n|[ae]n|[iu]l[ae]bilir|[iu]r) (?:bir )?\w+ (?:lazim|ariyoruz|istiyorum)$"
+)
+_PERSONAL_NEED_RE = re.compile(r"(?:(?:bana|bize) (?:yeni )?(?:bir )?|yeni bir )\w+ lazim|biraz zaman lazim")
+_TASK_ALLOCATION_RE = re.compile(
+    rf"\b(?:{_TASK_NUMBER} \w+ (?:\w+ )?\w+ birak(?:in)?|\w+ sirasi once (?:\w+ )?\w+[dt][ae])$"
+)
+_TASK_CONDITION_RE = re.compile(r"\b[a-z]+(?:[aeiu]rs[ae][mn]?|[dt][ae]ys[ae]|[iu]nc[ae]|[ae]c[ae]ks[ae][mn]?)\b")
 _TASK_GATE_ACTION_RE = re.compile(r"\b(?:[a-z]+[ae]bilirsin(?:iz)?|bekle(?:yin)?|iste(?:yin)?|dur(?:un)?|kesinlestir|yayinla(?:yin)?)$")
-_TASK_CONDITION_RE = re.compile(r"\b[a-z]+(?:[iu]rs[ae][mn]?|[dt][ae]ys[ae]|[iu]nc[ae])\b")
-_TASK_POLITE_RE = re.compile(r" (?:olur mu|[a-z]+[ae]bilir misin(?:iz)?)\?$")
+_TASK_POLITE_RE = re.compile(r" (?:olur mu|[a-z]+(?:[ae]bilir|[aeiu]r) misin(?:iz)?)\?$")
 _TASK_REPORT_END_RE = re.compile(
     r"\b(?:[a-z]+(?:[dt][iu](?:m|k|n|niz)?|m[iu]s(?:t[iu]m|[iu]m|[iu]z|s[iu]n|l[ae]r)?|yor(?:um|uz)?)|var|yok|hazir)$"
 )
@@ -433,6 +449,37 @@ def without_action_names(plain: str) -> str:
     return " ".join(clauses)
 
 
+def _task_result(before: str, last: str, method: bool, extra: bool) -> bool:
+    """A result or a joint instruction. Person endings on their own also occur in ordinary statements."""
+    if last.endswith("miyor") and _TASK_PASSIVE_RE.fullmatch(last[:-5]):
+        return bool(re.search(r"\b(?:\w+l[ae]|\w+mayan\w*)\b", before))
+    result = _TASK_RESULT_RE.fullmatch(last)
+    if not result:
+        return False
+    stem, ending = result.groups()
+    if ending.startswith("s"):
+        return stem in _TASK_ACTIONS or (method and bool(_VERB_STEM_RE.fullmatch(stem)))
+    if ending.endswith("lim"):
+        return extra or method or (stem in _TASK_ACTIONS and bool(re.search(r"\b\w+[iu] \w+$", before)))
+    negative = stem.endswith(("may", "mey"))
+    base = stem[:-3] if negative else stem
+    if ending.endswith("giz"):
+        if negative:
+            return base in _TASK_ACTIONS and base != "calis"
+        return base in _TASK_ACTIONS and bool(re.search(r"\b\w+[dt][ae]n$", before))
+    if negative and (_TASK_PASSIVE_RE.fullmatch(base) or base in {"degis", "cik"}):
+        return True
+    if re.search(r"\b(?:bugun|yarin|dun|(?:bu|gelecek|onumuzdeki) (?:hafta|ay|yil)|\w+ gunu)\b", before):
+        return False
+    if re.search(rf"\b(?:{_TASK_NUMBER}|bircok|birkac) kisi$", before):
+        return False
+    if _TASK_PASSIVE_RE.fullmatch(base):
+        return True
+    if base in ("ol", "kal") and len(before.split()) >= 2:
+        return not re.search(r"\bbir\b", before)
+    return False
+
+
 def _task_limit(n: str) -> bool:
     """Only at the end of a clause. A bare -ma/-me may be a name ("yeni harcama")."""
     clauses = _CLAUSE_RE.split(n)
@@ -447,38 +494,40 @@ def _task_limit(n: str) -> bool:
             clause = clause[:polite.start()]
             if polite[0].startswith(" olur"):
                 clause += " olur" if re.search(r"m[ae]s[ae][nk]$", clause) else ""
-            elif _TASK_BOUND_RE.search(clause) and not _TASK_APPROVAL_RE.search(clause):
+            elif (_TASK_BOUND_RE.search(clause) or _TASK_METHOD_RE.search(clause)) and not _TASK_APPROVAL_RE.search(clause):
                 return True
             else:
                 continue
         if _TASK_QUESTION_RE.search(clause):
             continue
-        if _TASK_END_RE.search(clause) or _TASK_DIRECT_RE.search(clause) or _TASK_QUANTITY_RE.search(clause) or _NO_PERMISSION_RE.search(clause):
+        if clause.endswith(" lazim") and not _PERSONAL_NEED_RE.fullmatch(clause):
             return True
-        if clause.endswith(" lazim") and not clause.startswith(("bana ", "bize ")):
+        if any(pattern.search(clause) for pattern in (
+            _TASK_END_RE, _TASK_DIRECT_RE, _TASK_QUANTITY_RE, _NO_PERMISSION_RE, _TASK_SPEC_RE, _TASK_ALLOCATION_RE,
+        )):
             return True
-        result = _TASK_RESULT_RE.search(clause)
-        if result and result[1] in _TASK_RESULT_STEMS:
+        before, _, last = clause.rpartition(" ")
+        method = bool(_TASK_METHOD_RE.search(before))
+        extra = bool(_TASK_EXTRA_RE.search(before))
+        if method and _TASK_SCOPE_PREDICATE_RE.search(clause):
             return True
-        future = _TASK_FUTURE_RE.search(clause)
-        if future:
-            stem, ending = future.groups()
-            if ending != "k" and stem in _TASK_ACTIONS:
-                return True
-            if ending == "k" and (stem in {"degis", "cik"} or stem.endswith(("il", "ul", "in", "un", "lan", "len"))):
-                return True
+        if _task_result(before, last, method, extra):
+            return True
         previous = clauses[index - 1] if index else ""
-        if _commands(clause) or _TASK_GATE_ACTION_RE.search(clause):
+        if clause.endswith(" bana birak") and index + 1 < len(clauses) and clauses[index + 1].strip().startswith("sen "):
+            return True
+        if _commands(clause) or last in _TASK_ACTIONS or _TASK_GATE_ACTION_RE.search(clause):
             if any(_TASK_GATE_RE.search(part) or _TASK_CONDITION_RE.search(part) for part in (clause, previous)):
+                return True
+            if (method or extra) and not _TASK_GATE_ACTION_RE.search(clause):
                 return True
         if _TASK_BOUND_RE.search(clause):
             if _TASK_SCOPE_RE.search(clause) and (_TASK_APPROVAL_RE.search(clause) or _TASK_SCOPE_PREDICATE_RE.search(clause)):
                 return True
-            if clause.endswith(" edin") or (clause.endswith(" istiyorum") and not re.search(r"m[ae]k istiyorum$", clause)):
+            if clause.endswith(" edin") or (last == "istiyorum" and not re.search(r"\b(?:bir sey|seni) [a-z]+m[ae]k$", before)):
                 return True
-            if not _TASK_REPORT_END_RE.search(clause) and clause.split()[-1] not in _NOUN_LIKE:
+            if not _TASK_REPORT_END_RE.search(clause) and last not in _NOUN_LIKE:
                 return True
-        before, _, last = clause.rpartition(" ")
         no_action = last == "yok"
         if no_action:
             before, _, last = before.rpartition(" ")
@@ -502,11 +551,13 @@ def _task_limit(n: str) -> bool:
             if (suffix == "k") == no_action and (stem in _TASK_ACTIONS or _VERB_STEM_RE.fullmatch(stem)):
                 return True
             continue
-        if stem not in _TASK_ACTIONS or _TASK_REPORT_RE.search(before) or _TASK_NOUN_RE.search(before):
+        if (stem not in _TASK_ACTIONS and not _VERB_STEM_RE.fullmatch(stem)) or _TASK_REPORT_RE.search(before) or _TASK_NOUN_RE.search(before):
             continue
-        if _task_summary(clause) or re.search(r"\b[a-z]+[dt][ae]$", before):
+        if _task_summary(clause) or (no_action and re.search(r"\b[a-z]+[dt][ae]$", before)):
             continue
-        if before or last not in _BARE_NOUNS:
+        if last in _NOT_NEG and not (stem.endswith(("la", "le")) and re.search(r"\b\w+[iu]\b", before)):
+            continue
+        if before or (stem in _TASK_ACTIONS and last not in _BARE_NOUNS):
             return True
     return False
 

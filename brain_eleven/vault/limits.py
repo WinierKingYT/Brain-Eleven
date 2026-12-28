@@ -12,7 +12,10 @@ from functools import lru_cache
 import re
 from typing import Any
 
-from .corrections import MAX_CHARS, _NO_PERMISSION_RE, _TASK_GATE_RE, _task_limit, constraint_sentences, sentences, without_action_names
+from .corrections import (
+    MAX_CHARS, _NO_PERMISSION_RE, _TASK_FREQUENCY_RE, _TASK_GATE_RE, _task_limit,
+    constraint_sentences, sentences, without_action_names,
+)
 from .search_text import normalize_turkish
 
 ACTIVE, PARTIAL, CONFLICT, REPLACED, LIFTED = "active", "partial", "conflict", "replaced", "lifted"
@@ -38,7 +41,7 @@ _PERMITS_RE = re.compile(
 )
 # "No need to" ends a duty ("ask me first"), never a ban: "no need to touch the tests" is no permission to touch them.
 _NO_NEED_RE = re.compile(
-    r"\b(?:gerek|luzum) (?:yok|kalmadi)\b|\bgerekmiyor\b|\bno longer (?:needed|required|necessary|need|have)\b"
+    r"\b(?:gerek|luzum) (?:yok|kalmadi)\b|\b(?:gerekmiyor|lazim degil)\b|\bno longer (?:needed|required|necessary|need|have)\b"
     r"|\b(?:no need|dont (?:need|have)|do not (?:need|have)) to\b"
 )
 _NO_NEED_TO_ASK_RE = re.compile(r"\b(?:sor|danis|onay al|izin al)m[ae]n[ae] gerek yok\b")
@@ -436,6 +439,15 @@ class _Tracker:
         plain = re.sub(rf"\b({_RULE}) (?:about|on|for|against)\b", r"\1", plain)
         cancels = bool(_CANCELS_RULE_RE.search(plain))
         duty = bool(_NO_NEED_RE.search(plain)) and not _PERMITS_RE.search(plain) and not cancels
+        if duty:
+            # Only withdraw the exact requirement. A ban mentioning it still holds.
+            ended = re.fullmatch(r"(.+) (?:gerekmiyor|lazim degil)", _words(clause))
+            if ended and not _POINTS_RE.search(ended[1]):
+                required = ended[1] + " lazim"
+                for rec in self._open():
+                    if _words(rec["text"]) == required:
+                        self._mark(rec, LIFTED if alone else PARTIAL, sentence, at)
+                        return
         if not _topic(plain):
             if cancels or len(whole.split()) <= 4:
                 self.vague(sentence, at)
@@ -547,7 +559,7 @@ def follow_limits(
                         if limit and _TASK_GATE_RE.search(plain):
                             if not any(rec["state"] == PARTIAL and rec.get("by") == sentence for rec in tracker.freed_now):
                                 tracker.add(sentence, at)
-                        elif _ONLY_RE.search(_plain(clause)) and is_limit(clause):
+                        elif (_ONLY_RE.search(_plain(clause)) or _TASK_FREQUENCY_RE.search(_plain(clause))) and is_limit(clause):
                             tracker.add(clause, at)
                     elif is_limit(clause) or _ban_words(clause):
                         tracker.add(clause, at)

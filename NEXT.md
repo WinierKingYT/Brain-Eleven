@@ -17,8 +17,8 @@ geçemez (`tests/test_v2_status_file.py`): biten işin ayrıntısı PR'da ve
 
 ## Şu an (2026-12-27)
 
-- **S1 hedefi tutmadı, #259 taslak.** İlk sınavda v2 ve ilk aday sırasıyla 28/60 ve 45/60 sınırı korudu, yanlış alarm ikisinde de 1/60. Farklı ikinci sınavda v2, ilk aday ve ikinci aday sırasıyla 27, 36 ve 37/60 aldı, yanlış alarm üçünde de 2/60. İki sınav da kapandı. Hedef en az 54/60 ve en çok 3 yanlış alarm.
-- **Sonraki adım.** Yeni kalıp eklemeden önce ayrı, açık örneklerde sınırın cümle ayırma, tanıma, izin takibi ve kart gösterimi aşamalarından hangisinde kaybolduğunu ölç. Geliştirme örneklerindeki artış ikinci sınavda yalnız bir ek doğruya dönüştü. S1 geçmeden 2.25'e geçme.
+- **S1 hedefin altında (#259).** Dördüncü bağımsız sınavda v2 28/60, C 49/60, D 49/60 sınırı korudu. Yanlış alarm sırasıyla 2, 0, 0/60. Hedef en az 54 doğru, en çok 3 yanlış alarm.
+- İlk üç kapalı sınavda ilgili aday 45, 37 ve 49/60 aldı. Her grup yalnız bir kez kullanıldı. Sonraki adım açık örneklerde kalan kayıpları incelemek. S1 geçmeden 2.25'e geçme.
 - #256 ve #257 v2'de birleşti. Son etiket v2.0.0, paket 2.24.0. Kurulu klasörün kodu #257'yi içeriyor, #256'yı içermiyor. Canlı istemcilerin hangi kodu çalıştırdığı ayrıca doğrulanacak.
 - **Yayınlanmadı:** standart kartına alma ve emekli etme dersin kimliği ve okunan satırın özetiyle yapılabilir; satır değiştiyse ya da ders geri çekildiyse reddedilir. Kart özü "geçerli değil:" koşulunu kesmez. AI Asset Studio dersi kanıtsız ve bağımsız kalite sonucu olmadan karta geçmez; işaretsiz yazılırsa ayırt edilemez. Gerçek kasada denenmedi.
 - **Birleşti (#257), sınır ve istek güncelliği B6.** Kaldırılan ya da değişen sınır sıkıştırmadan sonra geri gelmez. Belirsiz söz UNKNOWN kalır. Oturum kaydı gerideyse istek güncel diye gösterilmez. Mesaj sayacı kilitli. Canlı sıkıştırma hâlâ denenmedi.
