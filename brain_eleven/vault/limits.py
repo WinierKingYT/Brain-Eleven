@@ -34,8 +34,8 @@ _NEGATED_CAN = (
     r"|(?:serbest|izinli)\w* degil"
 )
 _PERMITS_RE = re.compile(
-    r"\b(?!ol[ae]bil)[a-z]*[ae]bilirs[iu]n(?:[iu]z)?\b|\b(?!ol[ae]bil)[a-z]{2,}[iu]l[ae]bilir\b|\bserbest\w*"
-    r"|\bizin (?:ver|var)(?!m[ei]|irse|ince|ene kadar)\w*|\bizinli\w*|\bsorun (?:degil|yok|olmaz)\b|\bsakinca(?:si)? (?:yok|kalmadi)\b"
+    r"\b(?!ol[ae]bil)[a-z]*[ae]bilirs[iu]n(?:[iu]z)?\b|\b(?!ol[ae]bil)[a-z]{2,}[iu]l[ae]bilir\b(?! olmali)|\bserbest\w*"
+    r"|\bizin (?:ver|var)(?!m[ei]|ilm[ei]|irse|ince|ene kadar)\w*|\bizinli\w*|\bsorun (?:degil|yok|olmaz)\b|\bsakinca(?:si)? (?:yok|kalmadi)\b"
     r"|\byou (?:can|may)\b|\b(?:is|are|it|its|now) (?:ok|okay|fine|allowed|permitted)\b|\bfeel free\b|\ballowed to\b"
     r"|\bno longer (?:forbidden|off limits|applies)\b"
 )
@@ -61,7 +61,7 @@ _CANCELS_WEAKLY_RE = re.compile(
 _NEGATIVE_PERMIT_RE = re.compile(r"\bno longer (?:forbidden|off limits|applies)\b|\bsorun degil\b|\b(?:artik )?gecerli degil\b")
 _NEGATION_RE = re.compile(
     r"\b(?:no longer|never|not|dont|didnt|doesnt|cannot|cant|isnt|arent|wont|mustnt|shouldnt|degil\w*|demedim|sanma\w*|dusunme\w*|hayir|no)\b"
-    r"|\bkaldirm\w*|\biptal etm\w*|\bunutm\w*|\bizin (?:ver|var)m\w*|\b(?:izin|izn|onay)\w* yok\b"
+    r"|\bkaldirm\w*|\biptal etm\w*|\bunutm\w*|\bizin (?:ver(?:il)?|var)m\w*|\b(?:izin|izn|onay)\w* yok\b"
 )
 _FORBIDS_MORE_RE = re.compile(rf"\b[a-z]+[ae]m[ae]zs[iu]n(?:[iu]z)?\b|\b(?:{_NEGATED_CAN})\b|\byou (?:cannot|cant|are not allowed)\b")
 _EXPLICIT_BAN_RE = re.compile(

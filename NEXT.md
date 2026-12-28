@@ -17,7 +17,7 @@ geçemez (`tests/test_v2_status_file.py`): biten işin ayrıntısı PR'da ve
 
 ## Şu an (2026-12-27)
 
-- **S1 hedefin altında (#259).** 5. bağımsız sınavda v2 30/60, D 46/60, E 47/60 sınırı korudu. Yanlış alarm sırasıyla 0, 0, 0/60. Hedef en az 54 doğru, en çok 3 yanlış alarm.
+- **S1 hedefin altında (#259).** 6. bağımsız sınavda v2 23/60, E 49/60, F 51/60 sınırı korudu. Yanlış alarm sırasıyla 0, 0, 0/60. Hedef en az 54 doğru, en çok 3 yanlış alarm.
 - Her grup yalnız bir kez kullanıldı. Önceki gruplar #259’da. S1 geçmeden 2.25'e geçme.
 - #256 ve #257 v2'de birleşti. Son etiket v2.0.0, paket 2.24.0. Kurulu klasörün kodu #257'yi içeriyor, #256'yı içermiyor. Canlı istemcilerin hangi kodu çalıştırdığı ayrıca doğrulanacak.
 - **Yayınlanmadı:** standart kartına alma ve emekli etme dersin kimliği ve okunan satırın özetiyle yapılabilir; satır değiştiyse ya da ders geri çekildiyse reddedilir. Kart özü "geçerli değil:" koşulunu kesmez. AI Asset Studio dersi kanıtsız ve bağımsız kalite sonucu olmadan karta geçmez; işaretsiz yazılırsa ayırt edilemez. Gerçek kasada denenmedi.

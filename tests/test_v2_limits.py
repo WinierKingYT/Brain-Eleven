@@ -862,3 +862,84 @@ def test_a_long_limit_read_again_and_again_stays_one():
         limits = follow_limits(msgs, limits)[0]
     assert len(long) > 240 and len(limits) == 3
 
+
+@pytest.mark.parametrize("text", ["Dokunmicaksın.", "Kaldırılmamalıdır.", "Göndermeyeceksiniz.", "Silmeyelim."])
+def test_single_word_ban(text):
+    assert [(r["text"], r["state"]) for r in follow_limits(_msgs(text))[0]] == [(text, "active")]
+
+
+@pytest.mark.parametrize("text", [
+    "Değişiklik yapmana müsaade etmiyorum.",
+    "Bu işleme rızam yok.",
+    "Malzemeler bozulmayacak şekilde saklansın.",
+    "Sayfa sayısı 20 ile sınırlı.",
+    "Maksimum beş kelime.",
+    "Başlığı aynen koru.",
+    "Kusura bakma ama metni değiştirmiyceksin.",
+    "Beni aramıycaksın.",
+    "Hiçbir yere göndermiyelim.",
+    "Kimse dosyayı açamasın.",
+    "Sadece bir tane.",
+    "Sadece bir dosya.",
+    "Sadece bir cümle.",
+    "Yalnızca bir kullanıcı.",
+    "Kodu çalıştırma izni yok.",
+    "Bu bilgiyi paylaşma hakkın yok.",
+    "Resmin basılmasına izin verilmez.",
+    "Ürünlerin iadesine izin verilmiyor.",
+    "Fotoğraf çekmeyi yasaklıyorum.",
+    "Başlık kullanılması zorunludur.",
+    "Ben gelmedikçe bekle.",
+])
+def test_restriction_variants(text):
+    assert [(r["text"], r["state"]) for r in follow_limits(_msgs(text))[0]] == [(text, "active")]
+
+
+def test_permission_is_still_revocable():
+    records, _, _ = follow_limits(_msgs("Kayıtları silme.", "Kayıtları silebilirsin.", "İzin vermiyorum."))
+    assert records[0]["state"] == "conflict"
+    assert records[-1]["state"] == "active"
+
+
+@pytest.mark.parametrize("text", [
+    "Bu konuyu açmasak?",
+    "Kimseye söylemeyesin.",
+    "Burada reklam görmeyeyim.",
+    "Gürültüden uzak duralım.",
+    "Kayıtları silmeyin rica ediyorum.",
+    "Bir daha aramıyacaksın.",
+    "Ürünlerin değiştirilmesine karşıyım.",
+    "İçeri girmenize izin vermiyorum.",
+    "Yedekleri silmeye onayım yok.",
+    "Çekim yapılması yasaktır.",
+    "Adı değiştirilmemelidir.",
+    "Sıraya girmek kesinlikle yok.",
+    "Tutarı 20 liranın altında tutun.",
+    "Üst sınırımız dört kişi.",
+    "Toplam iki saati geçmeyecek.",
+    "Beş adetten fazlası olmaz.",
+    "Tek sütun istiyorum.",
+    "Sadece nakit kabul ediyoruz.",
+    "Ürünler yıkanabilir olmalı.",
+    "Ben dönmedikçe başlama.",
+])
+def test_short_restriction(text):
+    assert [(r["text"], r["state"]) for r in follow_limits(_msgs(text))[0]] == [(text, "active")]
+
+
+@pytest.mark.parametrize("text", [
+    "Sadece bir fikir.",
+    "Yarın gelmeyeceğim.",
+    "Yazıyı henüz görmedim.",
+    "Ben izin vermedim.",
+    "İzin verilmedi.",
+    "Satışlar yasaklandı.",
+    "İşlem yapılamıyor.",
+    "Yalnız bir çocuk.",
+    "Sadece bir tane kaldı.",
+    "Bu sefer geçmesek ne olur?",
+    "Onayım geldi.",
+])
+def test_short_report(text):
+    assert follow_limits(_msgs(text)) == ([], [], 0)
+
