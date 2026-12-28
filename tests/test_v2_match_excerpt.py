@@ -93,6 +93,14 @@ def test_a_long_piece_is_cut_around_the_match():
     assert out.startswith("…") and out.endswith("…")
 
 
+def test_weaker_neighbours_do_not_crowd_out_a_stronger_match():
+    answer = "Arıza halinde devreye girer."
+    body = f"# Not\n\nKayıt tutulur. Kayıt arıza listesinde. Kayıt güncellenir.\n\n{answer}\n\n{_pad(4)}"
+    out = build_match_excerpt(body, ["kayit", "ariza"], max_chars=65)
+    assert answer in out
+    assert "Kayıt arıza listesinde." in out
+
+
 def test_a_shorter_match_is_used_after_one_that_does_not_fit():
     long_match = "Zıpkın olta " + "uzun " * 40 + "biter."
     body = f"# Not\n\n{_pad(4)}\n\n## A\n\nZıpkın olta kova.\n\n## B\n\n{long_match}\n\n## C\n\nOlta rafta.\n\n{_pad(4)}"

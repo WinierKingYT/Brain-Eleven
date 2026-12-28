@@ -14,6 +14,11 @@ OWNER_SYNONYMS_REL_PATH = "Bilgi/Eşanlamlılar.md"
 BUILTIN_SYNONYMS_PATH = Path(__file__).with_name("synonyms_builtin.txt")
 
 _HTML_COMMENT_RE = re.compile(r"<!--[\s\S]*?-->")
+_PLURAL_SUFFIX = re.compile(
+    r"l[ae]r"                              # plural
+    r"(?:[iu][mn](?:[iu]z)?|[iu]n?)?"     # possessive
+    r"(?:[aeiu]|[dt][ae](?:n|ki)?|l[ae])?"  # case endings
+)
 _SYNONYM_CACHE: dict[tuple[str, int, int], dict[str, list[str]]] = {}
 
 
@@ -150,12 +155,15 @@ def expand_query_tokens(
 
     for tok in orig_tokens:
         peers = smap.get(tok) or []
-        if not peers and len(tok) >= 5:
+        # Turkish -sız/-siz/-suz/-süz reverses the sense of the base word.
+        if not peers and len(tok) >= 5 and not tok.endswith(("siz", "suz")):
             best_key = ""
             for key in smap:
-                if len(key) >= 4 and len(tok) - len(key) <= 5 and tok.startswith(key):
-                    if len(key) > len(best_key):
-                        best_key = key
+                if len(key) < 3 or len(key) <= len(best_key) or not tok.startswith(key):
+                    continue
+                suffix = tok[len(key):]
+                if (len(key) >= 4 and len(suffix) <= 5) or _PLURAL_SUFFIX.fullmatch(suffix):
+                    best_key = key
             if best_key:
                 peers = [p for p in smap[best_key] if p != tok]
         tok_added: list[str] = []
