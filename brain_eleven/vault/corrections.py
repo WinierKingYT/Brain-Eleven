@@ -56,10 +56,11 @@ _QUOTED_RE = re.compile(r"\"[^\"]*\"|“[^”]*”|`[^`]*`")
 _NAME_DATIVE_RE = re.compile(r"\w+['’]\w*m[ae]\b", re.IGNORECASE)  # PC'me, Drive'ıma: a name, never "do not"
 _CLAUSE_RE = re.compile(r"[,;:!\n()]+|\.(?=\s|$)|\s-\s|\b(?:ama|fakat|cunku|yoksa)\b")
 
-_QUESTION_RE = re.compile(
+_TASK_QUESTION_RE = re.compile(
     r"\?|\b(ne|nasil|neden|niye|nicin|kim|kac|hangi|hangisi\w*|nerede|nerde|nereden|nereye)\b"
-    r"|\bm[iu](s[iu]n\w*|y[iu]z|y[iu]m|yd[iu]\w*)?\b|\b\w+(d[iu]|t[iu]|yor|var|yok)m[iu]\b"
+    r"|\bm[iu](s[iu]n\w*|y[iu]z|y[iu]m|yd[iu]\w*)?\b"
 )
+_QUESTION_RE = re.compile(rf"{_TASK_QUESTION_RE.pattern}|\b\w+(d[iu]|t[iu]|yor|var|yok)m[iu]\b")
 _WHY_RE = re.compile(r"\b(niye|neden|nicin|ne diye)\b")
 
 # Second person, about the agent's own act.
@@ -371,6 +372,20 @@ _ACTION_NAME_RE = re.compile(
 )
 _STATUS_END_RE = re.compile(r"\b(?:hazir|basladi|bitti|tamamlandi|zorunlu|gerekli|sart)$")
 _AMBIGUOUS_ACTIONS = _NOUN_LIKE | {"harcama"}
+_BARE_NOUNS = _AMBIGUOUS_ACTIONS | _NOT_NEG | {"atma", "okuma", "yazma", "kopyalama"}
+_TASK_GATE_RE = re.compile(
+    r"\b(?:onay|izin|izn)\w*(?: (?:bekle|al)(?:yin|yiniz|in|iniz)?$| (?:\w+ ){0,2}\w+(?:s[ae][mn]?|[iu]nc[ae]|[ae]n[ae] kadar|d[iu]kt[ae]n sonra)\b)"
+    r"|\b(?:onayla|izin ver|izn\w* gel|tamam de)\w*(?:s[ae][mn]?|[iu]nc[ae]|[ae]n[ae] kadar|d[iu]kt[ae]n sonra)\b"
+)
+_TASK_PERMISSION_RE = re.compile(r"\b\w+[ae]bil[iu]rs[iu]n(?:[iu]z)?$")
+_TASK_DIRECT_RE = re.compile(
+    r"\b(?:sinirla(?:yin|yiniz)?|muhafaza et|muhafaza ed(?:in|iniz)|yetin(?:in|iniz)?)$"
+    r"|\b(?!(?:bu|su|o|bir|her) )\w+ sart$"
+    r"|\b\w+m[ae]n(?:iz)? (?:gerek|gerekiyor|lazim|sart|zorunlu)$"
+    r"|\b\w+m[ae]k istemiyorum$"
+)
+_TASK_BOUND_RE = re.compile(r"\b(?:bir tek|mutlaka|(?:as|gec)m[ae]d[ae]n)\b")
+_TASK_COMMAND_RE = re.compile(r"\b(?:beklet|kesinlestir|dur|ertele|baslat|yayinla|ed)(?:in|iniz|yin|yiniz)?$")
 
 
 def _task_summary(clause: str) -> bool:
@@ -399,12 +414,21 @@ def without_action_names(plain: str) -> str:
 
 def _task_limit(n: str) -> bool:
     """Only at the end of a clause. A bare -ma/-me may be a name ("yeni harcama")."""
-    for clause in _CLAUSE_RE.split(n):
+    clauses = _CLAUSE_RE.split(n)
+    for index, clause in enumerate(clauses):
         clause = _TRAILER_RE.sub("", clause.strip())
-        if not clause or _QUESTION_RE.search(clause) or _IDIOM_NEG_RE.search(clause):
+        if not clause or _TASK_QUESTION_RE.search(clause) or _IDIOM_NEG_RE.search(clause):
             continue
         if _TASK_END_RE.search(clause):
             return True
+        if _TASK_DIRECT_RE.search(clause):
+            return True
+        if _commands(clause) or _TASK_COMMAND_RE.search(clause) or _TASK_PERMISSION_RE.search(clause):
+            previous = clauses[index - 1] if index else ""
+            if _TASK_GATE_RE.search(clause) or _TASK_GATE_RE.search(previous) or _TASK_BOUND_RE.search(clause):
+                return True
+        if _QUESTION_RE.search(clause):
+            continue
         before, _, last = clause.rpartition(" ")
         no_action = last == "yok"
         if no_action:
@@ -427,7 +451,7 @@ def _task_limit(n: str) -> bool:
             continue
         if _task_summary(clause) or re.search(r"\b[a-z]+[dt][ae]$", before):
             continue
-        if before or (no_action and last not in _NOUN_LIKE and last != "harcama"):
+        if before or last not in _BARE_NOUNS:
             return True
     return False
 
@@ -456,9 +480,14 @@ def constraint_sentences(text: str) -> list[str]:
     """The sentences of a request that forbid or limit something, found by wording: some are missed, some are not limits."""
     out = []
     for line in sentences(text):
-        if len(line) > MAX_CHARS or len(line.split()) < 2:
+        if len(line) > MAX_CHARS:
             continue
         n = _normalize(line)
+        if len(line.split()) == 1:
+            word = n.rstrip(".!")
+            if _TASK_NEG_RE.fullmatch(word) and _task_limit(n):
+                out.append(line)
+            continue
         if _LIMIT_RE.search(n) or _task_limit(n) or (not _task_summary(n) and _is_correction(line, False, n)):
             out.append(line)
     return out

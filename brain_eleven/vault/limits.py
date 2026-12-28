@@ -12,7 +12,7 @@ from functools import lru_cache
 import re
 from typing import Any
 
-from .corrections import MAX_CHARS, _task_limit, constraint_sentences, sentences, without_action_names
+from .corrections import MAX_CHARS, _TASK_GATE_RE, _task_limit, constraint_sentences, sentences, without_action_names
 from .search_text import normalize_turkish
 
 ACTIVE, PARTIAL, CONFLICT, REPLACED, LIFTED = "active", "partial", "conflict", "replaced", "lifted"
@@ -32,7 +32,7 @@ _NEGATED_CAN = (
 )
 _PERMITS_RE = re.compile(
     r"\b(?!ol[ae]bil)[a-z]*[ae]bilirs[iu]n(?:[iu]z)?\b|\b(?!ol[ae]bil)[a-z]{2,}[iu]l[ae]bilir\b|\bserbest\w*"
-    r"|\bizin (?:ver|var)(?!m[ei])\w*|\bizinli\w*|\bsorun (?:degil|yok|olmaz)\b|\bsakinca(?:si)? (?:yok|kalmadi)\b"
+    r"|\bizin (?:ver|var)(?!m[ei]|irse|ince|ene kadar)\w*|\bizinli\w*|\bsorun (?:degil|yok|olmaz)\b|\bsakinca(?:si)? (?:yok|kalmadi)\b"
     r"|\byou (?:can|may)\b|\b(?:is|are|it|its|now) (?:ok|okay|fine|allowed|permitted)\b|\bfeel free\b|\ballowed to\b"
     r"|\bno longer (?:forbidden|off limits|applies)\b"
 )
@@ -510,6 +510,8 @@ def follow_limits(
                     continue
             if " " not in plain and _BANS_RE.search(plain):
                 tracker.bare_ban(sentence, at)
+                if limit:
+                    tracker.add(sentence, at)
             elif not limit and len(parts) == 1 and len(plain.split()) <= 3 and _YES_RE.fullmatch(plain):
                 tracker.answer(sentence, at, message.get("asked"))
             elif not permits:
@@ -526,7 +528,10 @@ def follow_limits(
                 for clause in clauses:
                     if clause in permits:
                         tracker.permit(clause, sentence, at, alone)
-                        if _ONLY_RE.search(_plain(clause)) and is_limit(clause):
+                        if limit and _TASK_GATE_RE.search(plain):
+                            if not any(rec["state"] == PARTIAL and rec.get("by") == sentence for rec in tracker.freed_now):
+                                tracker.add(sentence, at)
+                        elif _ONLY_RE.search(_plain(clause)) and is_limit(clause):
                             tracker.add(clause, at)
                     elif is_limit(clause) or _ban_words(clause):
                         tracker.add(clause, at)
