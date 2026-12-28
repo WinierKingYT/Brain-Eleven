@@ -15,10 +15,13 @@ geçemez (`tests/test_v2_status_file.py`): biten işin ayrıntısı PR'da ve
 - Birleşmiş PR dallarını silmek: "dalları sil" dersen yalnız birleşmiş dallar silinir.
 - `.secrets.baseline` eski v1 dosyalarını listeliyor, hiçbir iş akışı kullanmıyor: yerelde pre-commit ile kullanmıyorsan silinebilir.
 
-## Şu an (2026-12-27)
+## Şu an (2026-12-28)
 
-- **S1 sayısal hedefi geçti (#259).** 8. bağımsız sınavda v2 30/60, G 56/60, H 56/60 sınırı korudu. Yanlış alarm sırasıyla 1, 0, 0/60. Hedef en az 54 doğru, en çok 3 yanlış alarm.
-- Her grup yalnız bir kez kullanıldı. Önceki gruplar #259’da. Testler ve inceleme temizse birleştir, sonra kasa kopyasında 2.25 ölçümüne geç.
+- **S1 (#259).** Aynı 60 yeni sınırda eski sürüm 30, son iki aday 56 doğru verdi. 60 sıradan cümlede yanlış alarm 1’den 0’a indi. Önceki yedi sınavın sonuçları PR’da. Canlı kurulum değişmedi.
+- **2.25 ölçümü.** Windows’ta 311 notun ve çalışma kayıtlarının yalıtılmış kopyası, model kapalı. İlk üçte doğru not 22 soruda doğrudan aramada 18, mesajla otomatik sunumda 8. Kapsam dışına taşma 0. Otomatik seçim düzeltilecek.
+- **Son 7 gün.** Verilen 131 nottan 27’si açıldı, 2’si yanıtta anıldı. Ölçülebilen kullanım alt sınırı %22,14. Doğru uygulama bilinmiyor. 5 oturumda 47 düzeltme adayı var. Aynı düzeltmenin tekrarı ve kullanılmayan komutlar için kanıt yetersiz. Silme adayı yok.
+- **Canlı doğrulama eksik.** Kopyada 11 beceri kurulu olmadığı için sağlık kontrolü uyarı verdi. Eski kayıtlarda Claude’un 64 sıkıştırma öncesi çağrısı başarılı, Codex kaydı yok. Yeni denemede Claude ilk mesajdan sonra durdu, ayrı Codex profilinde oturum açılmadı. Kartın sıkıştırma sonrası geri geldiği iki istemcide de ölçülemedi.
+
 - #256 ve #257 v2'de birleşti. Son etiket v2.0.0, paket 2.24.0. Kurulu klasörün kodu #257'yi içeriyor, #256'yı içermiyor. Canlı istemcilerin hangi kodu çalıştırdığı ayrıca doğrulanacak.
 - **Yayınlanmadı:** standart kartına alma ve emekli etme dersin kimliği ve okunan satırın özetiyle yapılabilir; satır değiştiyse ya da ders geri çekildiyse reddedilir. Kart özü "geçerli değil:" koşulunu kesmez. AI Asset Studio dersi kanıtsız ve bağımsız kalite sonucu olmadan karta geçmez; işaretsiz yazılırsa ayırt edilemez. Gerçek kasada denenmedi.
 - **Birleşti (#257), sınır ve istek güncelliği B6.** Kaldırılan ya da değişen sınır sıkıştırmadan sonra geri gelmez. Belirsiz söz UNKNOWN kalır. Oturum kaydı gerideyse istek güncel diye gösterilmez. Mesaj sayacı kilitli. Canlı sıkıştırma hâlâ denenmedi.
