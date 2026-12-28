@@ -12,7 +12,7 @@ from functools import lru_cache
 import re
 from typing import Any
 
-from .corrections import MAX_CHARS, _TASK_GATE_RE, _task_limit, constraint_sentences, sentences, without_action_names
+from .corrections import MAX_CHARS, _NO_PERMISSION_RE, _TASK_GATE_RE, _task_limit, constraint_sentences, sentences, without_action_names
 from .search_text import normalize_turkish
 
 ACTIVE, PARTIAL, CONFLICT, REPLACED, LIFTED = "active", "partial", "conflict", "replaced", "lifted"
@@ -41,6 +41,8 @@ _NO_NEED_RE = re.compile(
     r"\b(?:gerek|luzum) (?:yok|kalmadi)\b|\bgerekmiyor\b|\bno longer (?:needed|required|necessary|need|have)\b"
     r"|\b(?:no need|dont (?:need|have)|do not (?:need|have)) to\b"
 )
+_NO_NEED_TO_ASK_RE = re.compile(r"\b(?:sor|danis|onay al|izin al)m[ae]n[ae] gerek yok\b")
+_ASK_DUTY_RE = re.compile(r"\b(?:sor|danis|(?:onay|izin|izn)\w* (?:al|iste|bekle))(?:[iu]n(?:[iu]z)?|y[iu]n(?:[iu]z)?)?[.!]?$")
 _RULE = r"(?:yasa[kg]|kural|kisit|rules?\b|restriction|\bbans?\b)\w*"
 _WEAK_RULE = r"(?:sinir|limit|constraint)\w*"  # also words for things in the code
 _CANCEL = (
@@ -56,7 +58,7 @@ _CANCELS_WEAKLY_RE = re.compile(
 _NEGATIVE_PERMIT_RE = re.compile(r"\bno longer (?:forbidden|off limits|applies)\b|\bsorun degil\b|\b(?:artik )?gecerli degil\b")
 _NEGATION_RE = re.compile(
     r"\b(?:no longer|never|not|dont|didnt|doesnt|cannot|cant|isnt|arent|wont|mustnt|shouldnt|degil\w*|demedim|sanma\w*|dusunme\w*|hayir|no)\b"
-    r"|\bkaldirm\w*|\biptal etm\w*|\bunutm\w*|\bizin (?:ver|var)m\w*"
+    r"|\bkaldirm\w*|\biptal etm\w*|\bunutm\w*|\bizin (?:ver|var)m\w*|\b(?:izin|izn|onay)\w* yok\b"
 )
 _FORBIDS_MORE_RE = re.compile(rf"\b[a-z]+[ae]m[ae]zs[iu]n(?:[iu]z)?\b|\b(?:{_NEGATED_CAN})\b|\byou (?:cannot|cant|are not allowed)\b")
 _EXPLICIT_BAN_RE = re.compile(
@@ -82,6 +84,8 @@ _VAGUE_CANCEL_RE = re.compile(
 )
 # Takes a permission back.
 _TAKEBACK_RE = re.compile(
+    r"\b(?:ancak|sadece|yalnizca) (?:benim )?(?:onay|izin|izn)\w*la\b"
+    r"|\b[a-z]+[ae]bil[ae]c[ae]g[iu]n[iu] (?:soylemedim|demedim)\b|"
     r"\bgeri al(?!m)\w*|\b(?:yeniden|tekrar|yine|hala) gecerli\b|\bdedigim \w*\s?gecerli\b|\btake (?:that|it) back\b|\b(?:is|are) back\b"
     r"|\bizn\w* (?:\w+ )?(?:cek|unut|iptal)\w*|\brevoked\b|\bon again\b|\bactually no\b|\bstill (?:applies|holds)\b|\breinstate\w*"
 )
@@ -357,7 +361,7 @@ class _Tracker:
         if not (_negated(plain) or ban or _NOT_YET_RE.search(plain)):
             return
         topic = _topic(plain)
-        short = len(topic) <= 1 and len(plain.split()) <= 8
+        short = (len(topic) <= 1 or _NO_PERMISSION_RE.fullmatch(plain)) and len(plain.split()) <= 8
         for rec in [*self.freed, *self.freed_now]:
             shared = any(_same(a, b) for a in _topic(_plain(rec["text"])) for b in topic)
             if rec["state"] != CONFLICT and (short or shared or _NOT_YET_RE.search(plain)):
@@ -374,6 +378,14 @@ class _Tracker:
     def add(self, sentence: str, at: str) -> None:
         text, plain = sentence[:LIMIT_CHARS], _plain(sentence)
         starts, words, kept = _starts(plain), _words(text), []
+        # A request for the forbidden act is a conflict, never an explicit lift.
+        requested = re.sub(r"(m[ae])n(?:iz)?i istiyorum$", r"\1", words)
+        request_key = _ban_words(requested) if requested != words else None
+        opposite = ""
+        if words.endswith(" istiyorum"):
+            opposite = words.removesuffix(" istiyorum") + " istemiyorum"
+        elif words.endswith(" istemiyorum"):
+            opposite = words.removesuffix(" istemiyorum") + " istiyorum"
         for rec in self.limits:
             same = _words(rec["text"]) == words or (_ban_words(rec["text"]) and _ban_words(rec["text"]) == _ban_words(text))
             if same and _now(rec["text"]) == _now(text):  # "never" is not replaced by "not now"
@@ -384,6 +396,8 @@ class _Tracker:
                     self._mark(rec, CONFLICT, sentence, at)
             elif _replaces(rec["text"], sentence):
                 self._mark(rec, REPLACED, sentence, at)
+            elif (request_key and request_key == _ban_words(rec["text"])) or (opposite and opposite == _words(rec["text"])):
+                self._mark(rec, CONFLICT, sentence, at)
             elif _INSTEAD_RE.search(plain) or (_EXCLUSIVE_RE.search(older) and _EXCLUSIVE_RE.search(plain)):
                 a, b = _topic(older), _topic(plain)
                 if a and b and (_compare(older, plain) != "none" or _same(_verb(a, older), _verb(b, plain), verbs=True)):
@@ -429,7 +443,8 @@ class _Tracker:
         for rec in self._open():
             older = _plain(rec["text"])
             how = "none" if any(rec is x for x in same) else _compare(older, plain)
-            if how == "none" or (duty and _banned(older)):
+            asking = _ASK_DUTY_RE.search(older) and _NO_NEED_TO_ASK_RE.search(plain)
+            if how == "none" or (duty and _banned(older) and not asking):
                 continue
             if how == "full" and _EXCLUSIVE_RE.search(older):
                 continue  # "only work in src" is not touched by "you can work in src"
@@ -490,8 +505,9 @@ def follow_limits(
             if number in skipped:
                 continue
             if sentence.rstrip().endswith("?"):
-                sentence = _TAG_QUESTION_RE.sub("", sentence)  # "don't push, ok?" is no question
-                if sentence.rstrip().endswith("?") or not is_limit(sentence):
+                if not _task_limit(_plain(sentence)) or not re.search(r"\b[a-z]+m[ae]s[ae]n olur mu\?$", _plain(sentence)):
+                    sentence = _TAG_QUESTION_RE.sub("", sentence)  # "don't push, ok?" is no question
+                if not is_limit(sentence) or (sentence.rstrip().endswith("?") and not _task_limit(_plain(sentence))):
                     continue
             plain, limit = _plain(sentence).strip(" .!"), is_limit(sentence)
             clauses = [c.strip() for c in re.split(r"[,;]\s+|\b(?:ama|fakat|ancak|but|however)\b", sentence) if c.strip()]
