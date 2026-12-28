@@ -387,8 +387,12 @@ _TASK_DIRECT_RE = re.compile(
     r"|\b[a-z]+m[ae](?:y|n(?:[iu]z)?|s[iu]n)[iu] yasakliyor(?:um|uz)$"
     r"|\b(?:(?:izin ver|musaade et)m(?:iyor(?:um|uz)|em)|(?:onay|riza)(?:m|im|miz|imiz) yok)$"
     r"|\b[a-z]+m[ae](?:y|s[iu]n|n(?:[iu]z)?)[ae] (?:izin|onay|musaade) yok$"
-    r"|\b[a-z]+m[ae] (?:izni|hakki|hakkin|hakkiniz) yok$"
-    r"|\b\w+[ae] izin verilm(?:ez|iyor)$"
+    r"|\b[a-z]+m[ae] (?:izni(?:n|niz)?|hakki|hakkin|hakkiniz) yok$"
+    r"|\b(?:\w+[ae]|icin) izin verilm(?:ez|iyor)$"
+    r"|\b\w+ kabul etmiyor(?:um|uz)$"
+    r"|\b\w+ kalmasini istiyor(?:um|uz)$"
+    r"|\b(?:sadik|sinirli) kal(?:in|iniz|alim|sin)?$"
+    r"|\bson teslim(?: tarihi| gunu| saati)? (?:pazartesi|sali|carsamba|persembe|cuma|cumartesi|pazar|bugun|yarin|\d+)$"
     r"|\b[a-z]+m[ae]k (?:kesinlikle |asla )?yok$"
     r"|\b[a-z]+[ae]bil[iu]r olmal[iu](?:d[iu]r)?$"
     r"|\b[a-z]+m[ae]m[ae]k (?:sartiyla|kosuluyla|uzere) \w+$"
@@ -398,7 +402,6 @@ _TASK_DIRECT_RE = re.compile(
     r"|\b(?:sinirla(?:yin|yiniz)?|muhafaza et|muhafaza ed(?:in|iniz)|yetin(?:in|iniz)?)$"
     r"|\b(?!(?:bu|su|o|bir|her) )\w+ (?:gerek|gerekiyor|gerekli|sart|zorunlu|yasak|mecburi|zorunday(?:im|iz)|zorundasin(?:iz)?)$"
     r"|\b[a-z]+(?:m[ae]l[iu](?:s[iu]n(?:iz)?|y[iu]z|d[iu]r)?|[ae]m[ae]z|[^aeiou][ae]m[ae]s[iu]n)$"
-    r"|\b[a-z]+(?:[iu]|y[iu]|l[ae]r[iu]) [a-z]+m[ae]y[ae]c[ae]k$"
     r"|\btek \w+ istiyor(?:um|uz)$|\btek yetkili benim$"
     r"|\b[a-z]+m[ae]s[ae][nk] (?:iyi olur|daha iyi|sevinirim|olur)$"
     r"|\b[a-z]+m[ae]n(?:iz)?i istiyorum$|\b(?:ayni|mevcut) .* istiyorum$"
@@ -540,6 +543,11 @@ def without_action_names(plain: str) -> str:
     return " ".join(clauses)
 
 
+_TASK_SCHEDULE_RE = re.compile(
+    r"\b(?:bugun|yarin|dun|yakinda|birazdan|(?:bu|gelecek|onumuzdeki) (?:hafta|ay|yil|gece|aksam|sabah)|\w+ gunu)\b"
+)
+
+
 def _task_result(before: str, last: str, method: bool, extra: bool) -> bool:
     """A result or a joint instruction. Person endings on their own also occur in ordinary statements."""
     if last.endswith("miyor") and _TASK_PASSIVE_RE.fullmatch(last[:-5]):
@@ -558,9 +566,15 @@ def _task_result(before: str, last: str, method: bool, extra: bool) -> bool:
         if negative:
             return base in _TASK_ACTIONS and base != "calis"
         return base in _TASK_ACTIONS and bool(re.search(r"\b\w+[dt][ae]n$", before))
+    scheduled = _TASK_SCHEDULE_RE.search(before)
     if negative and (_TASK_PASSIVE_RE.fullmatch(base) or base in {"degis", "cik"}):
+        # Only a bare scheduled logistics event reads as a cancellation. Keep targets and qualifiers.
+        if scheduled and base == "yapil" and scheduled.start() == 0:
+            return before[scheduled.end():].strip() not in {"teslimat", "sevkiyat", "sefer"}
         return True
-    if re.search(r"\b(?:bugun|yarin|dun|(?:bu|gelecek|onumuzdeki) (?:hafta|ay|yil)|\w+ gunu)\b", before):
+    if negative and re.search(r"\b[a-z]+[iu]$", before):
+        return True
+    if scheduled:
         return False
     if re.search(rf"\b(?:{_TASK_NUMBER}|bircok|birkac) kisi$", before):
         return False
@@ -663,6 +677,8 @@ def _task_limit(n: str) -> bool:
             continue
         if _task_summary(clause) or (no_action and re.search(r"\b[a-z]+[dt][ae]$", before)):
             continue
+        if last == "kisma" and re.search(r"\b\w+[iu]$", before):
+            return True
         if last in _NOT_NEG and not (stem.endswith(("la", "le")) and re.search(r"\b\w+[iu]\b", before)):
             continue
         if before or (stem in _TASK_ACTIONS and last not in _BARE_NOUNS):

@@ -311,6 +311,13 @@ def _msgs(*texts, asked=None):
     "Kartonları bükmeyin.", "Levha eğilmesin.", "Kilit zorlanmasın.",
     "Çerçeveyi oynatmayalım.", "Kutuların ezilmemesini istiyorum.",
     "Kayıtların paylaşılmasına izin yok.", "Mührün kırılması yasak.",
+    "Sesi kısma.", "Dizine erişme izniniz yok.", "İzinsiz kopyaları kabul etmiyoruz.",
+    "Metnin kısa kalmasını istiyorum.", "Özgün plana sadık kalın.", "Bu bütçeyle sınırlı kal.",
+    "Son teslim tarihi salı.", "Bugün hiçbir kayıt silinmeyecek.", "Yarın dosyaya dokunulmayacak.",
+    "Erişim için izin verilmiyor.", "Kayıtları saklamak zorundasın.",
+    "Yarın değişiklik yapılmayacak.", "Bugün push yapılmayacak.", "Bugün yayın yapılmayacak.",
+    "Yarın dışarı veri transferi yapılmayacak.", "Bugün hiçbir teslimat yapılmayacak.",
+    "Yarın müşteriye teslimat yapılmayacak.", "Bu akşam ödeme yapılmayacak.",
 ])
 def test_short_turkish_limits_stay_active(text):
     limits, vague, dropped = follow_limits(_msgs(text))
@@ -321,6 +328,8 @@ def test_short_turkish_limits_stay_active(text):
 @pytest.mark.parametrize("text", [
     "Ütüleme işlemi tamamlandı.",
     "Kargo cuma günü teslim edilecek.",
+    "Sipariş bu akşam gönderilecek.", "Duyuru yakında yapılacak.", "Bu gece sevkiyat yapılmayacak.",
+    "Bu kısma.", "Yeni bir kitap almak istiyorum.", "Son teslim yapıldı.",
     "Senden istediğim tek şey şu dosyayı değiştirmen.",
     "Kargo cuma günü teslim edilmeyecek mi?",
     "Sana bir sorum olacak.",
