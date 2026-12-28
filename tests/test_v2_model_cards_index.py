@@ -72,6 +72,22 @@ def test_index_path_reads_only_candidates_on_fixture(tmp_path, monkeypatch):
     assert 0 < len(reads) <= 3
 
 
+def test_hash_in_state_path_uses_index(tmp_path, monkeypatch):
+    monkeypatch.setenv("BRAIN_ELEVEN_STATE_DIR", str(tmp_path / "s#1"))
+    vault = tmp_path / "kasa"
+    init_vault(vault)
+    _write(vault, "Companion/karne.md", {"type": "model_card"}, "Her yamadan sonra test.")
+    sync_vault(vault)
+
+    def unexpected_walk(root):
+        pytest.fail("Model kartı dizinden okunmalı")
+
+    monkeypatch.setattr(hooks_mod, "_walk_model_card_candidates", unexpected_walk)
+    text, refs = hooks_mod._collect_model_cards(vault, None)
+    assert "Her yamadan sonra test." in text
+    assert "Companion/karne.md" in refs
+
+
 def test_missing_index_falls_back_to_walk(tmp_path, monkeypatch):
     vault = tmp_path / "kasa"
     init_vault(vault)
