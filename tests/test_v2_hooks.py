@@ -803,6 +803,24 @@ def test_b2_user_prompt_injection_of_standard_card_is_counted(tmp_path):
     assert rows[0]["hook_event"] == "UserPromptSubmit" and rows[0]["slug"] == "react-kart"
 
 
+@pytest.mark.parametrize("event", ["SessionStart", "UserPromptSubmit"])
+def test_standard_record_hint_is_compact_and_keeps_feedback_options(tmp_path, event):
+    from brain_eleven.runtime.token_estimate import ConservativeTokenEstimator
+
+    vault, proj = _b2_setup(tmp_path)
+    sync_vault(vault)
+    out = dispatch_hook(
+        vault, "claude", event,
+        {"session_id": "hint", "cwd": str(proj), "prompt": "React Kart standart teknikleri kontrol listesi"},
+    )
+    lines = out["hookSpecificOutput"]["additionalContext"].splitlines()
+    hint = next(line for line in lines if "standard-record" in line)
+    assert 'standard-record react-kart --outcome "..." --diff-note "..."' in hint
+    assert '--verdict begendi|begenmedi --source "<iş>"' in hint
+    assert '--reason "..." --soz eleven-fikir' in hint
+    assert ConservativeTokenEstimator().estimate(hint).count <= 90
+
+
 def _write_card(vault: Path, slug: str, *, checklist: list[str], avoid: list[str], extra: str = "") -> None:
     card = vault / f"Bilgi/Standartlar/{slug}/Kart.md"
     text = card.read_text(encoding="utf-8")

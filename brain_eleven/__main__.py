@@ -185,6 +185,13 @@ _STATUS_TR = {"active": "aktif", "archived": "arşivli"}
 _NO_VAULT_CHECK_COMMANDS = frozenset({"doctor", "install", "uninstall", "mcp-config"})
 
 
+def _parse_frontmatter(value: str | None) -> dict[str, Any] | None:
+    fm = json.loads(value) if value else None
+    if fm is not None and not isinstance(fm, dict):
+        raise ValueError("--frontmatter must be a JSON object")
+    return fm
+
+
 def _item_ref(text: str) -> int | str:
     """An item number, or a lesson id such as ``aas-0123456789 v1`` (checked by standards.py)."""
     try:
@@ -727,9 +734,7 @@ def main(argv: list[str] | None = None) -> int:
             elif args.command == "note-create":
                 from .vault import note_create
 
-                fm = json.loads(args.frontmatter) if args.frontmatter else None
-                if fm is not None and not isinstance(fm, dict):
-                    raise ValueError("--frontmatter must be a JSON object")
+                fm = _parse_frontmatter(args.frontmatter)
                 content = args.content
                 if args.description or args.yerine or args.dayanir or args.soz:
                     from .vault.frontmatter import relation_links, update_frontmatter
@@ -749,9 +754,7 @@ def main(argv: list[str] | None = None) -> int:
             elif args.command == "note-edit":
                 from .vault import note_edit
 
-                fm_updates = json.loads(args.frontmatter) if args.frontmatter else None
-                if fm_updates is not None and not isinstance(fm_updates, dict):
-                    raise ValueError("--frontmatter must be a JSON object")
+                fm_updates = _parse_frontmatter(args.frontmatter)
                 result = note_edit(
                     vault,
                     args.path,

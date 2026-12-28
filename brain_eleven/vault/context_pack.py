@@ -481,22 +481,13 @@ def build_context_pack(
             rem_total = usable_budget - used_tokens
             allowed = min(rem_sec, rem_total)
 
-            if allowed <= header_tok + 6:
-                if rel_path not in omitted_paths:
-                    omitted_paths.add(rel_path)
-                    omitted.append({"rel_path": rel_path, "title": title, "score": round(score, 3), "section": sec_name})
-                continue
-
-            trimmed = _trim_text_to_tokens(raw_excerpt, allowed - header_tok, est)
-            if not trimmed:
-                if rel_path not in omitted_paths:
-                    omitted_paths.add(rel_path)
-                    omitted.append({"rel_path": rel_path, "title": title, "score": round(score, 3), "section": sec_name})
-                continue
-
-            rendered_item = f"{header_prefix}{trimmed}"
-            item_tokens = est.estimate(rendered_item).count
-            if used_tokens + item_tokens > usable_budget or sec_used + item_tokens > sec_cap:
+            trimmed = ""
+            item_tokens = 0
+            if allowed > header_tok + 6:
+                trimmed = _trim_text_to_tokens(raw_excerpt, allowed - header_tok, est)
+                if trimmed:
+                    item_tokens = est.estimate(header_prefix + trimmed).count
+            if not trimmed or item_tokens > allowed:
                 if rel_path not in omitted_paths:
                     omitted_paths.add(rel_path)
                     omitted.append({"rel_path": rel_path, "title": title, "score": round(score, 3), "section": sec_name})
@@ -534,6 +525,8 @@ def build_context_pack(
             sec_out["skipped"] = True
         sections_out.append(sec_out)
 
+    # A note that exceeded one section's share may have fit in a later section.
+    omitted = [item for item in omitted if item["rel_path"] not in seen_paths]
     md_lines: list[str] = [f"# Bağlam Paketi ({proj_clean or 'Genel'})"]
     index_lines: list[str] = []
     if index:

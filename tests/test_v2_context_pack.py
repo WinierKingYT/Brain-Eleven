@@ -144,6 +144,31 @@ def test_g20_section_order_budget_dedup_sentence_cut_determinism_and_scope(tmp_p
     assert "context-pack" in {c["name"] for c in contract["commands"]}
 
 
+def test_later_section_recovers_note_omitted_from_linked_section(tmp_path):
+    vault = tmp_path / "kasa"
+    init_vault(vault)
+    links = "[[Karar]] [[UzunNot]]"
+    for name, body, kind in (
+        ("Karnem", links + "Karnem " * 30, "model_card"),
+        ("Kaynak", f"Zıpkın menzili {links}", "decision"),
+        ("Karar", "Zıpkın menzili sabittir.", "decision"),
+        ("UzunNot", "Tamam.", "learning"),
+    ):
+        note_create(
+            vault, f"Projeler/Alpha/{name}.md", body,
+            frontmatter={"title": name, "project": "Alpha", "type": kind},
+        )
+
+    pack = build_context_pack(vault, "zıpkın menzili", project="Alpha", budget=200)
+    sections = {s["name"]: [i["rel_path"] for i in s["items"]] for s in pack["sections"]}
+    assert sections["linked"] == ["Projeler/Alpha/Karnem.md"]
+    assert sections["knowledge"] == ["Projeler/Alpha/Karar.md"]
+    assert [i["rel_path"] for i in pack["omitted"]] == ["Projeler/Alpha/UzunNot.md", "Projeler/Alpha/Kaynak.md"]
+    overflow = pack["markdown"].split("## Bütçe Dışında Kalanlar")[1]
+    assert "[[Projeler/Alpha/Karar]]" not in overflow
+    assert "[[Projeler/Alpha/UzunNot]]" in overflow and "[[Projeler/Alpha/Kaynak]]" in overflow
+
+
 def test_g20_mcp_brain_context_pack_and_g18_eval(tmp_path, capsys):
     vault = tmp_path / "kasa"
     init_vault(vault)
