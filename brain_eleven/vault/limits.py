@@ -13,7 +13,7 @@ import re
 from typing import Any
 
 from .corrections import (
-    MAX_CHARS, _NO_PERMISSION_RE, _TASK_FREQUENCY_RE, _TASK_GATE_RE, _task_limit,
+    MAX_CHARS, _NO_PERMISSION_RE, _TASK_FREQUENCY_RE, _TASK_GATE_RE, _TASK_QUALIFIED_PERMISSION_RE, _task_limit,
     constraint_sentences, sentences, without_action_names,
 )
 from .search_text import normalize_turkish
@@ -562,15 +562,20 @@ def follow_limits(
                 first = clauses.index(permits[0])
                 rest = [(_plain(c).strip(" .!"), i < first) for i, c in enumerate(clauses) if c not in permits or len(permits) > 1]
                 others = [(_plain(p).strip(" .!"), i < number) for i, p in enumerate(parts) if i != number]
-                alone = whole and all(_adds_nothing(c, before, bans) for c, before in [*rest, *others])
+                scoped = limit and bool(_TASK_QUALIFIED_PERMISSION_RE.search(plain))
+                alone = not scoped and whole and all(_adds_nothing(c, before, bans) for c, before in [*rest, *others])
                 for clause in clauses:
                     if clause in permits:
                         tracker.permit(clause, sentence, at, alone)
-                        if limit and _TASK_GATE_RE.search(plain):
+                        if scoped:
+                            tracker.add(sentence, at)
+                        elif limit and _TASK_GATE_RE.search(plain):
                             if not any(rec["state"] == PARTIAL and rec.get("by") == sentence for rec in tracker.freed_now):
                                 tracker.add(sentence, at)
                         elif (_ONLY_RE.search(_plain(clause)) or _TASK_FREQUENCY_RE.search(_plain(clause))) and is_limit(clause):
                             tracker.add(clause, at)
+                    elif limit and re.search(r"\b(?:bana|bize) birak[.!]?$", _plain(clause)):
+                        tracker.add(sentence, at)
                     elif is_limit(clause) or _ban_words(clause):
                         tracker.add(clause, at)
     tracker.trim()

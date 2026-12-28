@@ -943,3 +943,59 @@ def test_short_restriction(text):
 def test_short_report(text):
     assert follow_limits(_msgs(text)) == ([], [], 0)
 
+
+@pytest.mark.parametrize("text", [
+    "Ödeme tamamlanırsa makbuzu ilet.",
+    "İzin çıkınca başlarsın.",
+    "İşlem uzarsa yetişemem.",
+    "Yalnız iki kişiye iletebilirsin.",
+    "Klasörü açabilirsin, düzenlemeyi bana bırak.",
+    "Kayıtları tarih sırasıyla listele.",
+    "Sadece bu satırı değiştir.",
+    "Takma ismi yalnız burada yaz.",
+    "Notları iki sütunda görmek istiyorum.",
+    "Yazıda sade dil tercih ederim.",
+    "Özetin içinde reklama yer yok.",
+    "Dışa aktarma yetkin yok.",
+    "İşlem alanı bu dizinle sınırlı.",
+    "Son sözü yönetici söyleyecek.",
+    "İkinci denemeden sonra dur.",
+    "Yalnızca ekip içinden öneriler gelsin.",
+    "Sayıları tek biçimde tut.",
+    "Hesapları kapsam dışında bırak.",
+    "Sadece ilk bölümle yetinelim.",
+    "Yalnız uygun saatlerde arayabilirsin.",
+])
+def test_bounded_instruction_keeps_context(text):
+    assert any(r["text"] == text and r["state"] == "active" for r in follow_limits(_msgs(text))[0])
+
+
+@pytest.mark.parametrize("text", [
+    "Klasörü açabilirsin.",
+    "Sonuçları göster.",
+    "Üç dosya geldi.",
+    "Dışa aktarma yetkim var.",
+    "Sadece dün geldi.",
+    "Sonucu görmek istiyorum.",
+    "Yarın ekip gelecek.",
+    "Üçüncü denemede bitirdim.",
+    "Yalnız bir anı ilgimi çekiyor.",
+    "Evimin yeri çok güzel.",
+    "Kahve tercih ederim.",
+    "Bir tane yeterli.",
+    "Telefonun hafızası sınırlı.",
+    "Bu telefonun şarjı yeter.",
+    "Çocuklar gelsin.",
+    "Takma kafana.",
+    "Bilgiyi bana bırak.",
+])
+def test_unbounded_instruction_or_report(text):
+    assert follow_limits(_msgs(text)) == ([], [], 0)
+
+
+def test_scoped_permission_does_not_lift_whole_ban():
+    records, _, _ = follow_limits(_msgs("Belgeleri silme.", "Belgeleri yalnız bugün silebilirsin."))
+    assert records[0]["state"] != "lifted"
+    assert records[-1]["text"] == "Belgeleri yalnız bugün silebilirsin."
+    assert records[-1]["state"] == "active"
+

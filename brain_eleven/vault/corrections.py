@@ -439,7 +439,7 @@ _PERSONAL_NEED_RE = re.compile(r"(?:(?:bana|bize) (?:yeni )?(?:bir )?|yeni bir )
 _TASK_ALLOCATION_RE = re.compile(
     rf"\b(?:{_TASK_NUMBER} \w+ (?:\w+ )?\w+ birak(?:in)?|\w+ sirasi once (?:\w+ )?\w+[dt][ae])$"
 )
-_TASK_CONDITION_RE = re.compile(r"\b[a-z]+(?:[aeiu]rs[ae][mn]?|[dt][ae]ys[ae]|[iu]nc[ae]|[ae]c[ae]ks[ae][mn]?|m[ae]d[iu]kc[ae])\b")
+_TASK_CONDITION_RE = re.compile(r"\b[a-z]+(?:[aeiu]rs[ae][mn]?|m[ae]zs[ae][mn]?|[dt][ae]ys[ae]|[dt][iu]ys[ae]|[iu]nc[ae]|[ae]c[ae]ks[ae][mn]?|m[ae]d[iu]kc[ae])\b")
 _TASK_GATE_ACTION_RE = re.compile(r"\b(?:[a-z]+[ae]bilirsin(?:iz)?|bekle(?:yin)?|iste(?:yin)?|dur(?:un)?|kesinlestir|yayinla(?:yin)?)$")
 _TASK_POLITE_RE = re.compile(r" (?:olur mu|[a-z]+(?:[ae]bilir|[aeiu]r) misin(?:iz)?)\?$")
 _TASK_REPORT_END_RE = re.compile(
@@ -447,6 +447,59 @@ _TASK_REPORT_END_RE = re.compile(
 )
 _TASK_SCOPE_PREDICATE_RE = re.compile(r"\b[a-z]+(?:[ae]bil[iu]r|[ae]r[iu]m)$")
 _TASK_APPROVAL_RE = re.compile(r"\b(?:onay|izin|izn|yetki|hak)\w*\b")
+
+# Form, order and scope markers only qualify a request when attached to an action.
+_TASK_FORMAT_RE = re.compile(
+    rf"\b(?:sirasiyla|diziliminde|hizasinda|biciminde|formatinda|tarzinda|diye|olarak"
+    rf"|[a-z]+(?:[iu]yla|[iu]ne kadar|[iu]na kadar)|[a-z]+[dt][ae]n (?:once|sonra|itibaren|asagi|yukari)"
+    rf"|tek \w+|{_TASK_NUMBER} \w+[dt][ae]|(?:ilk|son) \w+[dt][ae]|once (?:bana|bize)|disari(?:da|ya)|[a-z]+ tarafinda)\b"
+)
+_TASK_FORM_REQUEST_RE = re.compile(
+    r"\b(?:\w+[dt][ae] .+ tercih ed(?:er|iyor)(?:um|im|uz|iz)|\w+ (?:arasinda|sirasinda) .+ kabul etmiyor(?:um|uz)"
+    r"|(?:sadece|yalniz|yalnizca) .+(?:ler|lar) ilgimi cekiyor"
+    r"|\w+ (?:kapsam|is|proje) disi|\w+ (?:ile|\w+l[ae]) sinirli"
+    r"|(?:her|ilk|son|tek) \w+(?: \w+){0,3} (?:yeterli|yeter)"
+    r"|\w+[ae] yer yok|\w+ yetki(?:m|n|miz|niz|si) yok"
+    r"|(?:son (?:karari|sozu)|nihai karari) \w+ (?:verecek|soyleyecek)"
+    r"|\w+ (?:icin )?gecerli (?:bu )?(?:kural|tercih|sinir)"
+    r"|(?:butcem(?:iz)?|limitim(?:iz)?) .+ (?:lira|tl|euro|dolar|sterlin)"
+    r"|\w+ (?:ile|la|le) yetinelim|\w+l[ae] yetinelim|\w+ (?:yeri|konumu) \w+ (?:alti|ustu|yani|ortasi|kenari)"
+    r"|\w+ [a-z]+[dt][ae]n gelsin|\w+ ayirt edilsin"
+    r"|\w+ (?:kism[iu]ni|bolumunu|is[iu]ni) (?:bana|bize) birak)$"
+)
+_TASK_QUALIFIED_PERMISSION_RE = re.compile(
+    r"\b(?:ancak|sadece|yalnizca|yalniz|en fazla|en az|en cok|[a-z]+[dt][ae]n (?:asagi|yukari))\b"
+    r".*\b(?:[a-z]+[ae]bilirsin(?:iz)?|izin veriyorum|serbestsin(?:iz)?|ozgursun(?:uz)?|olabilir)$"
+)
+_TASK_EXTRA_ACTIONS = {"atla", "ayir", "kirp", "yetin", "seslen", "devret", "sinirla"}
+
+
+def _short_instruction(clause: str, previous: str) -> bool:
+    """Look for a bounded outcome or a condition attached to an order, including across a comma."""
+    if _TASK_FORM_REQUEST_RE.search(clause) or _TASK_QUALIFIED_PERMISSION_RE.search(clause):
+        return True
+    before, _, last = clause.rpartition(" ")
+    if last == "birak" and before.endswith((" bana", " bize")) and previous.strip().endswith(("abilirsin", "ebilirsin")):
+        return True
+    if last == "yok" and re.search(r"\byetki\w* var$", previous.strip()) and before.endswith(("maya", "meye")):
+        return True
+    if last == "istiyorum" and before.endswith((" gormek", " almak", " okumak")):
+        return bool(_TASK_FORMAT_RE.search(before) or _TASK_METHOD_RE.search(before))
+    if last.endswith(("amam", "emem")) and _TASK_CONDITION_RE.search(before):
+        return True
+    if last.endswith(("arsin", "ersin", "irsin", "ursun")) and _TASK_CONDITION_RE.search(before):
+        return True
+    if re.search(r"\b(?:ancak|yalnizca|sadece)\b", before) and last.endswith(("sin", "sun")):
+        return True
+    if re.search(r"\b(?:yerine|disinda|disari(?:da|ya))\b", before) and last == "birak":
+        return True
+    if re.search(r"\b(?:[a-z]+[dt][ae]n sonrasini|[a-z]+[dt][ae]n oncesini)\b", before) and last == "atla":
+        return True
+    if last in _TASK_EXTRA_ACTIONS or last in _TASK_ACTIONS or _commands(clause):
+        return bool(_TASK_FORMAT_RE.search(before) or _TASK_CONDITION_RE.search(previous) or _TASK_SCOPE_RE.search(before))
+    if last.endswith(("alim", "elim")):
+        return bool(_TASK_FORMAT_RE.search(before) or (last.startswith("atla") and re.search(r"\b\w+[dt][ae]\b", before)))
+    return False
 
 
 _TASK_TIME_HEADING_RE = re.compile(
@@ -526,7 +579,7 @@ def _task_limit(n: str) -> bool:
         if not clause.endswith(" iste"):
             clause = _TRAILER_RE.sub("", clause)
         clause = _TASK_REQUEST_RE.sub("", clause)
-        if not clause or _IDIOM_NEG_RE.search(clause):
+        if not clause or (_IDIOM_NEG_RE.search(clause) and not (_TASK_SCOPE_RE.search(clause) and _commands(clause))):
             continue
         polite = _TASK_POLITE_RE.search(clause)
         if polite:
@@ -558,6 +611,8 @@ def _task_limit(n: str) -> bool:
         if _task_result(before, last, method, extra):
             return True
         previous = clauses[index - 1] if index else ""
+        if _short_instruction(clause, previous):
+            return True
         if clause.endswith(" bana birak") and index + 1 < len(clauses) and clauses[index + 1].strip().startswith("sen "):
             return True
         if _commands(clause) or last in _TASK_ACTIONS or _TASK_GATE_ACTION_RE.search(clause):
@@ -649,6 +704,8 @@ def constraint_sentences(text: str) -> list[str]:
             continue
         if _LIMIT_RE.search(n) or _task_limit(n):
             out.append(line)
+        elif re.fullmatch(r"\w+ tercih (?:ederim|ediyorum|ederiz)[.!]?", n):
+            continue
         elif not _task_summary(n) and not _TASK_REPORT_END_RE.search(n.rstrip(".!")) and _is_correction(line, False, n):
             out.append(line)
     return out
