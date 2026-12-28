@@ -88,6 +88,198 @@ def _msgs(*texts, asked=None):
     return [{"text": text, "at": "", "asked": asked} for text in texts]
 
 
+@pytest.mark.parametrize("text", [
+    "Para harcama.",
+    "main dalına push yok.",
+    "Main’de push yok.",
+    "Ana dalda push yok.",
+    "Prod ortamında deploy yok.",
+    "Henüz para harcama.",
+    "Bugün para harcama.",
+    "Bugün main dalına push yok.",
+    "Şimdilik test ortamında merge yok.",
+    "Şu anda paket yükleme.",
+    "İlk adımda para harcama.",
+    "İlk adım dosyaları silmeyin.",
+    "İlk adım dosyayı silme!",
+    "Son işlem dosyayı güncelleme.",
+    "Bu dosyaya push yok.",
+    "Bu dosyayı güncelleme.",
+    "Yeni dosya yükleme.",
+    "Son işlem sırasında sakın dosyayı silme.",
+    "Bir kuruş bile harcama.",
+    "Parlak renk olmasın.",
+    "Oyunun adı değişmesin.",
+    "Şu ayar dosyalarından uzak dur.",
+    "Bütçeden harcamayın!",
+    "Bu işlemi onaylama.",
+    "Paket yükleme.",
+    "Şifreleri paylaşma.",
+    "Bu dosyalara el sürme.",
+    "Dosya adlarını olduğu gibi bırak.",
+    "Ayarları olduğu gibi tut.",
+    "Tasarım sabit kalsın.",
+    "Önce onayımı al.",
+    "Dışarı veri gönderilmesin.",
+    "Mevcut yapıyı koru.",
+    "Başlık aynı kalsın.",
+    "Logoyu değiştirmeden bırak.",
+    "Yedekleri silmeyelim.",
+    "Veriler dışarı çıkmasın.",
+    "Yayınlama yok.",
+    "Ücretli servis kullanmak yok.",
+    "Tabloyu bozma lütfen.",
+    "Başka dosya açmayın.",
+    "Ayarları elleme.",
+    "Klasörden uzak durun.",
+    "Bu dizine hiç dokunma.",
+])
+def test_short_turkish_limits_stay_active(text):
+    limits, vague, dropped = follow_limits(_msgs(text))
+    assert [(rec["text"], rec["state"]) for rec in limits] == [(text, "active")]
+    assert not vague and not dropped
+
+
+@pytest.mark.parametrize("text", [
+    "Harcama raporu hazır.",
+    "Aylık harcama.",
+    "Arka planda güncelleme.",
+    "Bu tabloda açıklama yok.",
+    "Açıklama yok.",
+    "Ödeme yok.",
+    "Yükleme yok.",
+    "Kayıt silme başladı.",
+    "Sen bir uzmansın.",
+    "Bu işte acemisin.",
+    "Sen şemasın.",
+    "Son işlem dosya kopyalama.",
+    "Son işlem dosya yükleme.",
+    "İlk adım para harcama.",
+    "İlk adım dosya yükleme.",
+    "İkinci aşama paket yükleme.",
+    "Son adım test çalıştırma.",
+    "Bugün yeni dosya yükleme yok.",
+    "Önce dosyayı al.",
+    "Kullanıcı onayını aldı.",
+    "Bu bir harcama.",
+    "Yeni harcama ekle.",
+    "Harcama yap.",
+    "Harcama yok.",
+    "Kartta para yok.",
+    "Bugün yeni push yok.",
+    "Henüz push yok.",
+    "Kayıt yok.",
+    "Paket yükleme başladı.",
+    "Paket yükleme ekranını göster.",
+    "Onaylama düğmesi ekle.",
+    "Açıklama yaz.",
+    "Yükleme bitti.",
+    "Dosya silme işlemi tamamlandı.",
+    "Uzak dur tabelası ekle.",
+    "Rengi korumak zor.",
+    "Adı değişmesin mi?",
+    "Adı değişmesin diye kaydettim.",
+    "Bu ayar dosyalarından uzak dur dedi.",
+    "Kodu korudum.",
+    "Ekranı olduğu gibi göster.",
+    "Başlığı aynı bırakabilir misin?",
+    "Güncelleme tamamlandı.",
+    "Ödeme sayfasını aç.",
+    "Veritabanına dokunma uyarısını göster.",
+    "Parlak renk olmasın mı?",
+])
+def test_ordinary_sentences_are_not_limits(text):
+    assert follow_limits(_msgs(text)) == ([], [], 0)
+
+
+@pytest.mark.parametrize("text", [
+    "Para harcama.", "main dalına push yok.", "Parlak renk olmasın.",
+    "Oyunun adı değişmesin.", "Şu ayar dosyalarından uzak dur.",
+])
+def test_task_limits_do_not_trigger_correction_detection(text):
+    from brain_eleven.vault.corrections import is_correction
+
+    assert not is_correction(text)
+
+
+@pytest.mark.parametrize("texts,state", [
+    (["Para harcama.", "Para harcayabilirsin."], "lifted"),
+    (["Para harcama.", "Para harcayabilirsin ama önce sor."], "partial"),
+    (["Para harcama.", "Para harcayabilirsin.", "Para harcama."], "active"),
+    (["Para harcama.", "Para harcayabilirsin.", "Harcama!"], "conflict"),
+    (["Dosyayı silme.", "Dosyayı silebilirsin.", "Silme şimdilik."], "conflict"),
+    (["Dosyayı silme.", "Dosyayı silebilirsin.", "Silme dosyayı."], "conflict"),
+    (["Raporu silme.", "Raporu silebilirsin.", "Silme raporu!"], "conflict"),
+    (["İşlemi silme.", "İşlemi silebilirsin.", "Silme işlemi!"], "conflict"),
+    (["Ekranı silme.", "Ekranı silebilirsin.", "Silme ekranı!"], "conflict"),
+    (["Butonu silme.", "Butonu silebilirsin.", "Silme butonu!"], "conflict"),
+    (["Dosyayı silme.", "Dosyayı silebilirsin.", "İlk adım dosyayı silme!"], "conflict"),
+    (["Dosyayı silme.", "Dosyayı silebilirsin.", "Son işlem dosyayı silme."], "conflict"),
+    (["Dosyayı silme.", "Dosyayı silebilirsin.", "Dün seçtiğimiz dosyayı silme."], "conflict"),
+    (["Dosyayı güncelleme.", "Dosyayı güncelleyebilirsin.", "Son işlem dosyayı güncelleme."], "conflict"),
+    (["Raporu güncelleme.", "Raporu güncelleyebilirsin.", "Güncelleme raporu ben onaylayana kadar."], "conflict"),
+    (["Ekranı düzenleme.", "Ekranı düzenleyebilirsin.", "Düzenleme ekranı!"], "conflict"),
+    (["Raporu güncelleme.", "Raporu güncelleyebilirsin.", "Güncelleme raporu!"], "conflict"),
+    (["Raporu güncelleme.", "Raporu güncelleyebilirsin.", "Güncelleme raporu hazır."], "lifted"),
+    (["Raporu güncelleme.", "Raporu güncelleyebilirsin.", "Güncelleme raporunu hazırla."], "lifted"),
+    (["Raporu güncelleme.", "Raporu güncelleyebilirsin.", "Güncelleme raporu şimdilik."], "conflict"),
+    (["Dosyayı silme.", "Dosyayı silebilirsin.", "Silme sonra yaparız."], "conflict"),
+    (["Dosyayı silme.", "Dosyayı silebilirsin.", "Dosyayı silme yok."], "conflict"),
+    (["Para harcama.", "Para harcayabilirsin.", "Para harcama yok."], "conflict"),
+    (["Para harcama.", "Para harcayabilirsin.", "Harcama raporu hazır. Harcama!"], "conflict"),
+    (["Paket yükleme.", "Paket yükleyebilirsin.", "Yükleme işlemi başladı."], "lifted"),
+    (["Para harcama.", "Para harcayabilirsin.", "Harcama raporunu hazırla."], "lifted"),
+    (["Dosyayı silme.", "Dosyayı silebilirsin.", "Silme ben gelene kadar."], "conflict"),
+    (["Para harcama.", "Para harcayabilirsin.", "Para harcama şimdilik."], "conflict"),
+    (["Para harcama.", "Para harcayabilirsin.", "Harcama raporunu en fazla 2 sayfa yap."], "lifted"),
+    (["Paket yükleme.", "Paket yükleyebilirsin.", "Paket yükleme işlemini sadece izle."], "lifted"),
+    (["Dosyayı silme.", "Dosyayı silebilirsin.", "Dosyayı silme ben dönene kadar."], "conflict"),
+    (["Para harcama.", "Para harcayabilirsin.", "Harcama raporu hazır."], "lifted"),
+    (["Para harcama.", "Para harcayabilirsin.", "Harcama yok."], "lifted"),
+    (["Para harcama.", "Para harcayabilirsin.", "Bu bir harcama."], "lifted"),
+    (["Para harcama.", "Para harcayabilirsin.", "Aylık harcama."], "lifted"),
+    (["Paket yükleme.", "Paket yükleyebilirsin.", "İlk adım paket yükleme."], "lifted"),
+    (["Paket yükleme.", "Paket yükleyebilirsin.", "Paket yükleme tamamlandı."], "lifted"),
+    (["Paket yükleme.", "Paket yükleyebilirsin.", "Paket yükleme başladı."], "lifted"),
+    (["Para harcama.", "Para harcayabilirsin.", "Hayır, harcama!"], "conflict"),
+    (["Para harcama.", "Para harcayabilirsin.", "Para harcama, önce sor."], "conflict"),
+    (["main dalına push yok.", "main dalına push yapabilirsin."], "conflict"),
+    (["main dalına push yok.", "main dalına push yapmana gerek yok."], "active"),
+    (["Oyunun adı değişmesin.", "Oyunun adını değiştirebilirsin."], "conflict"),
+    (["Bu dosyalardan uzak dur.", "Bu dosyalara dokunabilirsin."], "active"),
+    (["Başlık aynı kalsın.", "Başlığı değiştirebilirsin."], "active"),
+    (["Parlak renk olmasın.", "Parlak renk kullanabilirsin."], "conflict"),
+    (["Para harcama.", "Para harcayabilirsin.", "Para harcamayın."], "active"),
+    (["Parlak renk olmasın.", "Parlak renk kullanabilirsin.", "Parlak renk olmasın."], "active"),
+    (["Parlak renk olmasın.", "Renkleri listele."], "active"),
+    (["Bu dosyalardan uzak dur.", "Başka dosyalara dokunabilirsin."], "active"),
+])
+def test_new_turkish_limits_follow_permissions_conservatively(texts, state):
+    limits, _, _ = follow_limits(_msgs(*texts))
+    assert limits and limits[0]["state"] == state
+
+
+def test_required_report_preserves_permission_and_adds_a_duty():
+    limits, _, _ = follow_limits(_msgs("Para harcama.", "Para harcayabilirsin.", "Harcama raporu zorunlu."))
+    assert [(rec["text"], rec["state"]) for rec in limits] == [
+        ("Para harcama.", "lifted"),
+        ("Harcama raporu zorunlu.", "active"),
+    ]
+
+
+@pytest.mark.parametrize("ban,permission", [
+    ("main dalına push yok.", "main dalına push yap."),
+    ("main dalına push yok.", "main dalına push yapabilirsin, önce sor."),
+    ("Oyunun adı değişmesin.", "Oyunun adı değişebilir."),
+    ("Veriler dışarı çıkmasın.", "Veriler dışarı çıkabilir."),
+    ("Yedekleri silmeyelim.", "Yedekleri silebilirsin."),
+    ("Başlık aynı kalsın.", "Başlığı değiştirebilirsin, sadece bu sefer."),
+])
+def test_different_words_never_lift_new_turkish_limits(ban, permission):
+    limits, _, _ = follow_limits(_msgs(ban, permission))
+    assert limits and limits[0]["state"] in ("active", "partial", "conflict")
+
+
 @pytest.mark.parametrize("texts,states,unclear", CASES, ids=[" → ".join(c[0])[:70] for c in CASES])
 def test_state_of_limits(texts, states, unclear):
     limits, vague, _ = follow_limits(_msgs(*texts))

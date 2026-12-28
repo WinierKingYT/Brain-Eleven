@@ -330,11 +330,15 @@ def _reads_as_correction(n: str) -> bool:
     return bool(_FROM_NOW_RE.search(n) or re.search(r"\bsakin\b|^unutma\b|\bunutma[.!]*$", n))
 
 
-def is_correction(text: str, *, is_subagent: bool = False) -> bool:
+def _is_correction(text: str, is_subagent: bool, normalized: str | None = None) -> bool:
     try:
-        return not _blocked(text, is_subagent) and _reads_as_correction(_normalize(text)) and not _automatic(text)
+        return not _blocked(text, is_subagent) and _reads_as_correction(normalized or _normalize(text)) and not _automatic(text)
     except Exception:
         return False
+
+
+def is_correction(text: str, *, is_subagent: bool = False) -> bool:
+    return _is_correction(text, is_subagent)
 
 
 # "sadece X", "en fazla 3", "X olmadan": limits of the task at hand, which are no correction.
@@ -342,6 +346,90 @@ _LIMIT_RE = re.compile(
     r"\b(?:sadece|yalniz|yalnizca|en (?:fazla|cok|az)|sakin|asla|zorunlu|yasak|haric|disinda|olmadan|[a-z]+m[ae]d[ae]n (?:once|sonra)"
     r"|only|never|must|do not|dont|without|at most|at least)\b"
 )
+
+# Task instructions can describe the desired result ("adı değişmesin") or protect a
+# resource ("aynı kalsın") without implying the agent made a mistake.
+_TASK_END_RE = re.compile(
+    r"\b(?:[a-z]+[dt][ae]n uzak dur(?:un|unuz)?"
+    r"|(?:ayni|oldugu gibi|bu haliyle|yerinde|sabit) (?:kal(?:sin|sinlar)|birak(?:in|iniz)?|tut(?:un|unuz)?)"
+    r"|[a-z]+m[ae]d[ae]n (?:birak(?:in|iniz)?|koru(?:yun|yunuz)?)"
+    r"|[a-z]+[iu] koru(?:yun|yunuz)?"
+    r"|(?:once |onceden )?(?:onay|izin|izn)(?:imi|imizi|im[iz]?)? al(?:in|iniz)?)$"
+)
+_TASK_NEG_RE = re.compile(r"([a-z]{2,}?)m[ae](s[iu]n(?:l[ae]r)?|y[ae]l[iu]m|y[iu]n(?:[iu]z)?|k)?$")
+_TASK_ACTIONS = set(_VERBS) | {
+    "harca", "ode", "yayinla", "paylas", "onayla", "kurcala", "elle", "dokun", "duzenle", "temizle", "sifirla",
+}
+_TASK_REPORT_RE = re.compile(r"\b(?:dun|yapilan|arka planda|aylik|gunluk|yillik|haftalik|toplam)\b")
+_TASK_NOUN_RE = re.compile(r"\b(?:bir|bu|su|o|son|ilk|ayni|her|yeni|mevcut)$")
+_TASK_SUMMARY_RE = re.compile(
+    r"^(?:(?:ilk|son|birinci|ikinci|ucuncu|\d+) (?:islem|adim|asama)|(?:islem|adim|asama) \d+)"
+    r"(?: \w+)* \w+m[ae][.!]?$"
+)
+_ACTION_NAME_RE = re.compile(
+    r"\b[a-z]+m[ae]\b(?= (?:rapor\w*|islem\w*|ekran\w*|dugme\w*|buton\w*|basladi|bitti|tamamlandi)\b)"
+)
+_STATUS_END_RE = re.compile(r"\b(?:hazir|basladi|bitti|tamamlandi|zorunlu|gerekli|sart)$")
+_AMBIGUOUS_ACTIONS = _NOUN_LIKE | {"harcama"}
+
+
+def _task_summary(clause: str) -> bool:
+    if not _TASK_SUMMARY_RE.fullmatch(clause):
+        return False
+    return not _OBJECT_RE.search(clause.split()[-2])
+
+
+def without_action_names(plain: str) -> str:
+    """Remove only clear noun uses, leaving ambiguous orders for the permission tracker."""
+    clauses = []
+    for clause in _CLAUSE_RE.split(plain):
+        clause = clause.strip()
+        if _STATUS_END_RE.search(clause) or _commands(clause) or clause.endswith(" izle"):
+            clause = _ACTION_NAME_RE.sub(lambda m: "" if m[0] in _AMBIGUOUS_ACTIONS else m[0], clause)
+        if clause.endswith(" yok") and clause[:-4] in _AMBIGUOUS_ACTIONS:
+            continue
+        before, _, last = clause.rpartition(" ")
+        if last in _AMBIGUOUS_ACTIONS and (
+            _task_summary(clause) or _TASK_REPORT_RE.fullmatch(before) or _TASK_NOUN_RE.search(before)
+        ):
+            clause = before
+        clauses.append(clause)
+    return " ".join(clauses)
+
+
+def _task_limit(n: str) -> bool:
+    """Only at the end of a clause. A bare -ma/-me may be a name ("yeni harcama")."""
+    for clause in _CLAUSE_RE.split(n):
+        clause = _TRAILER_RE.sub("", clause.strip())
+        if not clause or _QUESTION_RE.search(clause) or _IDIOM_NEG_RE.search(clause):
+            continue
+        if _TASK_END_RE.search(clause):
+            return True
+        before, _, last = clause.rpartition(" ")
+        no_action = last == "yok"
+        if no_action:
+            before, _, last = before.rpartition(" ")
+            if _TASK_REPORT_RE.search(before) or _TASK_NOUN_RE.search(before) or before in ("henuz", "bugun"):
+                continue
+            if re.search(r"\byeni\b", before):
+                continue
+            if last in ("push", "commit", "deploy", "merge", "rebase"):
+                return True
+        negative = _TASK_NEG_RE.fullmatch(last)
+        if not negative:
+            continue
+        stem, suffix = negative.groups()
+        if suffix:
+            if (suffix == "k") == no_action and (stem in _TASK_ACTIONS or _VERB_STEM_RE.fullmatch(stem)):
+                return True
+            continue
+        if stem not in _TASK_ACTIONS or _TASK_REPORT_RE.search(before) or _TASK_NOUN_RE.search(before):
+            continue
+        if _task_summary(clause) or re.search(r"\b[a-z]+[dt][ae]$", before):
+            continue
+        if before or (no_action and last not in _NOUN_LIKE and last != "harcama"):
+            return True
+    return False
 
 
 MAX_SCAN_CHARS = 12_000  # (tahmin) of one message; every Stop runs this over the last messages
@@ -366,10 +454,14 @@ def sentences(text: str) -> list[str]:
 
 def constraint_sentences(text: str) -> list[str]:
     """The sentences of a request that forbid or limit something, found by wording: some are missed, some are not limits."""
-    return [
-        line for line in sentences(text)
-        if 2 <= len(line.split()) and (is_correction(line) or (len(line) <= MAX_CHARS and _LIMIT_RE.search(_normalize(line))))
-    ]
+    out = []
+    for line in sentences(text):
+        if len(line) > MAX_CHARS or len(line.split()) < 2:
+            continue
+        n = _normalize(line)
+        if _LIMIT_RE.search(n) or _task_limit(n) or (not _task_summary(n) and _is_correction(line, False, n)):
+            out.append(line)
+    return out
 
 
 def rule_hash(line: str) -> str:

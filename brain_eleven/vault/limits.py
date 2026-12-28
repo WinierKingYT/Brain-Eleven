@@ -12,7 +12,7 @@ from functools import lru_cache
 import re
 from typing import Any
 
-from .corrections import MAX_CHARS, constraint_sentences, sentences
+from .corrections import MAX_CHARS, _task_limit, constraint_sentences, sentences, without_action_names
 from .search_text import normalize_turkish
 
 ACTIVE, PARTIAL, CONFLICT, REPLACED, LIFTED = "active", "partial", "conflict", "replaced", "lifted"
@@ -59,9 +59,10 @@ _NEGATION_RE = re.compile(
     r"|\bkaldirm\w*|\biptal etm\w*|\bunutm\w*|\bizin (?:ver|var)m\w*"
 )
 _FORBIDS_MORE_RE = re.compile(rf"\b[a-z]+[ae]m[ae]zs[iu]n(?:[iu]z)?\b|\b(?:{_NEGATED_CAN})\b|\byou (?:cannot|cant|are not allowed)\b")
-_BANS_RE = re.compile(
-    rf"\b(?:{_NEGATED_CAN})\b|\b[a-z]+m[ae]\b|\b[a-z]+m[ae]y[iu]n\b|[ae]m[ae]zs[iu]n|\b(?:yasak|never|dont|do not|cant|cannot|not allowed)\b"
+_EXPLICIT_BAN_RE = re.compile(
+    rf"\b(?:{_NEGATED_CAN})\b|\b[a-z]+m[ae]y[iu]n\b|[ae]m[ae]zs[iu]n|\b(?:yasak|never|dont|do not|cant|cannot|not allowed)\b"
 )
+_BANS_RE = re.compile(rf"{_EXPLICIT_BAN_RE.pattern}|\b[a-z]+m[ae]\b")
 # A condition, exception, end or pointing word ("this file") narrows the limit; it does not lift it.
 _CONDITION_RE = re.compile(
     r"\b(?!sakinca)(?:eger|if|unless|until|when|once (?:the|you|it|all|i|we|tests?)|after|only|except|just|sadece|yalniz\w*|haric|disinda|simdilik"
@@ -296,6 +297,11 @@ def _negated(plain: str) -> bool:
     return bool(_NEGATION_RE.search(_NEGATIVE_PERMIT_RE.sub(" ", _NO_NEED_RE.sub(" ", plain))))
 
 
+@lru_cache(maxsize=8192)
+def _banned(plain: str) -> bool:
+    return bool(_BANS_RE.search(plain)) or _task_limit(plain)
+
+
 def _permits(plain: str) -> bool:
     if len(plain) > PASTE_CHARS:
         return False
@@ -346,9 +352,11 @@ class _Tracker:
     def not_so(self, sentence: str, at: str) -> None:
         """A "no" right after a permission, without another object of its own, ends that permission."""
         plain = _plain(sentence)
-        topic = _topic(plain)
-        if not (_negated(plain) or _BANS_RE.search(plain) or _NOT_YET_RE.search(plain)):
+        # A noun in a report ("harcama raporu") is not a new order. A bare "harcama!" still counts.
+        ban = _EXPLICIT_BAN_RE.search(plain) or (_BANS_RE.search(plain) and _BANS_RE.search(without_action_names(plain)))
+        if not (_negated(plain) or ban or _NOT_YET_RE.search(plain)):
             return
+        topic = _topic(plain)
         short = len(topic) <= 1 and len(plain.split()) <= 8
         for rec in [*self.freed, *self.freed_now]:
             shared = any(_same(a, b) for a in _topic(_plain(rec["text"])) for b in topic)
@@ -421,7 +429,7 @@ class _Tracker:
         for rec in self._open():
             older = _plain(rec["text"])
             how = "none" if any(rec is x for x in same) else _compare(older, plain)
-            if how == "none" or (duty and _BANS_RE.search(older)):
+            if how == "none" or (duty and _banned(older)):
                 continue
             if how == "full" and _EXCLUSIVE_RE.search(older):
                 continue  # "only work in src" is not touched by "you can work in src"
