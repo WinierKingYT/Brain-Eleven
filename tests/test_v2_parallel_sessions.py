@@ -360,6 +360,19 @@ def _held(ctx: str) -> str:
 
 
 @pytest.mark.parametrize("client", ["claude", "codex"])
+def test_short_turkish_limits_survive_compaction(tmp_path, client):
+    vault, repo, _ = _setup(tmp_path)
+    limits = [
+        "Para harcama.", "main dalına push yok.", "Parlak renk olmasın.",
+        "Oyunun adı değişmesin.", "Şu ayar dosyalarından uzak dur.",
+    ]
+    said = [*limits, "Harcama raporu hazır.", "Menüyü çiz.", "Testleri çalıştır."]
+    ctx = _compact(vault, repo, "a", _transcript(tmp_path / "a.jsonl", said, []), client)
+    assert all(f"  - {limit}" in _held(ctx) for limit in limits)
+    assert "Harcama raporu hazır." not in _held(ctx)
+
+
+@pytest.mark.parametrize("client", ["claude", "codex"])
 def test_a_lifted_limit_does_not_come_back_after_compactions(tmp_path, client):
     vault, repo, _ = _setup(tmp_path)
     said = ["Veritabanına asla dokunma.\nBelgeleri silme.", "Veritabanına artık dokunabilirsin.", "Rengi mavi yap", "Başlığı büyüt", "Testleri çalıştır"]

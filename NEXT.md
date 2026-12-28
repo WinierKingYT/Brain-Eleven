@@ -17,6 +17,9 @@ geçemez (`tests/test_v2_status_file.py`): biten işin ayrıntısı PR'da ve
 
 ## Şu an (2026-12-27)
 
+- **S1 sayısal hedefi geçti (#259).** 8. bağımsız sınavda v2 30/60, G 56/60, H 56/60 sınırı korudu. Yanlış alarm sırasıyla 1, 0, 0/60. Hedef en az 54 doğru, en çok 3 yanlış alarm.
+- Her grup yalnız bir kez kullanıldı. Önceki gruplar #259’da. Testler ve inceleme temizse birleştir, sonra kasa kopyasında 2.25 ölçümüne geç.
+- #256 ve #257 v2'de birleşti. Son etiket v2.0.0, paket 2.24.0. Kurulu klasörün kodu #257'yi içeriyor, #256'yı içermiyor. Canlı istemcilerin hangi kodu çalıştırdığı ayrıca doğrulanacak.
 - **Yayınlanmadı:** standart kartına alma ve emekli etme dersin kimliği ve okunan satırın özetiyle yapılabilir; satır değiştiyse ya da ders geri çekildiyse reddedilir. Kart özü "geçerli değil:" koşulunu kesmez. AI Asset Studio dersi kanıtsız ve bağımsız kalite sonucu olmadan karta geçmez; işaretsiz yazılırsa ayırt edilemez. Gerçek kasada denenmedi.
 - **Birleşti (#257), sınır ve istek güncelliği B6.** Kaldırılan ya da değişen sınır sıkıştırmadan sonra geri gelmez. Belirsiz söz UNKNOWN kalır. Oturum kaydı gerideyse istek güncel diye gösterilmez. Mesaj sayacı kilitli. Canlı sıkıştırma hâlâ denenmedi.
 - **Kuruldu (#255, sürüm numarası artmadı), bağlam kalitesi B0-B4:** sıkıştırmadan sonra oturum yalnız kendi kartını okur, kart yoksa UNKNOWN yazar; uzun nottan doğru bölüm gelir, notun verilmemiş bölümü aynı oturumda gelebilir; gizli bilgi süzgeci bütün çıktılarda aynı.
