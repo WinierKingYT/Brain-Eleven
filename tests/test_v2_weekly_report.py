@@ -99,10 +99,28 @@ def test_weekly_report_counts_and_one_page_text(tmp_path):
     assert len(text.splitlines()) <= 25
 
 
+def test_weekly_report_includes_both_boundaries_and_excludes_future_events(tmp_path):
+    vault = _vault(tmp_path)
+    start = NOW - timedelta(days=3)
+    second = timedelta(seconds=1)
+    for stamp in (start - second, start, NOW, NOW + second):
+        assert he.record_hook_event(
+            vault, client="claude", event="Stop", status="OK", latency_ms=1.0, result={}, now=stamp,
+        )
+        assert he.record_note_usage(vault, client="claude", given=1, read=0, cited=0, now=stamp)
+
+    data = weekly_report(vault, days=3, now=NOW)
+    assert (data["hooks"]["events"]["Stop"]["runs"], data["note_usage"]["given"]) == (2, 2)
+    assert "kullanılan %0" in format_weekly_report(data)
+
+
 def test_weekly_report_empty_vault_and_cli(tmp_path, capsys):
     vault = tmp_path / "bos"
     init_vault(vault)
-    text = format_weekly_report(weekly_report(vault, days=7, now=NOW))
+    data = weekly_report(vault, days=7, now=NOW)
+    assert data["note_usage"] == {"given": 0, "read": 0, "cited": 0, "used_rate": 0.0}
+    text = format_weekly_report(data)
+    assert "Not kullanımı ölçülemedi." in text and "kullanılan %0" not in text
     assert "Bu dönemde hook kaydı yok." in text and "Henüz toparlama yok." in text
     assert main(["--vault", str(vault), "rapor", "--days", "3"]) == 0
     out = json.loads(capsys.readouterr().out)
