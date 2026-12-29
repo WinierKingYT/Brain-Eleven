@@ -29,8 +29,12 @@ class VaultPathError(ValueError):
     """Raised when a note path escapes the vault or crosses a link/reparse point."""
 
 
-def _lexists(path: Path) -> bool:
-    return os.path.lexists(os.fspath(path))
+def _is_redirect_if_present(path: Path) -> bool:
+    """Inspect once without following links. Only a missing component is optional."""
+    try:
+        return is_reparse_or_symlink(path)
+    except FileNotFoundError:
+        return False
 
 
 def is_v2_vault(vault: str | Path) -> bool:
@@ -105,7 +109,7 @@ def validate_vault_root(vault: str | Path) -> Path:
     current = root
     while True:
         try:
-            if _lexists(current) and is_reparse_or_symlink(current):
+            if _is_redirect_if_present(current):
                 raise VaultPathError(f"Vault path crosses symlink or reparse point: {current}")
         except OSError as exc:
             raise VaultPathError(f"Cannot inspect vault path {current}: {exc}") from exc
@@ -124,11 +128,11 @@ def is_safe_vault_file(vault_root: Path, candidate: Path) -> bool:
         return False
     try:
         current = vault_root
-        if _lexists(current) and is_reparse_or_symlink(current):
+        if _is_redirect_if_present(current):
             return False
         for part in rel.parts:
             current = current / part
-            if _lexists(current) and is_reparse_or_symlink(current):
+            if _is_redirect_if_present(current):
                 return False
         candidate.resolve(strict=False).relative_to(vault_root.resolve(strict=False))
     except (OSError, RuntimeError, ValueError):
