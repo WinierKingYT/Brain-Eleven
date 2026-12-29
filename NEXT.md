@@ -64,7 +64,7 @@ geçemez (`tests/test_v2_status_file.py`): biten işin ayrıntısı PR'da ve
 
 ### 2.31 sonrası · Sekiz dönem
 
-Karşılaştırma tabanı `971eb84`. Kurulu `dc8093b` ayrı gözlemde kalır. Önceki kazanımları yeniden sayma. Numaralar çalışma sırası, yayın etiketi değil. Her aşamada yalnız ölçülen soruna müdahale et. Kazanç yoksa adayı bırak. Haftada en çok üç PR. Yeni komut, beceri, not alanı veya hook olayı ekleme.
+Karşılaştırma tabanı `971eb84`. Kurulu `dc8093b` ayrı gözlemde kalır. Önceki kazanımları yeniden sayma. Numaralar çalışma sırası, yayın etiketi değil. Her aşamada yalnız ölçülen soruna müdahale et. Kazanç yoksa adayı bırak. PR sayısı sınırsız. Her PR için test ve bağımsız inceleme gerekli. Yeni komut, beceri, not alanı veya hook olayı ekleme.
 
 **Performans**
 - [x] 2.31 · Windows, model kapalı, örnek kasa. `tests/measure_hooks.py --detail --warm 112 --cold 23` ile 320 doğrudan, 39 ayrıntılı çift eşit. Süreç P95 (ms) soğuk 1022, sıcak 507, basit 234, arama 433. Ayrıntı her on çiftten birinde. Model açık ölçüm bekliyor.
