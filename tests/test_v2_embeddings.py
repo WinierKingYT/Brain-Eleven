@@ -15,8 +15,8 @@ import pytest
 
 from brain_eleven.__main__ import main
 from brain_eleven.runtime.retrieval_eval import check_retrieval_gate, run_retrieval_eval
-from brain_eleven.vault import embeddings
-from brain_eleven.vault.index import index_db_path
+from brain_eleven.vault import embeddings, index
+from brain_eleven.vault.index import index_db_path, sync_vault
 from brain_eleven.vault import (
     HOOK_VECTOR_MIN_SIM,
     EmbedError,
@@ -677,6 +677,37 @@ def test_equal_chunks_give_the_first_one_every_time(tmp_path, monkeypatch):
     vault, _ = _pump_vault(tmp_path, monkeypatch, body)
     parts = {search_notes(vault, "zzsoru", all_projects=True)[0]["vector_part"] for _ in range(5)}
     assert len(parts) == 1 and "Pompa sigortası kilerde" in parts.pop()
+
+
+@pytest.mark.parametrize("surface", ["search", "context"])
+@pytest.mark.parametrize("before,after", [("A", "Other"), ("Other", "A"), ("Other", "C"), ("A", "A")])
+def test_model_wait_rechecks_replacement_graph(tmp_path, monkeypatch, surface, before, after):
+    vault, _ = _pump_vault(tmp_path, monkeypatch, PUMP)
+    for name, target in [("A", "B"), ("B", before), ("C", "Other"), ("Other", "Other")]:
+        word = "Kobalt" if name == "A" or (name == "C" and after == "C") else "Safir"
+        note_create(vault, f"Bilgi/{name}.md", f"# {name}\n\n{word} {name}.",
+                    frontmatter={"yerine": f"[[Bilgi/{target}]]"}, allow_similar=True)
+    path = vault / "Bilgi/B.md"
+    scans = []
+    original = index._replace_cycles
+
+    def counted(edges):
+        scans.append(1)
+        return original(edges)
+
+    def change_relation(*args, **kwargs):
+        if before != after:
+            text = path.read_text(encoding="utf-8")
+            path.write_text(text.replace(f"Bilgi/{before}", f"Bilgi/{after}"), encoding="utf-8")
+            sync_vault(vault)
+        return [], {"vector": "off"}
+
+    monkeypatch.setattr(index, "_replace_cycles", counted)
+    monkeypatch.setattr(embeddings, "vector_search_allowed", change_relation)
+    hits = search_notes(vault, "kobalt") if surface == "search" else build_query_context(vault, "kobalt")["hits"]
+    assert [hit["rel_path"] for hit in hits] == ["Bilgi/A.md"]
+    assert ("çelişki" in hits[0]["title"]) == (after == "A")
+    assert len(scans) == (1 if before == after else 2)
 
 
 @pytest.mark.parametrize("change", ["private", "project", "sha", "private_keyword", "timeout"])

@@ -80,7 +80,7 @@ Karşılaştırma tabanı `971eb84`. Kurulu `dc8093b` ayrı gözlemde kalır. Ö
 **Hafıza ve öğrenme**
 - 2.37 · #273 ile oturumlar arası eşleşme ölçüldü. Tekrarın kesin nedeni için görev çıktısı gerekir.
 - 2.38 · #274 tek dersli tekrarı önledi. Çok bölümlü notlarda kaynak ayrımı açık.
-- [ ] 2.39 · Çelişen kaynakları açık karar yoksa bildir. Geçmiş sorgusunu koru.
+- 2.39 · #275 emekli dersleri süzdü. Görünür ve güvenilir notlar birbirinin yerine geçtiğini söylüyorsa başlıkta [çelişki] gösterilir. Serbest metindeki çelişkiler otomatik sınıflandırılmaz.
 - [ ] 2.40 · İlişkili deneyimi yalnız uygun projeye taşı. Karşı örneklerde yanlış aktarım artmasın.
 - [ ] 2.41 · Tercihleri bağlamına göre değerlendir. Önce sessiz ölç, yararlı uyarı hedefi en az %80.
 - [ ] 2.42 · Temiz ajan oturumlarında kurallar, performans sürümü ve öğrenme sürümünü karşılaştır. On olumlu ve on karşı örnekte doğru uygulama ve maliyeti ölç. Yanlış aktarım artmasın.
