@@ -29,8 +29,7 @@ geçemez (`tests/test_v2_status_file.py`): biten işin ayrıntısı PR'da ve
 - **Son 7 gün.** Verilen 131 nottan 27’si açıldı, 2’si yanıtta anıldı. Ölçülebilen kullanım alt sınırı %22,14. Doğru uygulama bilinmiyor. 5 oturumda 47 düzeltme adayı var. Aynı düzeltmenin tekrarı ve kullanılmayan komutlar için kanıt yetersiz. Silme adayı yok.
 
 - **Yayınlanmadı:** standart kartına alma ve emekli etme dersin kimliği ve okunan satırın özetiyle yapılabilir; satır değiştiyse ya da ders geri çekildiyse reddedilir. Kart özü "geçerli değil:" koşulunu kesmez. AI Asset Studio dersi kanıtsız ve bağımsız kalite sonucu olmadan karta geçmez; işaretsiz yazılırsa ayırt edilemez. Gerçek kasada denenmedi.
-- **Birleşti (#257), sınır ve istek güncelliği B6.** Kaldırılan ya da değişen sınır sıkıştırmadan sonra geri gelmez. Belirsiz söz UNKNOWN kalır. Oturum kaydı gerideyse istek güncel diye gösterilmez. Mesaj sayacı kilitli. Canlı sıkıştırma hâlâ denenmedi.
-- **Kuruldu (#255, sürüm numarası artmadı), bağlam kalitesi B0-B4:** sıkıştırmadan sonra oturum yalnız kendi kartını okur, kart yoksa UNKNOWN yazar; uzun nottan doğru bölüm gelir, notun verilmemiş bölümü aynı oturumda gelebilir; gizli bilgi süzgeci bütün çıktılarda aynı.
+
 - **Sürüm 2.24.0:** Obsidian'da elle değişen ya da silinen not da `note-restore` ile geri gelir. İki eşitleme arasındaki ara adımlar görülmez.
 - **Sürüm 2.23.0:** tekrar yakalayıcı; aynı şey en az bir saat sonra başka oturumda ikinci kez anlatılınca ajan kural önerir, kendiliğinden yazmaz. Ollama açık olmalı. 598 gerçek mesajda 6 uyarı, 4'ü yerinde (eşik aynı veride seçildi).
 - **Sürüm 2.22.0:** Codex'te aynı 11 beceri ve kısa komutlar (`$devam` gibi). Geçici projede gerçek Codex ile `$durum`, `$konus`, `$devam` ve kart okuma denendi; `$birlestir` denenmedi. Kartın kendiliğinden gelmesi hâlâ `/hooks` onayını bekler.
@@ -68,11 +67,11 @@ Karşılaştırma tabanı `971eb84`. Kurulu `dc8093b` ayrı gözlemde kalır. Ö
 
 **Performans**
 - [x] 2.31 · Windows, model kapalı, örnek kasa. `tests/measure_hooks.py --detail --warm 112 --cold 23` ile 320 doğrudan, 39 ayrıntılı çift eşit. Süreç P95 (ms) soğuk 1022, sıcak 507, basit 234, arama 433. Ayrıntı her on çiftten birinde. Model açık ölçüm bekliyor.
-- [ ] 2.32 · Açılış, model beklemesi ve eşitleme. On eşzamanlı açılışı, dışarıdan değişen ve gizlenen notu sına. İlk doğru yanıta bekleme taşıma.
-- [ ] 2.33 · Yeni, devam ve sıkıştırma sonrası açılışta aynı kaynak ve kapsamdaki tekrarları azalt. Başlangıç bağlamı hedefi −%35.
-- [ ] 2.34 · Basit mesaj P95 hedefi −%25. Gerçek düzeltme ve tekrar uyarısı kaybolmasın.
-- [ ] 2.35 · Büyük kasada arama ve vektör maliyetini azalt. Aynı vektörle sonuç, sıra, kapsam ve alıntı değişmesin.
-- [ ] 2.36 · Aynı görevlerde toplam ek bağlam −%25, açılış ve mesaj P95 ayrı ayrı −%30. Geri okuma, alt ajan ve tur sonunu say. Kritik kayıp ve yeni yanlış bağlam sıfır olmalı.
+- 2.32 · #268 Windows yol işlemleri hızlandı. Canlı model beklemesi ölçülmedi.
+- 2.33 · #269 Sıkıştırma uyarısı 591 → 534 karakter. Yeni ve devam açılışı değişmedi (hedef −%35).
+- 2.34 · #270 Basit mesaj P95 222 → 172 ms (hedef −%25 kaçtı).
+- 2.35 · #271 50 bin yapay notta vektör adımı 73,7 → 15,6 MiB. Hazır modelde 417 → 441 ms. Büyük kasada uçtan uca ölçüm açık.
+- 2.36 · 971eb84 → 2a08b28, 320 eşit çıktı. Windows sıcak açılış −%14, basit mesaj −%23, aramalı −%12 (P95 hedefi −%30). Görev bağlamı aynı (hedef −%25). Canlı istemciler doğrulanmadı.
 
 **Hafıza ve öğrenme**
 - [ ] 2.37 · Tekrarın nedenini araştır. Notu açma, doğru uygulama ve bilinmeyen sonucu ayır.
