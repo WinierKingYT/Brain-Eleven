@@ -1530,6 +1530,38 @@ def _recency_tiebreak(items: list[tuple[Any, ...]]) -> list[tuple[Any, ...]]:
     return out
 
 
+def _distinct_lessons_first(
+    items: list[tuple[float, sqlite3.Row, str, str]],
+    terms: dict[str, tuple[float, int, bool, bool]],
+    query_size: int,
+    limit: int,
+) -> list[tuple[float, sqlite3.Row, str, str]]:
+    """Keep the best copy first. Only another full match can take a repeated lesson's place."""
+    seen = set()
+    distinct = []
+    copies = []
+    for item in items:
+        _, row, project, body = item
+        if terms[row["rel_path"]][1] != query_size:
+            continue
+        if row["note_type"] == "learning" and body.strip() and not row_is_untrusted(row):
+            fm = row["frontmatter_json"]
+            soz = _row_soz(fm)
+            if soz != SOZ_DECISION:
+                key = (project, row["topic"], _note_scope(fm), soz, " ".join(body.split()))
+                if key in seen:
+                    copies.append(item)
+                    continue
+                seen.add(key)
+        distinct.append(item)
+        if len(distinct) == limit:
+            break
+    if not copies:
+        return items[:limit]
+    ranked = iter(distinct + copies)
+    return [next(ranked) if terms[item[1]["rel_path"]][1] == query_size else item for item in items[:limit]]
+
+
 def _filter_row_eligible(
     row: sqlite3.Row,
     *,
@@ -1937,7 +1969,14 @@ def search_notes(
             scored_with_phrase.sort(key=lambda item: (-item[0], item[1]["rel_path"]))
             if RECENCY_TIEBREAK:
                 scored_with_phrase = _recency_tiebreak(scored_with_phrase)
-            kw_results = scored_with_phrase[:kw_limit]
+            if (
+                project_norm and not all_projects and not only_dropped and not vec_enabled
+                and not clean_trace_id and span is None and not include_archive and not include_daily
+                and not wanted_types and not wanted_tags and limit > 1 and len(scored_with_phrase) > limit
+            ):
+                kw_results = _distinct_lessons_first(scored_with_phrase, term_summary, len(q_tokens), limit)
+            else:
+                kw_results = scored_with_phrase[:kw_limit]
 
         if vec_enabled:
             all_meta_rows = conn.execute(

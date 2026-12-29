@@ -369,6 +369,58 @@ def test_frontmatter_edge_cases_and_paths_hardening(tmp_path):
         update_note_in_index(vault, outside, "../outside.md")
 
 
+def test_project_search_prefers_distinct_experience_over_copies(tmp_path):
+    vault = tmp_path / "kasa"
+    init_vault(vault)
+    query = "sqlite kilit"
+    lesson = "SQLite kilit beklemesi için 5 saniye sınırı uygula."
+    for name, text in (("a", lesson), ("b", lesson), ("c", lesson.replace(" ", "  "))):
+        note_create(
+            vault, f"Projeler/Alpha/{name}.md", f"# SQLite kilit\n\n{text}",
+            frontmatter={"type": "learning", "trace_id": "tr-20261229-00000240", "tags": ["db"]},
+            allow_similar=True,
+        )
+    note_create(
+        vault, "Projeler/Alpha/karar.md", "SQLite kilit süresini kaydet.",
+        frontmatter={"type": "decision", "soz": "eleven-karar"},
+    )
+    note_create(
+        vault, "Projeler/Beta/kanit.md", "SQLite kilit testi 20 kez geçti. [[Projeler/Alpha/karar]]",
+        frontmatter={"type": "learning", "scope": "shared"},
+    )
+    for name, meta in (("yerel", {}), ("gizli", {"scope": "shared", "visibility": "private"})):
+        note_create(vault, f"Projeler/Beta/{name}.md", query, frontmatter={"title": query, **meta})
+
+    def paths(**options):
+        return [Path(hit["rel_path"]).stem for hit in search_notes(vault, query, limit=3, project="Alpha", **options)]
+
+    before = paths(trace_id="tr-20261229-00000240")
+    assert set(before) == {"a", "b", "c"}
+    assert paths(tags=["db"]) == before
+    assert set(paths()) == {before[0], "karar", "kanit"}
+    assert paths(note_types=["learning"]) == before
+    assert paths(note_types=["decision"]) == ["karar"]
+    assert [Path(hit["rel_path"]).stem for hit in search_notes(vault, query, project="Gamma")] == ["kanit"]
+
+
+def test_project_search_keeps_distinct_lesson_conditions(tmp_path):
+    vault = tmp_path / "kasa"
+    init_vault(vault)
+    for name, instruction in (
+        ("a", "5 saniye bekle."),
+        ("b", "5 saniye bekle."),
+        ("c", "6 saniye bekle."),
+        ("d", "5 saniye bekleme."),
+        ("e", "Yalnızca yazarken 5 saniye bekle."),
+    ):
+        note_create(
+            vault, f"Projeler/Alpha/{name}.md", f"# SQLite kilit\n\n{instruction}",
+            frontmatter={"type": "learning"}, allow_similar=True,
+        )
+    hits = search_notes(vault, "sqlite kilit", project="Alpha", limit=4)
+    assert {Path(hit["rel_path"]).stem for hit in hits} >= {"c", "d", "e"}
+
+
 def test_g2_project_scope_isolation_shared_and_all_projects(tmp_path, capsys):
     from brain_eleven.vault import dispatch_hook
 
