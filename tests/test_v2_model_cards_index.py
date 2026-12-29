@@ -92,6 +92,13 @@ def test_missing_index_falls_back_to_walk(tmp_path, monkeypatch):
     vault = tmp_path / "kasa"
     init_vault(vault)
     _write(vault, "Companion/karne-opus.md", {"title": "Model karnesi - Opus", "type": "model_card"}, "Her yamadan sonra test.")
-    monkeypatch.setattr(hooks_mod, "index_db_path", lambda root: tmp_path / "yok" / "index.sqlite")
+    calls = []
+
+    def missing_index(root):
+        calls.append(root)
+        return tmp_path / "yok" / "index.sqlite"
+
+    monkeypatch.setattr(hooks_mod, "index_db_path", missing_index)
     text, _ = hooks_mod._collect_model_cards(vault, None)
+    assert calls == [vault]
     assert "Her yamadan sonra test." in text
