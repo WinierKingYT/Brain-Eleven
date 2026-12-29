@@ -60,6 +60,48 @@ def test_second_telling_in_another_session_is_noticed_once(vault, first, second)
     assert MARK not in _ask(vault, second, "c")  # asked already; a "no" is not asked again
 
 
+def test_repeat_and_prior_suggestion_are_scoped_to_the_project(vault):
+    for name in ("Birinci", "İkinci"):
+        (vault / "Projeler" / name).mkdir()
+    first = {"cwd": str(vault.parent / "Birinci")}
+    second = {"cwd": str(vault.parent / "İkinci")}
+    assert MARK not in _ask(vault, PRAISE, "a", extra=first)
+    assert MARK not in _ask(vault, PRAISE_AGAIN, "b", extra=second)
+    assert MARK in _ask(vault, PRAISE_AGAIN, "c", extra=first)
+    assert MARK in _ask(vault, PRAISE, "d", extra=second)
+    assert MARK not in _ask(vault, PRAISE, "e", extra=first)
+    data = (state_dir_for_vault(vault) / DB_NAME).read_bytes()
+    assert b"Birinci" not in data and "İkinci".encode() not in data
+
+
+def test_legacy_rows_cannot_trigger_or_suppress_project_suggestions(vault, monkeypatch):
+    from brain_eleven.vault import embeddings
+
+    monkeypatch.setattr(embeddings, "last_query_vector", lambda _: ("fake-embed", [1.0]))
+    path = state_dir_for_vault(vault) / DB_NAME
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with closing(sqlite3.connect(path)) as conn, conn:
+        conn.execute("CREATE TABLE said (ts REAL, session TEXT, model TEXT, asked INTEGER, vec BLOB)")
+        conn.execute("INSERT INTO said VALUES (?, 'old', 'fake-embed', 0, X'0000803F')", (CLOCK[0],))
+    assert repeats.repeat_line(vault, STORY, "Birinci", "a", now=CLOCK[0] + 7200) is None
+    with closing(sqlite3.connect(path)) as conn, conn:
+        conn.execute("INSERT INTO said VALUES (?, 'old', 'fake-embed', 1, X'0000803F')", (CLOCK[0] + 8000,))
+        assert conn.execute("SELECT count(*) FROM said WHERE model = 'fake-embed'").fetchone()[0] == 2
+        key = conn.execute("SELECT model FROM said WHERE typeof(model) = 'blob'").fetchone()[0]
+        assert key.startswith(b"v1:") and b"fake-embed" not in key and b"Birinci" not in key
+    assert repeats.repeat_line(vault, STORY_AGAIN, "Birinci", "b", now=CLOCK[0] + 14400)
+
+
+@pytest.mark.parametrize("prompt", ["yalnızca incele", "ayrıntılı anlat", "şimdi uygula"])
+def test_one_off_requests_do_not_become_rules(vault, prompt):
+    rules = vault / "Companion" / "Kurallar.md"
+    before = rules.read_bytes()
+    for session in ("a", "a", "b"):
+        assert MARK not in _ask(vault, prompt, session)
+    assert _rows(vault) == 0
+    assert rules.read_bytes() == before
+
+
 def test_short_talk_measurements_and_vectors_off_stay_silent(vault):
     _ask(vault, NEXT, "a")
     assert MARK not in _ask(vault, NEXT, "b")
