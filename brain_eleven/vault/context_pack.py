@@ -15,9 +15,12 @@ from brain_eleven.runtime.token_estimate import ConservativeTokenEstimator
 from .frontmatter import escape_headings, extract_links, first_meaningful_sentence, note_description, soz_suffix
 from .index import (
     _connect,
+    _SQL_CHUNK,
+    _same_note_version,
     _ensure_schema,
     _norm_rel_fold,
     _resolve_link,
+    _replaced_paths,
     _build_target_lookup,
     _row_in_scope,
     _row_soz,
@@ -35,7 +38,7 @@ from .paths import validate_vault_root
 from .questions import parse_questions_markdown
 from .search_text import normalize_turkish, tokenize
 from .standard_usage import standard_slug_from_rel
-from .standards import essence_from_body
+from .standards import active_standard_body, essence_from_body
 
 DEFAULT_PACK_BUDGET = 2000
 MAX_PACK_BUDGET = 8000
@@ -220,6 +223,7 @@ def build_context_pack(
     db_path = index_db_path(vault_root)
     with closing(_connect(db_path)) as conn:
         _ensure_schema(conn, vault_root)
+        replaced = _replaced_paths(conn)
         all_rows = conn.execute(
             """
             SELECT rel_path, sha256, title, note_type, project, validity, visibility,
@@ -239,6 +243,8 @@ def build_context_pack(
         outgoing_map.setdefault(lrow["src_rel"], []).append(lrow["target_rel"])
 
     def _row_eligible(row: sqlite3.Row) -> bool:
+        if row["rel_path"] in replaced:
+            return False
         if not _row_in_scope(row, project_norm=project_norm, all_projects=all_projects):
             return False
         if wanted_types and str(row["note_type"] or "").strip().lower() not in wanted_types:
@@ -422,6 +428,40 @@ def build_context_pack(
         "open_questions": oq_cands,
     }
 
+    if task_text:
+        # Search can wait for a model while another connection edits even a pinned or linked note.
+        paths = {row["rel_path"] for candidates in candidates_by_section.values() for _, row in candidates}
+        companions = {
+            path: path.removesuffix("Kart.md") + "Denemeler.md"
+            for path in paths if rows_by_rel[path]["note_type"] == "standard"
+        }
+        wanted = sorted(paths | set(companions.values()))
+        current = {}
+        with closing(_connect(db_path)) as conn:
+            conn.execute("BEGIN")
+            replaced = _replaced_paths(conn)
+            for start in range(0, len(wanted), _SQL_CHUNK):
+                batch = wanted[start : start + _SQL_CHUNK]
+                placeholders = ",".join("?" for _ in batch)
+                for row in conn.execute(
+                    "SELECT rel_path, sha256, visibility, project, validity, frontmatter_json "
+                    f"FROM notes WHERE rel_path IN ({placeholders})", batch
+                ):
+                    current[row["rel_path"]] = row
+        changed = {
+            path for path in wanted
+            if (path in rows_by_rel) != (path in current)
+            or (path in current and not _same_note_version(rows_by_rel[path], current[path]))
+        }
+        changed.update(path for path, log in companions.items() if log in changed)
+        changed.update(replaced)
+        if changed.intersection(seed_paths):
+            targets = {target for src in seed_paths if src not in changed for target in outgoing_map.get(src, [])}
+            linked_cands[:] = [(score, row) for score, row in linked_cands
+                               if row["note_type"] == "model_card" or row["rel_path"] in targets]
+        for candidates in candidates_by_section.values():
+            candidates[:] = [(score, row) for score, row in candidates if row["rel_path"] not in changed]
+
     sections_out: list[dict[str, Any]] = []
     for sec_name, share in _SECTION_SHARES:
         base_alloc = int(usable_budget * share) if share > 0 else (usable_budget - used_tokens)
@@ -453,19 +493,28 @@ def build_context_pack(
                         continue
 
             std_slug = standard_slug_from_rel(rel_path) if sec_name == "standards" else None
+            body = row["body"]
+            if row["note_type"] == "standard_log":
+                body = active_standard_body(body, body, log=True)
+            elif row["note_type"] == "standard":
+                log = rows_by_rel.get(rel_path.removesuffix("Kart.md") + "Denemeler.md")
+                trials = log["body"] if log is not None and not row_is_untrusted(log) and _row_in_scope(
+                    log, project_norm=project_norm, all_projects=all_projects
+                ) else ""
+                body = active_standard_body(body, trials)
             if sec_name == "open_questions":
-                raw_excerpt = _format_open_questions_excerpt(row["body"], q_tokens)
+                raw_excerpt = _format_open_questions_excerpt(body, q_tokens)
                 if not raw_excerpt:
-                    raw_excerpt = build_match_excerpt(row["body"], q_tokens, max_chars=2400)
+                    raw_excerpt = build_match_excerpt(body, q_tokens, max_chars=2400)
             elif std_slug:
                 # B3: a standard card contributes its essence (kontrol listesi, öğrenilen farklar, teknikler), not a head clip.
-                raw_excerpt = essence_from_body(row["body"], std_slug, max_chars=2400) or build_match_excerpt(
-                    row["body"], q_tokens, max_chars=2400
+                raw_excerpt = essence_from_body(body, std_slug, max_chars=2400) or build_match_excerpt(
+                    body, q_tokens, max_chars=2400
                 )
             else:
-                raw_excerpt = build_match_excerpt(row["body"], q_tokens, max_chars=2400, part=vector_parts.get(rel_path, ""))
+                raw_excerpt = build_match_excerpt(body, q_tokens, max_chars=2400, part=vector_parts.get(rel_path, ""))
             if not raw_excerpt:
-                safe_lines = _scrub_secret_lines(row["body"])
+                safe_lines = _scrub_secret_lines(body)
                 raw_excerpt = "\n".join(safe_lines[:8])
             if not raw_excerpt:
                 continue
@@ -485,6 +534,11 @@ def build_context_pack(
             item_tokens = 0
             if allowed > header_tok + 6:
                 trimmed = _trim_text_to_tokens(raw_excerpt, allowed - header_tok, est)
+                if trimmed and trimmed != raw_excerpt and row["note_type"] in {"standard", "standard_log"}:
+                    # Never send a partial instruction when the exclusion is on the same line.
+                    prefix = trimmed.removesuffix("…").rstrip()
+                    if not raw_excerpt[len(prefix):].startswith("\n"):
+                        trimmed = prefix.rpartition("\n")[0].rstrip()
                 if trimmed:
                     item_tokens = est.estimate(header_prefix + trimmed).count
             if not trimmed or item_tokens > allowed:
@@ -514,7 +568,7 @@ def build_context_pack(
                 item["origin"] = origin
             if index:
                 desc = note_description(_parse_fm(row)) or first_meaningful_sentence(
-                    "\n".join(_scrub_secret_lines(row["body"]))
+                    "\n".join(_scrub_secret_lines(body))
                 )
                 item["description"] = _safe_meta(desc)
             sec_items.append(item)

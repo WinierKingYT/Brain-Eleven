@@ -590,6 +590,78 @@ def test_vector_only_hit_shows_the_section_its_chunk_came_from(tmp_path, monkeyp
     assert "vector_part" not in search_notes(vault, "zzsoru menteşesi", all_projects=True)[0]
 
 
+@pytest.mark.parametrize("active", [True, False])
+def test_vector_of_active_card_chunk_survives_retirement_elsewhere(tmp_path, monkeypatch, active):
+    from brain_eleven.vault import standard_init
+
+    vault = _setup_vault(tmp_path, monkeypatch)
+    standard_init(vault, "Sis")
+    folder = vault / "Bilgi/Standartlar/sis"
+    card = folder / "Kart.md"
+    body = PUMP if active else PUMP.replace("Pompa", "Kombi")
+    old = "MorKule" if active else "Pompa MorKule"
+    card.write_text(card.read_text(encoding="utf-8") + f"\n{body}\n\n## Öğrenilen Farklar\n\n- 2026-12-01 · Fes · {old}\n", encoding="utf-8")
+    log = folder / "Denemeler.md"
+    log.write_text(log.read_text(encoding="utf-8") + f"\n## Deney\n\nKombi kilerde.\n\n## Eskiyen Farklar\n\n- 2026-12-02 · 2026-12-01 · Fes · {old} · yerine: Yeni\n", encoding="utf-8")
+    set_embed_fn_override(_keyword_vectors)
+    enable_embeddings(vault, model="fake", dims=2)
+    sync_embeddings(vault)
+    hits = search_notes(vault, "zzsoru", all_projects=True)
+    if not active:
+        assert not hits
+        return
+    assert hits and "Pompa sigortası" in hits[0]["vector_part"]
+    assert "MorKule" not in str(hits)
+
+    def fail_recheck(texts, model, dims, timeout):
+        if texts != ["zzsoru"]:
+            assert "MorKule" not in str(texts)
+            raise TimeoutError
+        return _keyword_vectors(texts, model, dims, timeout)
+
+    set_embed_fn_override(fail_recheck)
+    assert not search_notes(vault, "zzsoru", all_projects=True)
+    assert search_notes(vault, "Pompa", all_projects=True)
+
+
+def test_pack_rechecks_all_sources_after_mixed_vector_verification(tmp_path, monkeypatch):
+    from brain_eleven.vault import note_read, standard_init
+
+    vault = _setup_vault(tmp_path, monkeypatch)
+    standard_init(vault, "Sis", project="Fes")
+    card = "Bilgi/Standartlar/sis/Kart.md"
+    log = "Bilgi/Standartlar/sis/Denemeler.md"
+    pin = "Projeler/Fes/Sabit.md"
+    linked = "Projeler/Fes/Bagli.md"
+    note_create(vault, pin, "# Sabit\n\nSabitGizli [[Bagli]]", frontmatter={"pin": True, "project": "Fes"})
+    note_create(vault, linked, "# Bağlı\n\nBagliGizli", frontmatter={"project": "Fes"})
+    note_edit(vault, card, expected_hash=note_read(vault, card)["sha256"],
+              append=f"\n{PUMP}\n\n## Öğrenilen Farklar\n\n- 2026-12-01 · Fes · MorKule\n")
+    note_edit(vault, log, expected_hash=note_read(vault, log)["sha256"],
+              frontmatter_updates={"pin": True},
+              append="\n## Deney\n\nLogGizli [[Sabit]]\n\n## Eskiyen Farklar\n\n- 2026-12-02 · 2026-12-01 · Fes · MorKule · yerine: Yeni\n")
+    set_embed_fn_override(_keyword_vectors)
+    enable_embeddings(vault, model="fake", dims=2)
+    sync_embeddings(vault)
+    baseline = str(build_context_pack(vault, "zzsoru", project="Fes", budget=4000))
+    assert all(path in baseline for path in (card, pin, linked, log))
+    changed = []
+
+    def hide_during_recheck(texts, model, dims, timeout):
+        if texts != ["zzsoru"] and not changed:
+            for path in (card, pin, linked, log):
+                note_edit(vault, path, expected_hash=note_read(vault, path)["sha256"],
+                          frontmatter_updates={"visibility": "private"})
+                changed.append(path)
+        return _keyword_vectors(texts, model, dims, timeout)
+
+    set_embed_fn_override(hide_during_recheck)
+    pack = build_context_pack(vault, "zzsoru", project="Fes", budget=4000, index=True)
+    assert len(changed) == 4
+    assert all(path not in str(pack) for path in changed)
+    assert "Gizli" not in str(pack) and "Pompa" not in str(pack)
+
+
 def test_vector_of_an_older_text_is_no_hit_but_words_still_find_the_note(tmp_path, monkeypatch):
     vault, path = _pump_vault(tmp_path, monkeypatch, PUMP)
     assert search_notes(vault, "zzsoru", all_projects=True)

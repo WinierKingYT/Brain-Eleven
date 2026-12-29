@@ -1134,6 +1134,11 @@ def _make_snippet(body: str, q_tokens: list[str], max_chars: int = 240) -> str:
             best_hits = hits
             best_line = ln
     if len(best_line) > max_chars:
+        from .standards import _EXCLUSION_RE, _clip_item
+
+        if _EXCLUSION_RE.search(best_line):
+            clipped = _clip_item(best_line, max_chars)
+            return clipped if len(clipped) <= max_chars else ""
         return best_line[: max_chars - 1].rstrip() + "…"
     return best_line
 
@@ -1690,6 +1695,7 @@ def search_notes(
         load_embed_config,
         load_model_in_background,
         rrf_fuse,
+        verify_active_chunks,
         vector_search_allowed,
     )
 
@@ -1751,6 +1757,7 @@ def search_notes(
     allowed_meta: dict[str, tuple[sqlite3.Row, str]] = {}
     body_map: dict[str, tuple[str, str, str]] = {}
     vector_hits: dict[str, float] = {}
+    active_parts: dict[str, str] = {}
 
     conn = _connect(db_path)
     try:
@@ -1906,6 +1913,7 @@ def search_notes(
             eff_min_sim = vector_min_sim if vector_min_sim is not None else CONTEXT_VECTOR_MIN_SIM
             best_chunks: dict[str, tuple[int, int]] = {}
             expected = {rp: row for rp, (row, _) in allowed_meta.items()}
+            deadline = time.monotonic() + eff_timeout
             vec_ranked, vec_meta = vector_search_allowed(
                 conn,
                 list(allowed_meta.keys()),
@@ -1951,6 +1959,57 @@ def search_notes(
                     fused_items.append((adj_score, kw_sc, row, note_project, body_map[rp][0]))
                 fused_items.sort(key=lambda item: (-item[0], -item[1], item[2]["rel_path"]))
                 kw_results = [(sc, row, np_, bd) for sc, _, row, np_, bd in fused_items[:limit]]
+        if not only_dropped and wanted_types != {"standard_log"}:
+            from .standards import active_logs, active_standard_body
+
+            cards = [row["rel_path"] for _, row, _, _ in kw_results if row["note_type"] == "standard"]
+            logs = active_logs(conn, cards, project_norm, all_projects)
+            visible = []
+            mixed = {}
+            lexical = set()
+            for score, row, project_name, body in kw_results:
+                path = row["rel_path"]
+                if row["note_type"] == "standard_log":
+                    body = active_standard_body(body, body, log=True)
+                elif row["note_type"] == "standard":
+                    body = active_standard_body(body, logs.get(path, ""))
+                if body != body_map[path][0]:
+                    # A retired line can still match the raw index or a cached vector chunk.
+                    words = set(tokenize(body + " " + body_map[path][1]))
+                    if any(token_matches(q, w) for q in snippet_tokens for w in words):
+                        lexical.add(path)
+                    similarity = vector_hits.pop(path, None)
+                    if path in vec_only:
+                        part = chunk_section(row["title"], body_map[path][0], *vec_only.pop(path))
+                        active = set(_scrub_secret_lines(body))
+                        evidence = [line for line in part.splitlines() if line != "…"]
+                        # A mixed chunk cannot prove which line generated its similarity.
+                        kept = [line for line in evidence if line in active]
+                        if any(not line.startswith("#") for line in kept):
+                            if kept == evidence:
+                                active_parts[path] = part
+                                vector_hits[path] = similarity
+                            elif not row_is_untrusted(row):
+                                mixed[path] = "\n".join(kept)
+                            else:
+                                continue
+                            visible.append((score, row, project_name, body))
+                            continue
+                    if snippet_tokens and path not in lexical:
+                        continue
+                visible.append((score, row, project_name, body))
+            if mixed:
+                verified = verify_active_chunks(query, mixed, embed_cfg, deadline - time.monotonic(), eff_min_sim)
+                current = current_paths([item[1]["rel_path"] for item in visible], expected, bodies=False)
+                latest_logs = active_logs(conn, cards, project_norm, all_projects)
+                visible = [
+                    item for item in visible if item[1]["rel_path"] in current
+                    and latest_logs.get(item[1]["rel_path"]) == logs.get(item[1]["rel_path"])
+                    and (item[1]["rel_path"] not in mixed or item[1]["rel_path"] in verified or item[1]["rel_path"] in lexical)
+                ]
+                active_parts.update({path: mixed[path] for path in verified})
+                vector_hits.update(verified)
+            kw_results = visible
     finally:
         conn.close()
 
@@ -1961,7 +2020,9 @@ def search_notes(
     for score, row, note_project, body_text in kw_results[:limit]:
         untrusted = row_is_untrusted(row)
         soz = "" if untrusted else _row_soz(row["frontmatter_json"])
-        part = chunk_section(row["title"], body_text, *vec_only[row["rel_path"]]) if row["rel_path"] in vec_only else ""
+        part = active_parts.get(row["rel_path"], "")
+        if row["rel_path"] in vec_only:
+            part = chunk_section(row["title"], body_text, *vec_only[row["rel_path"]])
         results.append(
             {
                 "rel_path": row["rel_path"],
@@ -2039,6 +2100,7 @@ def chunk_section(title: str, body: str, chunk: int, count: int) -> str:
     "" when the place is not certain: another number of chunks than *count* vectors, or text found nowhere or twice.
     """
     from .embeddings import chunk_note_for_embedding
+    from .standards import _EXCLUSION_RE
 
     chunks = chunk_note_for_embedding(title, body)
     if len(chunks) != count or not 0 <= chunk < count:
@@ -2060,6 +2122,8 @@ def chunk_section(title: str, body: str, chunk: int, count: int) -> str:
     if len(spots) != 1:
         return ""
     first, last = filled[spots[0]], filled[spots[0] + len(want) - 1]
+    if any(_EXCLUSION_RE.search(lines[n]) and lines[n] != cut for n, cut in zip(filled[spots[0]:], want)):
+        return ""
     # A removed line stays visible as a gap, so its neighbours do not read as one text.
     part = [
         "…" if line is None else line.strip()
@@ -2086,7 +2150,11 @@ def build_match_excerpt(
     *part* is the section a vector found in a note the words did not find; a note too long to give whole is cut to it.
     *seen* pieces were given before: they are left out, and the excerpt is "" when the best piece is one of them.
     """
+    from .standards import _EXCLUSION_RE
+
     marked = _scrub_secret_lines(body, mark_gaps=True)
+    # A rule and its exclusion are one unit, even when the query matches only its first words.
+    marked = ["" if len(line) > max_chars and _EXCLUSION_RE.search(line) else line for line in marked]
     lines = [line for line in marked if line]
     if not lines or max_chars <= 0:
         return ""
@@ -2124,6 +2192,8 @@ def build_match_excerpt(
         if len(excerpt) <= max_chars:
             return excerpt
         cut = excerpt[: max_chars - 2].rsplit("\n", 1)[0].rstrip()
+        if _EXCLUSION_RE.search(excerpt):
+            return cut + "\n…" if cut else ""
         return (cut + "\n…") if len(cut) >= 80 else (excerpt[: max_chars - 1].rstrip() + "…")
 
     def _render(chosen: set[int]) -> str:
@@ -2137,6 +2207,8 @@ def build_match_excerpt(
 
     top = ranked[0]
     if len(_render({top})) > max_chars:
+        if _EXCLUSION_RE.search(pieces[top][1]):
+            return pieces[top][1] if len(pieces[top][1]) <= max_chars else ""
         # Too long on its own: cut around its best word.
         text = pieces[top][1]
         at = max(
@@ -2384,6 +2456,8 @@ def build_query_context(
                 return False
             prefix_cut = block[: remaining - 2].rsplit("\n", 1)[0].rstrip()
             if len(prefix_cut) <= len(header):
+                if hit_meta.get("note_type") in {"standard", "standard_log"}:
+                    return False
                 block = block[: remaining - 1].rstrip() + "…"
             else:
                 block = prefix_cut + "\n…"
@@ -2424,12 +2498,15 @@ def build_query_context(
             break
 
     if with_links and primary_selected and used_chars < max_chars:
+        from .standards import active_logs, active_standard_body
+
         vault_root = validate_vault_root(vault)
         db_path = index_db_path(vault_root)
         project_norm = normalize_turkish(project) if project else ""
         seen_paths = {h["rel_path"] for h in selected}
         total_linked = 0
         with closing(_connect(db_path)) as conn:
+            replaced = _replaced_paths(conn)
             for src_hit in primary_selected:
                 if total_linked >= 6 or used_chars >= max_chars:
                     break
@@ -2446,15 +2523,22 @@ def build_query_context(
                     """,
                     (src_rel,),
                 ).fetchall()
+                cards = [row["rel_path"] for row in target_rows if row["note_type"] == "standard"]
+                logs = active_logs(conn, cards, project_norm, all_projects)
                 per_hit = 0
                 for row in target_rows:
                     if per_hit >= 3 or total_linked >= 6 or used_chars >= max_chars:
                         break
                     t_rel = row["rel_path"]
-                    if t_rel in seen_paths or not t_rel.lower().endswith(".md"):
+                    if t_rel in seen_paths or t_rel in replaced or not t_rel.lower().endswith(".md"):
                         continue
                     if not _row_in_scope(row, project_norm=project_norm, all_projects=all_projects):
                         continue
+                    body = row["body"]
+                    if row["note_type"] == "standard_log":
+                        body = active_standard_body(body, body, log=True)
+                    elif row["note_type"] == "standard":
+                        body = active_standard_body(body, logs.get(t_rel, ""))
                     seen_paths.add(t_rel)
                     per_hit += 1
                     total_linked += 1
@@ -2468,7 +2552,7 @@ def build_query_context(
                         "rel_path": t_rel,
                         "title": t_title,
                         "score": 0.0,
-                        "snippet": _make_snippet(row["body"], q_tokens),
+                        "snippet": _make_snippet(body, q_tokens),
                         "project": _safe_meta((row["project"] or "").strip()),
                         "note_type": row["note_type"],
                         "topic": _safe_meta(row["topic"]),
@@ -2479,7 +2563,7 @@ def build_query_context(
                         **({"soz": t_soz} if t_soz else {}),
                         **({"trust": UNTRUSTED_LABEL} if row_is_untrusted(row) else {}),
                     }
-                    if not _append_block(header, row["body"], hit_meta, max_excerpt=500):
+                    if not _append_block(header, body, hit_meta, max_excerpt=500):
                         break
 
     text = "\n".join(lines)

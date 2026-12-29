@@ -11,7 +11,7 @@ import time
 import pytest
 
 from brain_eleven.__main__ import main
-from brain_eleven.vault import init_vault
+from brain_eleven.vault import build_context_pack, init_vault, note_edit, note_read, search_notes
 from brain_eleven.vault.standards import (
     essence_from_body,
     standard_add_candidate,
@@ -194,11 +194,91 @@ def test_supersede_by_id_can_be_retried_after_a_crash(kasa, monkeypatch, written
     monkeypatch.setattr(standards, "note_edit", edit)
     with pytest.raises(RuntimeError):
         standard_record(kasa, SLUG, outcome="ok", diff_note="Yeni", supersedes=A, expected_hash=digest)
+    _assert_retired_is_history(kasa)
     monkeypatch.setattr(standards, "note_edit", real)
     standard_record(kasa, SLUG, outcome="ok", diff_note="Yeni", supersedes=A, expected_hash=digest)
     card = _text(kasa, "Kart.md")
     assert A not in card and B in card and card.count("· Yeni") == 1
     assert _text(kasa, "Denemeler.md").count("yerine: Yeni") == 1
+
+
+def _assert_retired_is_history(vault):
+    assert A not in standard_essence(vault, SLUG)["text"]
+    assert B in standard_essence(vault, SLUG)["text"]
+    assert A not in str(search_notes(vault, "yumuşat"))
+    assert A not in str(build_context_pack(vault, "yumuşat", budget=1500))
+    assert A in str(search_notes(vault, "yumuşat", note_types=["standard_log"]))
+
+
+def test_withdrawal_hides_only_the_named_version_even_when_card_is_unchanged(kasa):
+    from brain_eleven.vault.hooks import _standard_essence_block
+
+    for lesson, text in ((A, "Kenarı yumuşat"), (B, "İzi incelt")):
+        _add(kasa, lesson, text)
+        standard_promote(kasa, SLUG, lesson, expected_hash=_hash(_line(kasa, "Denemeler.md", lesson)))
+    assert A in str(build_context_pack(kasa, "yumuşat", budget=1500))
+    log = note_read(kasa, f"Bilgi/Standartlar/{SLUG}/Denemeler.md")
+    note_edit(kasa, f"Bilgi/Standartlar/{SLUG}/Denemeler.md", expected_hash=log["sha256"],
+              body=log["body"] + f"\n- GERİ ÇEKİLDİ [{A}] Kenarı yumuşat\n")
+    _assert_retired_is_history(kasa)
+    assert not search_notes(kasa, "yumuşat")
+    assert A not in _standard_essence_block(kasa, {"slug": SLUG}, 2000)[0]
+    assert A in _text(kasa, "Kart.md")
+
+
+def test_active_log_retains_new_experiment_and_history_retains_old_lesson(kasa):
+    _add(kasa, A)
+    standard_promote(kasa, SLUG, A, expected_hash=_hash(_line(kasa, "Denemeler.md", A)))
+    standard_record(kasa, SLUG, outcome="mor zirkon", diff_note="Yeni", supersedes=A,
+                    expected_hash=_hash(_line(kasa, "Kart.md", A)))
+    assert not search_notes(kasa, "yumuşat")
+    assert A in str(search_notes(kasa, "yumuşat", note_types=["standard_log"]))
+    assert "mor zirkon" in str(search_notes(kasa, "zirkon"))
+    assert A not in str(build_context_pack(kasa, "zirkon", budget=1500, note_types=["standard_log"]))
+
+
+def test_candidate_without_independent_proof_cannot_leak_via_log(kasa):
+    standard_add_candidate(kasa, SLUG, f"[{A}] Çakıl ekle; geçerli değil: cam. {PROOF} {EVIDENCE}".replace(
+        "bağımsız, kapı", "bağımsız, ev"), source="ai-asset-studio")
+    assert not search_notes(kasa, "çakıl")
+    assert A not in str(build_context_pack(kasa, "çakıl", budget=1500))
+    assert A in str(search_notes(kasa, "çakıl", note_types=["standard_log"]))
+
+
+def test_pack_budget_never_sends_the_rule_without_its_exclusion(kasa):
+    _add(kasa, A, "Çakıl ekle " + "uzun " * 35)
+    standard_promote(kasa, SLUG, A, expected_hash=_hash(_line(kasa, "Denemeler.md", A)))
+    pack = str(build_context_pack(kasa, "çakıl", budget=300))
+    assert "Çakıl ekle" not in pack or "geçerli değil: cam." in pack
+
+
+def test_retired_number_is_also_removed_from_experiment_summary(kasa):
+    from brain_eleven.vault.index import build_query_context
+
+    old = "Zambak ışıltısı MorKule"
+    standard_record(kasa, SLUG, outcome="denendi", diff_note=old, source="Fes")
+    standard_record(kasa, SLUG, outcome="denendi", diff_note="Zambak saati Akşam", source="Fes", supersedes=1)
+    assert not search_notes(kasa, "MorKule")
+    assert old not in str(build_query_context(kasa, "Zambak"))
+    assert old not in str(build_context_pack(kasa, "Zambak", budget=4000))
+    assert old in str(search_notes(kasa, "MorKule", note_types=["standard_log"]))
+
+
+@pytest.mark.parametrize("marker", ["geçerli değil:", "GEÇERLİ DEĞİL:"])
+def test_long_exclusion_survives_query_and_log_pack(kasa, marker):
+    from brain_eleven.vault import note_create
+    from brain_eleven.vault.hooks import prompt_candidates
+    from brain_eleven.vault.index import build_query_context
+
+    rule = "Zirveye çık. " + "Çimen " * 480 + marker + " cam."
+    standard_record(kasa, SLUG, outcome=rule, diff_note=rule, source="Fes")
+    query = build_query_context(kasa, "Zirveye", project="Fes", max_chars=1200)
+    pack = build_context_pack(kasa, "Zirveye", budget=4000, note_types=["standard_log"])
+    note_create(kasa, "Bilgi/Kavramlar/Bag.md", "# Bağ\n\nKobalt [[Bilgi/Standartlar/sis-karti/Denemeler]]")
+    linked = build_query_context(kasa, "Kobalt", with_links=True)
+    hook = list(prompt_candidates(kasa, "Zirveye çık", ["zirveye", "cik"], "Fes", {}))
+    for result in (query["text"], pack["markdown"], linked["text"], str([x.get("block") for x in hook])):
+        assert "Zirveye" not in result or marker + " cam." in result
 
 
 def test_supersede_by_id_stops_when_the_line_changes_midway(kasa, monkeypatch):
