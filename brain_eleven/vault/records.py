@@ -29,6 +29,7 @@ from .search_text import normalize_turkish
 from .writer import (
     NoteConflictError,
     NoteExistsError,
+    _decision_warning,
     _lock_by_digest,
     _lock_digest,
     note_create,
@@ -358,6 +359,21 @@ def _clean_domain(domain: str, vault_root: Path | None = None) -> str:
     return name
 
 
+def _has_learning(current: dict[str, Any], source: str, payload: str, soz: str, project: str) -> bool:
+    """Only the first entry has structured provenance. Appended Markdown may quote a whole entry."""
+    fm = current["frontmatter"]
+    expected = f"# {fm.get('title')}\n\n{payload}".replace("\r\n", "\n").replace("\r", "\n")
+    return (
+        bool(source.strip())
+        and "\n" not in source and "\r" not in source
+        and fm.get("type") == "learning"
+        and fm.get("source") == source
+        and fm.get("project", "") == project
+        and fm.get("soz", "") == soz
+        and current["body"] == expected
+    )
+
+
 def write_learning(
     vault: str | Path,
     title: str,
@@ -467,12 +483,13 @@ def write_learning(
                 copies = 0
                 allow_similar = True
                 continue
-            section = f"## Öğrenim ({now_iso[:10]})\n\n{clean_content}\n"
+            payload = f"{clean_content}\n"
             if source:
-                section += f"\n- Kaynak: {source}\n"
+                payload += f"\n- Kaynak: {source}\n"
             soz_line = soz_section_line(note_soz(current["frontmatter"]), clean_soz)
             if soz_line:
-                section += f"\n{soz_line}\n"
+                payload += f"\n{soz_line}\n"
+            section = f"## Öğrenim ({now_iso[:10]})\n\n{payload}"
             updates: dict[str, Any] = {"updated_at": now_iso}
             if not cur_scope:
                 updates["scope"] = target_scope
@@ -502,13 +519,19 @@ def write_learning(
                 else:
                     existing_list = []
                 updates["tags"] = list(dict.fromkeys([*existing_list, *clean_tags]))
-            res = note_edit(
-                vault_root,
-                rel_path,
-                expected_hash=current["sha256"],
-                append=section,
-                frontmatter_updates=updates,
-            )
+            repeat = _has_learning(current, source, payload, clean_soz, (project or "").strip())
+            if repeat:
+                section = None
+            if repeat and all(current["frontmatter"].get(key) == value for key, value in updates.items() if key != "updated_at"):
+                res = {**current, **_decision_warning(vault_root, rel_path, current["frontmatter"])}
+            else:
+                res = note_edit(
+                    vault_root,
+                    rel_path,
+                    expected_hash=current["sha256"],
+                    append=section,
+                    frontmatter_updates=updates,
+                )
             daily_status = (
                 log_daily_activity(
                     vault_root,
@@ -519,7 +542,7 @@ def write_learning(
                     trace_id=clean_trace_id,
                     now=now_local,
                 )
-                if log_daily
+                if log_daily and not repeat
                 else "ok"
             )
             out_upd: dict[str, Any] = {"status": "UPDATED", "path": res["path"], "sha256": res["sha256"]}

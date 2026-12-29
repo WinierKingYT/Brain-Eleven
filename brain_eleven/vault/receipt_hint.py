@@ -98,6 +98,10 @@ def build_hint(summary: str, *, project: str, receipt_path: str, vault: str = ""
     parts.append(f'--source "{_clean(receipt_path, "/")}"')
     parts.append("--soz ajan")
     return {
-        "ask": "Bu kayıtta kalıcı bir karar ya da ders var mı? Varsa ve kasada notu yoksa başlığı ve dersi yazıp komutu çalıştır.",
+        "ask": (
+            "Bu kayıtta kalıcı bir karar ya da ders var mı? Varsa ve kasada notu yoksa başlığı ve dersi yazıp komutu çalıştır. "
+            "Koşul, işlem, gözlenen sonuç ve varsa istisna ile ajanın çıkarımını ayrı yaz. "
+            "Geri alınan yöntemi başarı olarak kaydetme."
+        ),
         "command": " ".join(parts),
     }

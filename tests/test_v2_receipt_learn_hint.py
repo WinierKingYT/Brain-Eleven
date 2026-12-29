@@ -9,6 +9,14 @@ from brain_eleven.vault import write_learning, write_receipt
 LASTING = "Karar: Redux yerine Zustand kullanılacak"
 
 
+def test_hint_distinguishes_rollback_and_inference(vault):
+    result = write_receipt(vault, "Karar: önbellek açıldı. Hata çıkınca geri alındı.", project="Oyun")
+    hint = result["learn_hint"]
+    for term in ("koşul", "işlem", "sonuç", "istisna", "ajan", "geri alınan", "başarı"):
+        assert term in hint["ask"].lower()
+    assert hint["command"].endswith("--soz ajan")
+
+
 @pytest.fixture
 def vault(tmp_path, monkeypatch):
     monkeypatch.setenv("BRAIN_ELEVEN_STATE_DIR", str(tmp_path / "state"))

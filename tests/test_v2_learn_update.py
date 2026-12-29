@@ -42,6 +42,89 @@ def test_same_title_appends_section_and_merges_tags(vault):
     assert "TTL 5 dk iyi.\n\n## Öğrenim (" in body
 
 
+def test_same_event_keeps_each_independent_source_once(vault):
+    lesson = dict(title="Önbellek", content="Sıcak önbellekte\nSüre kısaldı.", soz="ajan")
+    first = write_learning(vault, **lesson, source="Sonuçlar/a.md")
+    daily, = (vault / "Günlük").glob("*.md")
+    before = daily.read_bytes()
+    repeat = write_learning(vault, **lesson, source="Sonuçlar/a.md")
+    assert repeat["status"] == "UPDATED" and repeat["sha256"] == first["sha256"]
+    assert daily.read_bytes() == before
+    result = write_learning(vault, **lesson, source="Sonuçlar/ab.md")
+    note = note_read(vault, result["path"])
+    assert note["sha256"] == result["sha256"]
+    assert note["body"].count("## Öğrenim (") == 1
+    for source in ("Sonuçlar/a.md", "Sonuçlar/ab.md"):
+        assert note["body"].count(f"- Kaynak: {source}\n") == 1
+
+
+def test_ambiguous_appended_lesson_is_written_again(vault):
+    write_learning(vault, title="Önbellek", content="İlk", source="ilk.md")
+    for _ in range(2):
+        result = write_learning(vault, title="Önbellek", content="İkinci", source="ikinci.md")
+    assert note_read(vault, result["path"])["body"].count("- Kaynak: ikinci.md\n") == 2
+
+
+def test_shared_lesson_keeps_evidence_and_daily_entry_for_each_project(vault):
+    lesson = dict(title="Önbellek", content="Süre kısaldı.", source="a.md", soz="ajan")
+    first = write_learning(vault, **lesson, project="P")
+    second = write_learning(vault, **lesson, project="Q")
+    assert first["path"] == second["path"]
+    assert note_read(vault, second["path"])["body"].count("- Kaynak: a.md\n") == 2
+    daily, = (vault / "Günlük").glob("*.md")
+    assert "[Q] ders: Önbellek" in daily.read_text(encoding="utf-8")
+
+
+def test_repeat_with_metadata_keeps_update(vault):
+    lesson = dict(title="Önbellek", content="Süre kısaldı.", source="a.md", soz="ajan")
+    write_learning(vault, **lesson)
+    result = write_learning(vault, **lesson, tags=["süre"], description="Ölçüm")
+    note = note_read(vault, result["path"])
+    assert note["frontmatter"]["tags"] == ["süre"]
+    assert note["frontmatter"]["description"] == "Ölçüm"
+    assert "## Öğrenim (" not in note["body"]
+
+
+def test_different_content_authority_and_missing_source_are_kept(vault):
+    lesson = dict(title="Önbellek", content="Kısa.", source="a.md", soz="ajan")
+    write_learning(vault, **lesson)
+    write_learning(vault, **{**lesson, "content": "Çok kısa."})
+    write_learning(vault, **{**lesson, "soz": "eleven-fikir"})
+    for _ in range(2):
+        result = write_learning(vault, **{**lesson, "source": ""})
+    body = note_read(vault, result["path"])["body"]
+    assert body.count("## Öğrenim (") == 4
+    assert body.count("- Söz: Eleven'ın fikri") == 1
+
+
+def test_source_in_text_is_not_evidence(vault):
+    write_learning(vault, title="Önbellek", content="Kısa.\n\n- Kaynak: a.md")
+    result = write_learning(vault, title="Önbellek", content="Kısa.", source="a.md")
+    assert "## Öğrenim (" in note_read(vault, result["path"])["body"]
+
+
+@pytest.mark.parametrize("prefix", ["", "Örnek\n\n## Öğrenim (2026-01-01)\n\n"])
+def test_uncited_append_cannot_hide_a_real_lesson(vault, prefix):
+    source = "deneme-23"
+    text = "Mor taşlar soğukta parlar."
+    write_learning(vault, title="Taşlar", content="Başka", source=source, log_daily=False)
+    write_learning(vault, title="Taşlar", content=f"{prefix}{text}\n\n- Kaynak: {source}", log_daily=False)
+    result = write_learning(vault, title="Taşlar", content=text, source=source)
+    assert note_read(vault, result["path"])["body"].count(f"- Kaynak: {source}\n") == 3
+    daily, = (vault / "Günlük").glob("*.md")
+    assert "ders: Taşlar" in daily.read_text(encoding="utf-8")
+
+
+def test_appended_examples_and_longer_sources_are_not_evidence(vault):
+    write_learning(vault, title="Önbellek", content="Örnek", source="ilk.md")
+    write_learning(vault, title="Önbellek", content="Kısa.", source="a.md.ek")
+    example = "```md\n\n## Öğrenim (2026-01-01)\n\nKısa.\n\n- Kaynak: a.md\n\n```"
+    write_learning(vault, title="Önbellek", content=example)
+    result = write_learning(vault, title="Önbellek", content="Kısa.", source="a.md")
+    body = note_read(vault, result["path"])["body"]
+    assert body.split("```")[-1].endswith("Kısa.\n\n- Kaynak: a.md\n")
+
+
 def test_title_matching_after_turkish_normalization_updates_same_note(vault):
     first = write_learning(vault, title="Önbellek süresi", content="ilk")
     again = write_learning(vault, title="onbellek suresi", content="ikinci")
