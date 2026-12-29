@@ -17,6 +17,10 @@ Paket kayıtlarına (PyPI vb.) yayın yapılmaz.
 
 ## [Yayınlanmadı]
 
+- Farklı oturumlarda aynı kuralın eşleşmesi raporda sayılır. Doğru uygulama henüz ölçülmez (#273).
+- Tek dersli notta kaynak, proje, söz sahibi ve içerik aynıysa ikinci bölüm eklenmez (#274).
+- Yeni dersin yerini aldığı eski not, sabitlenmiş olsa veya bağlantı alsa da pakete girmez. Emekli dersler ve model beklerken gizlenen kartlar elenir. Geçmiş okunabilir.
+
 - Windows'ta açılış yolu kısaldı ve basit mesajlarda arama modüllerinin yüklenmesi ertelendi. Sıkıştırma sonrası uyarı kısaldı (#268–270).
 - Vektör araması, model yanıtından sonra verileri sırayla okuyor. Bu sırada değişen notlar ve bozuk vektörler eleniyor (#271).
 - `tests/measure_task.py` örnek kasada açılış, mesaj, alt ajan, MCP geri okuması ve tur sonunu iki sürüm arasında karşılaştırıyor. Antigravity'de sonuca yalnız desteklenen üç adım giriyor.

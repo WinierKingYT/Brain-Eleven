@@ -10,7 +10,8 @@ import pytest
 
 from brain_eleven.__main__ import main
 from brain_eleven.runtime.retrieval_eval import check_retrieval_gate
-from brain_eleven.vault import build_context_pack, init_vault, note_create, standard_init
+from brain_eleven.vault import build_context_pack, init_vault, note_create, note_read, search_notes, standard_init
+from brain_eleven.vault.index import build_query_context
 
 
 @pytest.fixture(autouse=True)
@@ -18,6 +19,26 @@ def isolated_state(tmp_path, monkeypatch):
     monkeypatch.setenv("BRAIN_ELEVEN_STATE_DIR", str(tmp_path / "b11_state"))
     monkeypatch.delenv("BRAIN_ELEVEN_DEFAULT_VAULT", raising=False)
     monkeypatch.delenv("ORCHESTRA_TRACE_ID", raising=False)
+
+
+@pytest.mark.parametrize("pin", [True, False])
+def test_replaced_lesson_stays_in_history_but_not_in_pack(tmp_path, pin):
+    vault = tmp_path / "kasa"
+    init_vault(vault)
+    old = "Projeler/Alpha/Eski.md"
+    new = "Projeler/Alpha/Yeni.md"
+    fields = {"project": "Alpha", "type": "learning"}
+    note_create(vault, old, "# Eski\n\nKobalt kullan.", frontmatter={**fields, "pin": pin})
+    note_create(vault, new, "# Yeni\n\nSafir kullan. [[Eski]]",
+                frontmatter={**fields, "yerine": ["[[Eski]]"]})
+    assert not search_notes(vault, "kobalt", project="Alpha")
+    assert "Kobalt" in note_read(vault, old)["body"]
+    assert "Kobalt" not in str(build_query_context(vault, "safir", project="Alpha", with_links=True))
+    for task in ("safir", ""):
+        pack = build_context_pack(vault, task, project="Alpha", budget=1000)
+        paths = [item["rel_path"] for section in pack["sections"] for item in section["items"]]
+        assert new in paths
+        assert old not in paths
 
 
 def test_g20_section_order_budget_dedup_sentence_cut_determinism_and_scope(tmp_path, capsys):

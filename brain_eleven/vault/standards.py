@@ -2,17 +2,19 @@
 
 from __future__ import annotations
 
+from contextlib import closing
 from datetime import datetime
 import functools
 import hashlib
 from pathlib import Path
 import re
+import sqlite3
 from typing import Any
 
 from brain_eleven.runtime.capture_safety import scrub_text
 
 from .frontmatter import UNTRUSTED_LABEL, is_private, is_untrusted, label_untrusted, note_description, parse_note, validate_description, validate_soz
-from .index import sync_vault
+from .index import _SQL_CHUNK, _connect, _row_in_scope, index_db_path, row_is_untrusted, sync_vault
 from .paths import is_safe_vault_file, validate_vault_root
 from .search_text import normalize_turkish
 from .writer import (
@@ -412,6 +414,45 @@ def _lesson_id(item: str) -> str:
     return m.group(1) if m else ""
 
 
+def _withdrawn_ids(body: str) -> set[str]:
+    return {m.group(1) for ln in body.splitlines() if (m := _WITHDRAWN_RE.match(_LEARNED_PREFIX_RE.sub(r"\1", ln)))}
+
+
+def active_standard_body(body: str, trials: str, *, log: bool = False) -> str:
+    """Project a card or its log for active use. Keep the original text for history and retries."""
+    withdrawn = _withdrawn_ids(trials)
+    lines = body.splitlines(keepends=True)
+    retired = _section_bounds(lines, RETIRED_SECTION) if log else None
+    old = set()
+    for line in _section_lines(trials, RETIRED_SECTION):
+        if line.startswith("- ") and " · yerine: " in line:
+            old.add("- " + line.split(" · ", 1)[1].split(" · yerine: ", 1)[0])
+    inactive = withdrawn | {lesson for line in old if (lesson := _lesson_id(line))}
+    if log:
+        old.update(
+            f"- **Öğrenilen Fark:** {line.split(' · ', 2)[2]}"
+            for line in tuple(old) if line.count(" · ") >= 2
+        )
+    if log and retired:
+        del lines[slice(*retired)]
+    if log and (candidates := _section_bounds(lines, CANDIDATE_SECTION)):
+        del lines[slice(*candidates)]
+    visible = []
+    skip = False
+    for line in lines:
+        if line.strip() and not line.startswith((" ", "\t")):
+            item = line.rstrip()
+            lesson = _lesson_id(item)
+            skip = item in old or lesson in inactive or bool(
+                _WITHDRAWN_RE.match(_LEARNED_PREFIX_RE.sub(r"\1", item))
+            )
+            if lesson and not log and not skip:
+                skip = "Kalite: kanıtlanmadı" in item or not _aas_proof_ok(item)
+        if not skip:
+            visible.append(line)
+    return "".join(visible)
+
+
 def _has_difference(lines: list[str], diff: str) -> bool:
     return any(ln.split(" · ", 2)[2:] == [diff] for ln in lines)
 
@@ -556,7 +597,7 @@ def standard_promote(vault: str | Path, slug: str, ref: int | str, *, expected_h
     note_read(vault_root, card_rel)
     trials_body = note_read(vault_root, trials_rel)["body"]
     item = _find_item(trials_body, CANDIDATE_SECTION, ref, expected_hash)
-    withdrawn = {m.group(1) for ln in trials_body.splitlines() if (m := _WITHDRAWN_RE.match(_LEARNED_PREFIX_RE.sub(r"\1", ln)))}
+    withdrawn = _withdrawn_ids(trials_body)
     if _WITHDRAWN_RE.match(_LEARNED_PREFIX_RE.sub(r"\1", item)) or _lesson_id(item) in withdrawn:
         raise ValueError("Bu aday geri çekilmiş; karta alınamaz")
     lesson = _lesson_id(item)
@@ -955,6 +996,31 @@ def essence_from_body(body: str, slug: str, *, max_chars: int = DEFAULT_ESSENCE_
     return "\n".join(lines)
 
 
+def active_logs(conn: sqlite3.Connection, cards: list[str], project_norm: str, all_projects: bool) -> dict[str, str]:
+    """Fetch only the companion logs of the selected cards, in batches."""
+    logs = {}
+    for start in range(0, len(cards), _SQL_CHUNK):
+        batch = [card.removesuffix("Kart.md") + "Denemeler.md" for card in cards[start : start + _SQL_CHUNK]]
+        placeholders = ",".join("?" for _ in batch)
+        for log in conn.execute(
+            "SELECT rel_path, body, visibility, validity, project, frontmatter_json FROM notes "
+            f"WHERE note_type = 'standard_log' AND rel_path IN ({placeholders})", batch
+        ):
+            if _row_in_scope(log, project_norm=project_norm, all_projects=all_projects) and not row_is_untrusted(log):
+                logs[log["rel_path"].removesuffix("Denemeler.md") + "Kart.md"] = log["body"]
+    return logs
+
+
+def active_card_body(vault_root: Path, slug: str, body: str, project: str = "") -> str:
+    """Use the indexed companion log without opening private or unrelated files."""
+    db = index_db_path(vault_root)
+    if not db.is_file():
+        sync_vault(vault_root)
+    with closing(_connect(db)) as conn:
+        logs = active_logs(conn, [_card_rel(slug)], normalize_turkish(project.strip()), False)
+    return active_standard_body(body, logs.get(_card_rel(slug), ""))
+
+
 def standard_essence(
     vault: str | Path,
     slug: str,
@@ -968,8 +1034,9 @@ def standard_essence(
     card_rel = _card_rel(std_slug)
     note = note_read(vault_root, card_rel)
     fm = note.get("frontmatter") or {}
-    full = essence_from_body(note.get("body") or "", std_slug, max_chars=10**9, header=header)
-    text = essence_from_body(note.get("body") or "", std_slug, max_chars=max_chars, header=header)
+    body = active_card_body(vault_root, std_slug, note["body"], str(fm.get("project") or ""))
+    full = essence_from_body(body, std_slug, max_chars=10**9, header=header)
+    text = essence_from_body(body, std_slug, max_chars=max_chars, header=header)
     if text and is_untrusted(card_rel, fm):
         full, text = f"{UNTRUSTED_LABEL}\n{full}", f"{UNTRUSTED_LABEL}\n{text}"
     return {

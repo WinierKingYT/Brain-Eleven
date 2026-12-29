@@ -873,7 +873,7 @@ def _standard_essence_block(
     vault_root: Path, item: dict[str, Any], max_chars: int, *, closing: bool = False
 ) -> tuple[str, dict[str, str]]:
     """B3: ``## Standart Özü (<slug>)`` + the card essence, or ("", {}) when the card is empty."""
-    from .standards import essence_from_body
+    from .standards import active_card_body, essence_from_body
 
     slug = _card_slug(item)
     if not slug:
@@ -882,7 +882,8 @@ def _standard_essence_block(
     if note is None:
         return "", {}
     tail = "\n" + _STD_CLOSING.format(slug=slug) if closing else ""
-    text = essence_from_body(note["body"], slug, max_chars=max_chars - len(tail), header=f"## Standart Özü ({slug})")
+    body = active_card_body(vault_root, slug, note["body"], str(note["fm"].get("project") or ""))
+    text = essence_from_body(body, slug, max_chars=max_chars - len(tail), header=f"## Standart Özü ({slug})")
     if not text:
         return "", {}
     text += tail
@@ -990,7 +991,7 @@ def _tied_standard_for_prompt(
 
     Returns None unless the project's match is a tie and one tied card leads strictly with >= 1 hit.
     """
-    from .standards import is_ambiguous_match, matching_standards
+    from .standards import active_logs, active_standard_body, is_ambiguous_match, matching_standards
 
     if not project or not prompt_tokens:
         return None
@@ -1002,6 +1003,11 @@ def _tied_standard_for_prompt(
     if not is_ambiguous_match(matched):
         return None
     top = matched[0]["match_score"]
+    from .index import _connect, index_db_path
+
+    paths = [f"Bilgi/Standartlar/{_card_slug(item)}/Kart.md" for item in matched if item["match_score"] == top]
+    with closing(_connect(index_db_path(vault_root))) as conn:
+        logs = active_logs(conn, paths, normalize_turkish(project), False)
     scored: list[tuple[int, dict[str, Any]]] = []
     for item in matched:
         if item["match_score"] != top:
@@ -1009,9 +1015,8 @@ def _tied_standard_for_prompt(
         note = _read_public_note(vault_root, f"Bilgi/Standartlar/{_card_slug(item)}/Kart.md")
         if note is None:
             continue
-        body_text = "\n".join(
-            ln for ln in str(note.get("body") or "").splitlines() if ln.strip() and not ln.lstrip().startswith("#")
-        )
+        body = active_standard_body(note["body"], logs.get(note["rel_path"], ""))
+        body_text = "\n".join(ln for ln in body.splitlines() if ln.strip() and not ln.lstrip().startswith("#"))
         body_words = {w for w in meaningful_tokens(body_text) if len(w) >= _TIE_MIN_WORD_CHARS}
         hits = {
             tok
@@ -1788,6 +1793,10 @@ def prompt_candidates(
             full = True
             remaining = MAX_PROMPT_CHARS - used - sep
             trimmed = _fit_text(block, remaining) if remaining >= len(header_line) + 25 else ""
+            from .standards import _EXCLUSION_RE
+
+            if _EXCLUSION_RE.search(excerpt) and not trimmed.endswith("\n…"):
+                trimmed = trimmed.rpartition("\n")[0]
             if len(trimmed) <= len(header_line) + 2:
                 yield {**found, "outcome": "room"}
                 continue

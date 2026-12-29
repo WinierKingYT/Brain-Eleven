@@ -951,6 +951,34 @@ def last_query_vector(text: str) -> tuple[str, list[float]] | None:
     return _LAST_QUERY[1], _LAST_QUERY[2]
 
 
+def verify_active_chunks(
+    query: str, parts: dict[str, str], cfg: dict[str, Any], timeout: float, min_sim: float
+) -> dict[str, float]:
+    """Recheck only the visible text of mixed chunks against the same local query vector."""
+    cached = last_query_vector(query)
+    if not cached or timeout <= 0 or not parts:
+        return {}
+    model, vector = cached
+    if model != str(cfg.get("model") or DEFAULT_EMBED_MODEL):
+        return {}
+    try:
+        vectors = call_ollama_embed(
+            list(parts.values()), url=str(cfg.get("url") or DEFAULT_EMBED_URL),
+            model=model, dims=len(vector), timeout=timeout,
+        )
+        q_norm = math.sqrt(_DOT_FN(vector, vector))
+        scores = {}
+        for path, vec in zip(parts, vectors, strict=True):
+            norm = q_norm * math.sqrt(_DOT_FN(vec, vec))
+            if norm > 0:
+                sim = _DOT_FN(vector, vec) / norm
+                if math.isfinite(sim) and sim >= min_sim:
+                    scores[path] = round(sim, 6)
+        return scores
+    except Exception:
+        return {}
+
+
 def vector_search_allowed(
     conn: sqlite3.Connection,
     allowed_paths: list[str],

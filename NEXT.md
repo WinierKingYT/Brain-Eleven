@@ -16,6 +16,10 @@ geçemez (`tests/test_v2_status_file.py`): biten işin ayrıntısı PR'da ve
 
 ## Şu an (2026-12-29)
 
+- **2.39.** Yeni dersin yerini aldığı eski not, sabitlenmiş olsa veya bağlantı alsa da pakete girmez. Emekli dersler ve model beklerken gizlenen kartlar elenir. Geçmiş okunabilir.
+- **2.38 (#274).** Yalnız tek dersli tam tekrar atlanır. Çok bölümlü kayıtta ders kaybolmasın diye yeni bölüm eklenir.
+- **2.37 (#273).** Aynı kuralın farklı oturumlarda eşleşmesi sayılır. Kuralın doğru uygulanıp uygulanmadığı bilinmiyor.
+
 - **2.27.** Standart kartlı örnekte açılış ortalaması 266 → 255, mesaj 307 → 296 tahmini token. Kartsız mesaj 293 ve paket ortalaması 431 kaldı. İki farklı bölüme aday not artık hem seçilmiş hem dışarıda görünmüyor (231 → 216 token). Üretim kodu 18 satır azaldı. Yedi komutun kaldırılmasını destekleyen kanıt yok. Tek altyapı sözleşmesindeki `tags` alan adı.
 - **2.28 · Kuruldu.** 29 Aralık 2026'da yedek doğrulandı, yerel v2 d63aed5’ten dc8093b’ye geçti. Üç başlatıcı ayrı kasada proje kararını gösterdi. Bunlar çalışma aşamalarıdır. Paket 2.24.0, son yayın etiketi v2.0.0.
 - **2.29 · Gün 0, 29 Aralık 2026.** Claude ve Codex canlı sıkıştırması Eleven’ın kararıyla atlandı. Başlatıcı düzeyinde yasak, iptal ve oturum ayrımı doğrulandı. Gerçek istemci sıkıştırması ölçülmedi. Bu iki deneme ilerleme koşulu değil.
@@ -26,7 +30,7 @@ geçemez (`tests/test_v2_status_file.py`): biten işin ayrıntısı PR'da ve
 
 - **S1 (#259).** Aynı 60 yeni sınırda eski sürüm 30, son iki aday 56 doğru verdi. 60 sıradan cümlede yanlış alarm 1’den 0’a indi. Önceki yedi sınavın sonuçları PR’da. Canlı kurulum değişmedi.
 - **2.25 ölçümü.** Windows’ta 311 notun ve çalışma kayıtlarının yalıtılmış kopyası, model kapalı. İlk üçte doğru not 22 soruda doğrudan aramada 18, mesajla otomatik sunumda 8. Kapsam dışına taşma 0. Otomatik seçim düzeltilecek.
-- **Son 7 gün.** Verilen 131 nottan 27’si açıldı, 2’si yanıtta anıldı. Ölçülebilen kullanım alt sınırı %22,14. Doğru uygulama bilinmiyor. 5 oturumda 47 düzeltme adayı var. Aynı düzeltmenin tekrarı ve kullanılmayan komutlar için kanıt yetersiz. Silme adayı yok.
+- **Son 7 gün.** Verilen 131 nottan 27’si açıldı, 2’si yanıtta anıldı. Ölçülebilen kullanım alt sınırı %22,14. Doğru uygulama bilinmiyor. 5 oturumda 47 düzeltme adayı var. Kullanılmayan komutlar için kanıt yetersiz. Silme adayı yok.
 
 - **Yayınlanmadı:** standart kartına alma ve emekli etme dersin kimliği ve okunan satırın özetiyle yapılabilir; satır değiştiyse ya da ders geri çekildiyse reddedilir. Kart özü "geçerli değil:" koşulunu kesmez. AI Asset Studio dersi kanıtsız ve bağımsız kalite sonucu olmadan karta geçmez; işaretsiz yazılırsa ayırt edilemez. Gerçek kasada denenmedi.
 
@@ -74,9 +78,9 @@ Karşılaştırma tabanı `971eb84`. Kurulu `dc8093b` ayrı gözlemde kalır. Ö
 - 2.36 · 971eb84 → 2a08b28, 320 eşit çıktı. Windows sıcak açılış −%14, basit mesaj −%23, aramalı −%12 (P95 hedefi −%30). Görev bağlamı aynı (hedef −%25). Canlı istemciler doğrulanmadı.
 
 **Hafıza ve öğrenme**
-- [ ] 2.37 · Tekrarın nedenini araştır. Notu açma, doğru uygulama ve bilinmeyen sonucu ayır.
-- [ ] 2.38 · Sonuçtan kanıtlı aday çıkar. Aynı olayı çoğaltma, ajan varsayımını kullanıcı kararı sayma.
-- [ ] 2.39 · Eski ve çelişkili dersleri kart, arama ve pakette birlikte ele. Tarihsel sorguyu koru.
+- 2.37 · #273 ile oturumlar arası eşleşme ölçüldü. Tekrarın kesin nedeni için görev çıktısı gerekir.
+- 2.38 · #274 tek dersli tekrarı önledi. Çok bölümlü notlarda kaynak ayrımı açık.
+- [ ] 2.39 · Çelişen kaynakları açık karar yoksa bildir. Geçmiş sorgusunu koru.
 - [ ] 2.40 · İlişkili deneyimi yalnız uygun projeye taşı. Karşı örneklerde yanlış aktarım artmasın.
 - [ ] 2.41 · Tercihleri bağlamına göre değerlendir. Önce sessiz ölç, yararlı uyarı hedefi en az %80.
 - [ ] 2.42 · Temiz ajan oturumlarında kurallar, performans sürümü ve öğrenme sürümünü karşılaştır. On olumlu ve on karşı örnekte doğru uygulama ve maliyeti ölç. Yanlış aktarım artmasın.
