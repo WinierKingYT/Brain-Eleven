@@ -17,6 +17,10 @@ Paket kayıtlarına (PyPI vb.) yayın yapılmaz.
 
 ## [Yayınlanmadı]
 
+- Windows'ta açılış yolu kısaldı ve basit mesajlarda arama modüllerinin yüklenmesi ertelendi. Sıkıştırma sonrası uyarı kısaldı (#268–270).
+- Vektör araması, model yanıtından sonra verileri sırayla okuyor. Bu sırada değişen notlar ve bozuk vektörler eleniyor (#271).
+- `tests/measure_task.py` örnek kasada açılış, mesaj, alt ajan, MCP geri okuması ve tur sonunu iki sürüm arasında karşılaştırıyor. Antigravity'de sonuca yalnız desteklenen üç adım giriyor.
+
 - Haftalık rapor, rapor anından sonraki oturum olaylarını ve not kullanımını saymaz. Not kullanımına dair veri yoksa özet bunu açıkça belirtir.
 
 - Harita yoksa oturum başında kalan alana aynı projenin son kararları eklenir. Değiştirilen kararlar elenir. Arama, kısa köklerin çoğul biçimlerini tanır ve olumsuzluk ekiyle anlamı tersine dönen sözcükleri ayırır. Uzun notlarda güçlü eşleşmeye ayrılan alanı komşu cümleler daha az doldurur.
