@@ -123,7 +123,12 @@ def _upkeep_section(vault_root: Path) -> dict[str, Any]:
 
 
 def weekly_report(vault: str | Path, *, days: int = 7, now: datetime | None = None) -> dict[str, Any]:
-    """Collect the report data for the last *days* days."""
+    """Collect the report data for the last *days* days.
+
+    note_usage.used_rate is the legacy ratio of (read + cited) to given, or zero
+    without deliveries. Signals can refer to earlier deliveries, so this ratio
+    can exceed one and cannot establish use of the notes given in this period.
+    """
     vault_root = validate_vault_root(vault)
     stamp = now or datetime.now(timezone.utc)
     if stamp.tzinfo is None:
@@ -161,16 +166,16 @@ def weekly_report(vault: str | Path, *, days: int = 7, now: datetime | None = No
 
 def _corrections_section(vault_root: Path, stamp: datetime) -> dict[str, Any]:
     # Hedef: --days ne olursa olsun sayım son 7 gün; kayıt bozuksa iki sayı 0.
-    n1 = n2 = sessions = ruled = 0
+    counts = {"kural_vardi": 0, "yeni": 0}
+    sessions = ruled = 0
     try:
         from brain_eleven.vault.correction_log import count_last_7_days, sessions_last_7_days
 
-        got = count_last_7_days(vault_root, stamp)
-        n1, n2 = int(got.get("kural_vardi", 0)), int(got.get("yeni", 0))
+        counts = count_last_7_days(vault_root, stamp, include_cross_session=True)
         sessions, ruled = sessions_last_7_days(vault_root, stamp)
     except Exception:
-        n1 = n2 = sessions = ruled = 0
-    return {"days": 7, "kural_vardi": n1, "yeni": n2, "oturum": sessions, "kurala_donusen": ruled, "estimate": True}
+        pass
+    return {"days": 7, **counts, "oturum": sessions, "kurala_donusen": ruled, "estimate": True}
 
 
 def _data_sufficiency(vault_root: Path) -> dict[str, Any]:
@@ -210,11 +215,15 @@ def format_weekly_report(data: dict[str, Any]) -> str:
             line += f", {e['errors']} hata"
         lines.append(line)
     nu = data.get("note_usage") or {}
-    if nu.get("given"):
-        lines.append(
+    if nu.get("given") or nu.get("read") or nu.get("cited"):
+        line = (
             f"- Mesajda verilen not: {nu['given']}, sonra okunan {nu['read']}, yanıtta anılan {nu['cited']} "
-            f"(kullanılan %{round(nu['used_rate'] * 100)}; alt sınır)"
         )
+        if nu["read"] or nu["cited"]:
+            line += "(Açma ve anma kayıtları önceki dönemlerde verilen notlara da ait olabilir.) "
+        else:
+            line += "(açma veya anma sinyaliyle kullanılan %0). "
+        lines.append(line + "Doğru uygulama bilinmiyor.")
     else:
         lines.append("- Not kullanımı ölçülemedi.")
     if hooks["clients"]:
@@ -239,10 +248,12 @@ def format_weekly_report(data: dict[str, Any]) -> str:
     corr = data.get("corrections")
     if isinstance(corr, dict):
         lines.append(
-            f"- Düzeltmeler (son 7 gün, tahmin): kural vardı ama uyulmadı {corr.get('kural_vardi', 0)}, "
+            f"- Düzeltmeler (son 7 gün, tahmin): kuralla eşleşen düzeltme {corr.get('kural_vardi', 0)}, "
             f"yeni düzeltme {corr.get('yeni', 0)}; düzeltme olan oturum {corr.get('oturum', 0)}, "
             f"sonrasında kural ya da karar yazılan {corr.get('kurala_donusen', 0)}"
         )
+        if corr.get("cok_oturumlu_kural"):
+            lines.append(f"- Aynı projede birden fazla oturumda eşleşen kural {corr['cok_oturumlu_kural']}")
     gate = data.get("data_sufficiency") or {}
     if gate.get("line"):
         lines += ["", "## Ölçüm verisi", f"- {gate['line']}"]
