@@ -38,13 +38,10 @@ def _p95(values: list[float]) -> float:
     return round(float(ordered[idx]), 2)
 
 
-def _hook_section(rows: list[dict[str, Any]], cutoff: datetime) -> dict[str, Any]:
+def _hook_section(rows: list[dict[str, Any]]) -> dict[str, Any]:
     by_event: dict[str, list[dict[str, Any]]] = defaultdict(list)
     clients: Counter[str] = Counter()
     for row in rows:
-        ts = _parse_ts(row.get("ts"))
-        if ts is None or ts < cutoff or row.get("event") == "NoteUsage":
-            continue
         by_event[str(row.get("event") or "?")].append(row)
         clients[str(row.get("client") or "?")] += 1
     events: dict[str, Any] = {}
@@ -137,18 +134,22 @@ def weekly_report(vault: str | Path, *, days: int = 7, now: datetime | None = No
     except Exception:
         pass
     usage = usage_summary(vault_root, days=days, now=stamp)
-    events = read_hook_events(vault_root)
     from brain_eleven.vault.note_usage import usage_summary as note_usage_summary
 
+    hook_rows = []
     note_rows = []
-    for row in events:
-        ts = _parse_ts(row.get("ts")) if row.get("event") == "NoteUsage" else None
-        if ts is not None and ts >= cutoff:
+    for row in read_hook_events(vault_root):
+        ts = _parse_ts(row.get("ts"))
+        if ts is None or not cutoff <= ts <= stamp:
+            continue
+        if row.get("event") == "NoteUsage":
             note_rows.append(row)
+        else:
+            hook_rows.append(row)
     return {
         "days": days,
         "generated_at": stamp.isoformat(timespec="seconds"),
-        "hooks": _hook_section(events, cutoff),
+        "hooks": _hook_section(hook_rows),
         "note_usage": note_usage_summary(note_rows),
         "standards": {"events_total": usage["events_total"], "lines": usage["lines"]},
         "notes": _notes_section(vault_root, cutoff),
@@ -214,6 +215,8 @@ def format_weekly_report(data: dict[str, Any]) -> str:
             f"- Mesajda verilen not: {nu['given']}, sonra okunan {nu['read']}, yanıtta anılan {nu['cited']} "
             f"(kullanılan %{round(nu['used_rate'] * 100)}; alt sınır)"
         )
+    else:
+        lines.append("- Not kullanımı ölçülemedi.")
     if hooks["clients"]:
         lines.append("- İstemci: " + ", ".join(f"{k} {v}" for k, v in hooks["clients"].items()))
     lines += ["", "## Standartlar"]

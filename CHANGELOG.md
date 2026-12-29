@@ -17,6 +17,8 @@ Paket kayıtlarına (PyPI vb.) yayın yapılmaz.
 
 ## [Yayınlanmadı]
 
+- Haftalık rapor, rapor anından sonraki oturum olaylarını ve not kullanımını saymaz. Not kullanımına dair veri yoksa özet bunu açıkça belirtir.
+
 - Harita yoksa oturum başında kalan alana aynı projenin son kararları eklenir. Değiştirilen kararlar elenir. Arama, kısa köklerin çoğul biçimlerini tanır ve olumsuzluk ekiyle anlamı tersine dönen sözcükleri ayırır. Uzun notlarda güçlü eşleşmeye ayrılan alanı komşu cümleler daha az doldurur.
 
 - **Sıkıştırma sonrası kısa Türkçe sınırlar (S1).** “Para harcama”, “main dalına push yok”, “Parlak renk olmasın”, “Oyunun adı değişmesin” ve “Şu ayar dosyalarından uzak dur” gibi istekler oturum kartına taşınır. Bu kalıplar tek başına kalıcı tercih veya düzeltme sayılmaz. Algılama sözcüklere dayanır ve her cümleyi yakalamayabilir.
