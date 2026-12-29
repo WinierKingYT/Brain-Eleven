@@ -36,7 +36,14 @@ def _path(vault) -> Path:
 
 
 def _session_hash(session_id: str) -> str:
-    return hashlib.sha256(str(session_id).encode("utf-8", "replace")).hexdigest()[:12]
+    identity = str(session_id)
+    if not identity.strip():
+        identity = ""
+    return hashlib.sha256(identity.encode("utf-8", "replace")).hexdigest()[:12]
+
+
+# The hook substitutes "default" for a missing ID. Only hashes survive in the log.
+_UNKNOWN_SESSIONS = {_session_hash("default"), _session_hash("")}
 
 
 def _parse_ts(value):
@@ -281,14 +288,29 @@ def sessions_last_7_days(vault, now=None) -> tuple[int, int]:
         return 0, 0
 
 
-def count_last_7_days(vault, now=None) -> dict:
+def count_last_7_days(vault, now=None, *, include_cross_session=False) -> dict:
     counts = {"kural_vardi": 0, "yeni": 0}
+    sessions_by_rule = {}
     try:
         now = _utc(now)
         cutoff = now - timedelta(days=7)
         for e in read_entries(vault):
-            if cutoff <= _parse_ts(e["ts"]) <= now + _MAX_AHEAD:
+            stamp = _parse_ts(e["ts"])
+            if cutoff <= stamp <= now + _MAX_AHEAD:
                 counts[e["kind"]] += 1
+            if (
+                include_cross_session
+                and cutoff <= stamp <= now
+                and e["kind"] == "kural_vardi"
+                and e["rule"]
+                and e["project"].strip()
+                and e["session"] not in _UNKNOWN_SESSIONS
+            ):
+                key = (e["project"], e["rule"])
+                sessions_by_rule.setdefault(key, set()).add(e["session"])
     except Exception:
         pass
+    matched = sum(len(sessions) > 1 for sessions in sessions_by_rule.values())
+    if matched:
+        counts["cok_oturumlu_kural"] = matched
     return counts
