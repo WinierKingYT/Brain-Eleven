@@ -10,7 +10,6 @@ import hashlib
 import re
 from pathlib import Path
 
-from .frontmatter import decode_note_bytes, is_private, is_untrusted, parse_note
 from .paths import is_safe_vault_file
 from .search_text import meaningful_tokens, normalize_turkish, token_matches
 
@@ -759,6 +758,8 @@ def _scrub(text: str) -> str:
 
 
 def _rules_in(vault: str | Path, rel: str) -> list[str]:
+    from .frontmatter import decode_note_bytes, is_private, is_untrusted, parse_note
+
     try:
         root = Path(vault)
         path = root / rel

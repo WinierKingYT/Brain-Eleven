@@ -16,48 +16,50 @@ import json
 import os
 from pathlib import Path
 import re
-import sqlite3
-import subprocess
 import threading
 import time
-from typing import Any, Callable, Iterable, Iterator
+from importlib import import_module
+from typing import TYPE_CHECKING, Any, Callable, Iterable, Iterator
 import unicodedata
-import uuid
 
 from brain_eleven.infrastructure.locking import file_lock
-from brain_eleven.projects.registry import ProjectRegistry, normalize_registry_root
-from brain_eleven.runtime.capture_safety import has_secret as _is_secret_line, scrub_text as _scrub_text
 from brain_eleven.runtime.path_safety import replace_with_retry
 
-from .compact import STALE_TOPIC_DAYS, _split_sections, has_closed_topic, companion_compact, open_topic_counts
-from .frontmatter import SOZ_DECISION, decode_note_bytes, is_private, is_untrusted, note_soz, parse_note, read_note_text, soz_suffix
-from .index import _infer_project, _replaced_paths, _row_soz
-from .index import HOOK_SYNC_INTERVAL_S, build_match_excerpt, index_db_path, origin_suffix, search_notes, sync_vault, sync_vault_if_needed, term_spread
 from .paths import is_safe_vault_file, is_v2_vault, state_dir_for_vault, validate_vault_root
-from .session_fit import (
-    CORE,
-    GENERAL_RULES,
-    HANDOFF,
-    PROJECT_RULES,
-    PROJECT_TOPICS,
-    TOPICS,
-    Fitter,
-    Section,
-    _fit_measured,
-    _fit_text,
-    _utf8_len,
-    allocate,
-    handoff_fitter,
-    rules_fitter,
-    text_fitter,
-    topics_fitter,
-)
-from .given import given_pieces, given_record, record_given, was_cut_excerpt
 from .search_text import is_harness_report, is_setting_command, meaningful_tokens, normalize_turkish, token_matches, tokenize
-from .temporal import TemporalSpan, note_date, parse_temporal, strip_temporal_tokens
-from .standard_usage import record_usage, rule_file_slug, standard_slug_from_rel
-from .standards import essence_from_body, is_ambiguous_match, matching_standards, standard_list
-from .tasks import list_tasks
+
+if TYPE_CHECKING:
+    import sqlite3
+
+    from .session_fit import Fitter, Section
+    from .temporal import TemporalSpan
+
+
+# Keep the historical hook imports available, including the benchmark's patch points,
+# without importing search, project and session modules on short messages.
+def __getattr__(name: str) -> Any:
+    for module, exports in (
+        ("brain_eleven.projects.registry", "ProjectRegistry normalize_registry_root"),
+        ("brain_eleven.runtime.capture_safety", "_is_secret_line _scrub_text"),
+        (".compact", "STALE_TOPIC_DAYS _split_sections has_closed_topic companion_compact "
+         "open_topic_counts"),
+        (".frontmatter", "SOZ_DECISION decode_note_bytes is_private is_untrusted note_soz parse_note "
+         "read_note_text soz_suffix"),
+        (".index", "_infer_project _replaced_paths _row_soz HOOK_SYNC_INTERVAL_S "
+         "build_match_excerpt index_db_path origin_suffix search_notes sync_vault sync_vault_if_needed term_spread"),
+        (".session_fit", "CORE GENERAL_RULES HANDOFF PROJECT_RULES PROJECT_TOPICS TOPICS Fitter Section "
+         "_fit_measured _fit_text _utf8_len allocate handoff_fitter rules_fitter text_fitter topics_fitter"),
+        (".given", "given_pieces given_record record_given was_cut_excerpt"),
+        (".temporal", "TemporalSpan note_date parse_temporal strip_temporal_tokens"),
+        (".standard_usage", "record_usage rule_file_slug standard_slug_from_rel"),
+        (".standards", "essence_from_body is_ambiguous_match matching_standards standard_list"),
+        (".tasks", "list_tasks"),
+    ):
+        if name in exports.split():
+            alias = {"_scrub_text": "scrub_text", "_is_secret_line": "has_secret"}
+            return getattr(import_module(module, __package__), alias.get(name, name))
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
 
 MAX_SESSION_START_CHARS = 9500
 MAX_PROMPT_CHARS = 3500
@@ -146,12 +148,16 @@ def _utc_now() -> str:
 
 def _context_budget(client: str, max_chars: int) -> tuple[int, Callable[[str], int]]:
     """Budget for one model-visible hook message: chars for Claude, UTF-8 bytes under the token cap for Codex."""
+    from .session_fit import _utf8_len
+
     if client == "codex":
         return min(CODEX_MAX_CONTEXT_BYTES, max_chars * 4), _utf8_len
     return max_chars, len
 
 
 def _cap_for_client(text: str, client: str, max_chars: int) -> str:
+    from .session_fit import _fit_measured, _fit_text, _utf8_len
+
     text = _fit_text(text, max_chars)
     if client == "codex":
         text = _fit_measured(text, CODEX_MAX_CONTEXT_BYTES, _utf8_len)
@@ -160,7 +166,7 @@ def _cap_for_client(text: str, client: str, max_chars: int) -> str:
 
 def _atomic_write_json(path: Path, data: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.{uuid.uuid4().hex[:6]}.tmp")
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.{os.urandom(3).hex()}.tmp")
     try:
         tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         # A hook must stay fast, so wait out a Windows sharing violation for at most half a second.
@@ -194,6 +200,8 @@ def _is_archive_rel(rel_path: str) -> bool:
 
 def resolve_project_label(vault: str | Path, cwd: str | None) -> str | None:
     """Resolve *cwd* to an enrolled project label or matching ``Projeler/<name>`` folder."""
+    from brain_eleven.projects.registry import ProjectRegistry
+
     if not cwd or not isinstance(cwd, str):
         return None
     vault_root = validate_vault_root(vault)
@@ -256,6 +264,8 @@ def _is_namesake(vault_root: Path, folder: Path, project: str) -> bool:
     Two clients' ``site`` folders are two projects. An enrolled folder that is gone or empty (moved), lies
     inside *folder*, or is a clone of the same repository does not count.
     """
+    from brain_eleven.projects.registry import ProjectRegistry, normalize_registry_root
+
     reg_path = state_dir_for_vault(vault_root) / "project-registry.json"
     if not reg_path.is_file():
         return False
@@ -523,6 +533,8 @@ def _save_session_state(path: Path, sess: dict[str, Any], *, keep_injected: bool
 
 def _read_public_note(vault_root: Path, rel_path: str) -> dict[str, Any] | None:
     """The note, or ``None`` when hooks may not give it (private, rejected, or untrusted outside text)."""
+    from .frontmatter import decode_note_bytes, is_private, is_untrusted, parse_note
+
     candidate = vault_root / rel_path
     if not is_safe_vault_file(vault_root, candidate) or not candidate.is_file():
         return None
@@ -551,10 +563,15 @@ def _has_real_markdown_content(body: str) -> bool:
 
 
 def _read_only_index(db_path: Path) -> closing[sqlite3.Connection]:
+    import sqlite3
+
     return closing(sqlite3.connect(db_path.resolve().as_uri() + "?mode=ro", uri=True, timeout=2.0))
 
 
 def _opening_replaced_paths(vault_root: Path) -> set[str]:
+    import sqlite3
+    from .hooks import _replaced_paths, index_db_path
+
     db_path = index_db_path(vault_root)
     if not db_path.is_file():
         return set()
@@ -569,6 +586,8 @@ def _opening_replaced_paths(vault_root: Path) -> set[str]:
 def _find_project_main_note(
     vault_root: Path, project: str | None, replaced: set[str] | None = None
 ) -> dict[str, Any] | None:
+    from .hooks import _infer_project
+
     clean_proj = _safe_project_name(project)
     if not clean_proj:
         return None
@@ -604,6 +623,9 @@ def _model_card_candidates(vault_root: Path) -> list[str] | None:
 
     A superset: the final check is still made on the file itself, so the index only saves reading every note.
     """
+    import sqlite3
+    from .hooks import index_db_path
+
     db_path = index_db_path(vault_root)
     if not db_path.is_file():
         return None
@@ -625,6 +647,8 @@ def _model_card_candidates(vault_root: Path) -> list[str] | None:
 
 
 def _model_card_from_note(note: dict[str, Any], proj_fold: str) -> str | None:
+    from brain_eleven.runtime.capture_safety import scrub_text as _scrub_text
+
     fm = note["fm"]
     note_type = str(fm.get("type") or "").strip().lower()
     topic = str(fm.get("topic") or "").strip()
@@ -664,6 +688,8 @@ def _walk_model_card_candidates(vault_root: Path) -> Iterator[str]:
 
 def _collect_model_cards(vault_root: Path, project: str | None, max_chars: int = 800) -> tuple[str, dict[str, str]]:
     """Collect active ``Model karnesi`` notes (global or matching project)."""
+    from .session_fit import _fit_text
+
     cards: list[tuple[str, str]] = []
     injected: dict[str, str] = {}
     proj_fold = normalize_turkish(project) if project else ""
@@ -698,6 +724,12 @@ def _recent_project_decisions(
     vault_root: Path, project: str, room: int, measure: Callable[[str], int], main_rel: str, replaced: set[str]
 ) -> Section | None:
     """Use spare opening space only. The index orders candidates, the files decide what can be shown."""
+    import sqlite3
+    from brain_eleven.runtime.capture_safety import scrub_text as _scrub_text
+    from .frontmatter import SOZ_DECISION, note_soz
+    from .hooks import _infer_project, _row_soz, index_db_path
+    from .session_fit import Section, _fit_text
+
     if room < 80 or (vault_root / "Projeler" / project / "Harita.md").exists():
         return None
     db_path = index_db_path(vault_root)
@@ -743,6 +775,10 @@ def _recent_project_decisions(
 
 
 def _recent_receipts_block(vault_root: Path, project: str | None, *, limit: int = 3, max_chars: int = 800) -> str:
+    from brain_eleven.runtime.capture_safety import scrub_text as _scrub_text
+    from .frontmatter import is_private, is_untrusted, parse_note, read_note_text
+    from .session_fit import _fit_text
+
     receipts_dir = vault_root / "Sonuçlar"
     if not is_safe_vault_file(vault_root, receipts_dir) or not receipts_dir.is_dir():
         return ""
@@ -803,6 +839,9 @@ def _matching_standards_line(
     max_chars: int = 300,
 ) -> str:
     """Return one short <= 300-char line naming active standards matching *project* or its tags."""
+    from .session_fit import _fit_text
+    from .standards import matching_standards
+
     if not project:
         return ""
     matched = matching_standards(vault_root, project, project_tags=_project_note_tags(proj_note))
@@ -834,6 +873,8 @@ def _standard_essence_block(
     vault_root: Path, item: dict[str, Any], max_chars: int, *, closing: bool = False
 ) -> tuple[str, dict[str, str]]:
     """B3: ``## Standart Özü (<slug>)`` + the card essence, or ("", {}) when the card is empty."""
+    from .standards import essence_from_body
+
     slug = _card_slug(item)
     if not slug:
         return "", {}
@@ -857,6 +898,9 @@ def _standards_block(
     closing: bool = False,
 ) -> tuple[str, dict[str, str]]:
     """B3: essence of the single best matching standard; names + ``standard-load`` when the match is a tie."""
+    from .session_fit import _fit_text
+    from .standards import is_ambiguous_match, matching_standards
+
     if not project:
         return "", {}
     try:
@@ -894,6 +938,8 @@ def _prompt_standard_match(vault_root: Path, project: str | None, prompt_tokens:
 
     Only standards of the current project or with no project qualify; a tie returns None (stay silent).
     """
+    from .standards import standard_list
+
     try:
         items = standard_list(vault_root).get("standards") or []
     except Exception:
@@ -944,6 +990,8 @@ def _tied_standard_for_prompt(
 
     Returns None unless the project's match is a tie and one tied card leads strictly with >= 1 hit.
     """
+    from .standards import is_ambiguous_match, matching_standards
+
     if not project or not prompt_tokens:
         return None
     try:
@@ -1005,6 +1053,9 @@ def _session_card_path(vault_root: Path, project: str | None, sess_hash: str) ->
 
 
 def _where_label(cwd: str | None) -> str:
+    from brain_eleven.runtime.capture_safety import scrub_text as _scrub_text
+    from .session_fit import _fit_text
+
     if not cwd:
         return ""
     name = Path(cwd).name or str(cwd)
@@ -1090,6 +1141,9 @@ def _auto_compact_if_oversized(vault_root: Path, rel_path: str, archive_stem: st
 
     Returns a warning when open topics alone keep Threads.md over the limit.
     """
+    from .compact import STALE_TOPIC_DAYS, has_closed_topic, open_topic_counts
+    from .hooks import companion_compact
+
     try:
         note = _read_public_note(vault_root, rel_path)
         if not note or len(note["body"]) <= _AUTO_COMPACT_MAX_CHARS:
@@ -1115,6 +1169,9 @@ def _auto_compact_if_oversized(vault_root: Path, rel_path: str, archive_stem: st
 
 
 def _build_section(title: str, content: str, cap: int, note_ref: tuple[str, str] | None = None) -> tuple[str, tuple[str, str] | None] | None:
+    from brain_eleven.runtime.capture_safety import scrub_text as _scrub_text
+    from .session_fit import _fit_text
+
     cleaned = _scrub_text(content)
     if not cleaned:
         return None
@@ -1124,6 +1181,9 @@ def _build_section(title: str, content: str, cap: int, note_ref: tuple[str, str]
 
 def _note_section(note: dict[str, Any] | None, title: str, cap: int, fitter: Callable[[str, str, str], Fitter], rank: int = 0) -> list[Section]:
     """The note as a section of at most *cap* characters, or nothing when it is missing or empty."""
+    from brain_eleven.runtime.capture_safety import scrub_text as _scrub_text
+    from .session_fit import Fitter, Section
+
     cleaned = _scrub_text(note["body"]) if note and _has_real_markdown_content(note["body"]) else ""
     if not note or not cleaned:
         return []
@@ -1204,6 +1264,8 @@ def _record_hidden_rules(vault_root: Path, client: str, project: str, hidden: in
 
 def _left_out_line(candidates: list[Section], texts: list[str]) -> str:
     """Names the sections that got no room, with the note to open."""
+    from .session_fit import Section
+
     names = []
     for section, text in zip(candidates, texts):
         if not text:
@@ -1215,6 +1277,15 @@ def _left_out_line(candidates: list[Section], texts: list[str]) -> str:
 def _build_session_start_response(
     vault_root: Path, payload: dict[str, Any], *, client: str = "claude", track_corrections: bool = True
 ) -> dict[str, Any]:
+    from brain_eleven.runtime.capture_safety import scrub_text as _scrub_text
+    from .session_fit import (
+        CORE, GENERAL_RULES, HANDOFF, PROJECT_RULES, PROJECT_TOPICS, TOPICS, Section,
+        _fit_measured, _fit_text, allocate, handoff_fitter, rules_fitter, text_fitter, topics_fitter,
+    )
+    from .given import record_given
+    from .tasks import list_tasks
+    from .hooks import sync_vault
+
     try:
         sync_vault(vault_root)
     except Exception:
@@ -1499,6 +1570,8 @@ def has_clear_lead(hits: list[dict[str, Any]]) -> bool:
 
 def past_work_span(prompt: str, span: TemporalSpan | None) -> TemporalSpan | None:
     """*span* only when the prompt asks what was done then; a bare time phrase ("this weekend") does not."""
+    from .temporal import TemporalSpan
+
     if span is None:
         return None
     if span.kind == "last_session" or any(
@@ -1510,6 +1583,8 @@ def past_work_span(prompt: str, span: TemporalSpan | None) -> TemporalSpan | Non
 
 def is_dated_evidence(hit: dict[str, Any], span: TemporalSpan | None) -> bool:
     """True for a receipt or session card from the asked period."""
+    from .temporal import TemporalSpan, note_date
+
     if span is None or str(hit.get("note_type") or "").lower() not in _DATED_NOTE_TYPES:
         return False
     return span.kind == "last_session" or span.contains(note_date(hit["rel_path"], None))
@@ -1581,6 +1656,8 @@ def searchable_prompt(prompt: str) -> tuple[str, list[str]]:
 
 def prompt_search(vault_root: Path, prompt: str, project: str | None, *, only_dropped: bool = False) -> list[dict[str, Any]]:
     """The hook's search; *only_dropped* returns what its filters left out instead (diagnosis only)."""
+    from .hooks import search_notes
+
     from .embeddings import EMBED_HOOK_TIMEOUT_S, HOOK_VECTOR_MIN_SIM
 
     return search_notes(
@@ -1608,6 +1685,13 @@ def prompt_candidates(
     ``given`` | ``gate`` (with the gate's score and limit) | ``repeat`` (*injected* says its best part was already given) |
     ``full`` (the room ran out before it, gate not checked) | ``room`` (passed the gate but does not fit) | ``empty`` | ``secret``. The hook gives the ``given`` ones; `doctor --mesaj` shows all.
     """
+    import sqlite3
+    from brain_eleven.runtime.capture_safety import has_secret as _is_secret_line
+    from .frontmatter import soz_suffix
+    from .given import given_pieces, given_record, was_cut_excerpt
+    from .temporal import parse_temporal, strip_temporal_tokens
+    from .hooks import HOOK_SYNC_INTERVAL_S, build_match_excerpt, origin_suffix, sync_vault_if_needed, term_spread
+
     try:
         sync_vault_if_needed(vault_root, interval_s=HOOK_SYNC_INTERVAL_S)
     except Exception:
@@ -1626,6 +1710,11 @@ def prompt_candidates(
             std_text = "" if repeat else cand_text
             yield {"rel_path": std_path, "sha256": sha, "outcome": "repeat" if repeat else "given", "standard": std_text}
 
+    if not hits:
+        return
+
+    from .session_fit import _fit_text
+
     count = 0
     full = False
     used = len(PROMPT_NOTES_HEADER) + (len(std_text) + 2 if std_text else 0)
@@ -1633,15 +1722,19 @@ def prompt_candidates(
     from .embeddings import HOOK_VECTOR_ALONE_SIM
     from .synonyms import expand_query_tokens
 
-    weighted_m, _ = expand_query_tokens(m_tokens, vault=vault_root)
+    weighted_m, synonyms_of = expand_query_tokens(m_tokens, vault=vault_root)
     excerpt_tokens = [tok for tok, _, _ in weighted_m] if weighted_m else m_tokens
     span = parse_temporal(prompt)
     gate_groups = [strip_temporal_tokens(terms, span) for terms in prompt_gate_groups(prompt)]
     # "Bugün yoğunum. Geçen hafta ne yaptık?": the sentence that asks carries the date, not the first one named.
-    asked_spans = (past_work_span(part, parse_temporal(part)) for part in _GATE_SENTENCE.split(prompt))
+    asked_spans = (
+        past_work_span(part, span if part == prompt else parse_temporal(part))
+        for part in _GATE_SENTENCE.split(prompt)
+    )
     asked_span = next((s for s in asked_spans if s), None) or past_work_span(prompt, span)
     lead_path = hits[0]["rel_path"] if has_clear_lead(hits) else None
-    _, synonyms_of = expand_query_tokens(gate_groups[0], vault=vault_root)
+    if gate_groups[0] != m_tokens:
+        _, synonyms_of = expand_query_tokens(gate_groups[0], vault=vault_root)
     gate_variants = [[[term, *synonyms_of.get(term, [])] for term in terms] for terms in gate_groups]
     try:
         spread = term_spread(vault_root, gate_groups[0])
@@ -1770,6 +1863,7 @@ def handle_user_prompt(
 
         if track_corrections and is_correction(prompt, is_subagent=bool(payload.get("agent_id"))):
             from . import correction_log
+            from .hooks import HOOK_SYNC_INTERVAL_S, sync_vault_if_needed
 
             _cv = validate_vault_root(vault)
             _cwd = payload.get("cwd") if isinstance(payload.get("cwd"), str) else None
@@ -1840,6 +1934,8 @@ def handle_user_prompt(
     text = _cap_for_client(whole, client, room)
     # Only what is left after the last cut counts as given.
     kept = whole[: len(os.path.commonprefix([whole, text]))]
+    from .given import record_given
+
     if std_text and std_text in kept:
         note = _read_public_note(vault_root, std_cand["rel_path"])
         if note and note["sha256"] == std_cand["sha256"]:
@@ -1866,6 +1962,9 @@ def _transcript_card_fields(
     user set (newest first), the transcript they come from, and ``unseen``: the messages the hook counted that the
     transcript does not hold (``None``: nothing to compare with).
     """
+    from brain_eleven.runtime.capture_safety import has_secret as _is_secret_line, scrub_text as _scrub_text
+    from .session_fit import _fit_text
+
     if not isinstance(t_path, str) or not t_path.strip():
         return "", [], [], {}
     try:
@@ -2013,6 +2112,8 @@ def _follow_card_limits(own: dict[str, Any], prev: dict[str, Any]) -> None:
 
 def _limit_lines(card: dict[str, Any]) -> list[str]:
     """The limits that hold, newest first; then those the user ended, so a summary that still has them is not followed."""
+    from .session_fit import _fit_text
+
     records = [rec for rec in reversed(card.get("user_limits") or []) if isinstance(rec, dict)]
     held = [rec for rec in records if rec.get("state") not in ("lifted", "replaced")]
     ended = [rec for rec in records if rec.get("state") in ("lifted", "replaced")]
@@ -2068,6 +2169,8 @@ def _compact_card_text(card: dict[str, Any] | None, sess: dict[str, Any], transc
 
     The user's limits have their own room; whatever is cut is counted, with the path of the source.
     """
+    from .session_fit import _fit_text
+
     head = "## Compact Öncesi Kart (bu oturum)"
     source = str((card or {}).get("transcript") or "") or (transcript.strip() if isinstance(transcript, str) else "") or "bilinmiyor"
     request = str((card or {}).get("last_request") or (card or {}).get("last_prompt") or "")
@@ -2205,6 +2308,9 @@ def handle_pre_compact(vault: str | Path, payload: dict[str, Any], *, client: st
     Claude adds plain stdout to the compaction instructions and drops ``systemMessage``. Codex shows ``systemMessage`` to
     the user only: there the model gets the card back at SessionStart(compact).
     """
+    from brain_eleven.runtime.capture_safety import scrub_text as _scrub_text
+    from .session_fit import _fit_text
+
     if payload.get("agent_id"):  # a sub-agent compacts under its parent's session id
         return {}
     vault_root = validate_vault_root(vault)
@@ -2264,6 +2370,8 @@ def handle_pre_compact(vault: str | Path, payload: dict[str, Any], *, client: st
 
 
 def _git_has_changes(cwd: str | None) -> bool:
+    import subprocess
+
     if not cwd or not Path(cwd).is_dir():
         return False
     kwargs: dict[str, Any] = {
@@ -2289,6 +2397,8 @@ def _session_wrote_receipt(
     baseline_names: set[str],
     started_epoch: float,
 ) -> bool:
+    from .frontmatter import parse_note, read_note_text
+
     results_dir = vault_root / "Sonuçlar"
     if not is_safe_vault_file(vault_root, results_dir) or not results_dir.is_dir():
         return False
@@ -2398,6 +2508,10 @@ def handle_stop_or_end(vault: str | Path, event: str, payload: dict[str, Any], *
 
 def handle_subagent_start(vault: str | Path, payload: dict[str, Any], *, client: str = "claude") -> dict[str, Any]:
     """Provide compact project context for a starting subagent."""
+    from brain_eleven.runtime.capture_safety import scrub_text as _scrub_text
+    from .tasks import list_tasks
+    from .hooks import HOOK_SYNC_INTERVAL_S, sync_vault_if_needed
+
     vault_root = validate_vault_root(vault)
     try:
         sync_vault_if_needed(vault_root, interval_s=HOOK_SYNC_INTERVAL_S)
@@ -2444,6 +2558,9 @@ def handle_subagent_start(vault: str | Path, payload: dict[str, Any], *, client:
 
 def handle_skill_opened(vault: str | Path, event: str, payload: dict[str, Any]) -> dict[str, Any]:
     """Inject ``Skill - <name>`` notes when a skill or slash command is opened."""
+    from brain_eleven.runtime.capture_safety import scrub_text as _scrub_text
+    from .session_fit import _fit_text
+
     skill_name: str | None = None
     if event == "PostToolUse":
         tool_input = payload.get("tool_input")
@@ -2506,6 +2623,8 @@ _STD_LINK_RE = re.compile(r"\[\[(Bilgi/Standartlar/[^\]/]+/Kart)\]\]", re.IGNORE
 
 def handle_instructions_loaded(vault: str | Path, payload: dict[str, Any], *, client: str = "claude") -> dict[str, Any]:
     """B2: count a ``brain-<slug>.md`` rule file loaded by path glob. Never returns context."""
+    from .standard_usage import record_usage, rule_file_slug
+
     if payload.get("load_reason") != "path_glob_match":
         return {}
     slug = rule_file_slug(payload.get("file_path") if isinstance(payload.get("file_path"), str) else None)
@@ -2531,6 +2650,8 @@ def handle_instructions_loaded(vault: str | Path, payload: dict[str, Any], *, cl
 
 
 def _injected_standard_slugs(event: str, text: str) -> list[str]:
+    from .standard_usage import standard_slug_from_rel
+
     slugs: list[str] = [m.group(1).strip() for m in _STD_ESSENCE_RE.finditer(text)]
     if event in ("SessionStart", "SubagentStart"):
         for m in _STD_POINTER_RE.finditer(text):
@@ -2544,6 +2665,8 @@ def _injected_standard_slugs(event: str, text: str) -> list[str]:
 
 def _record_injected_standards(vault: str | Path, client: str, event: str, payload: dict[str, Any], result: dict[str, Any]) -> None:
     """B2: log which standards survived into the final hook output (fail-open)."""
+    from .standard_usage import record_usage
+
     try:
         hso = result.get("hookSpecificOutput") if isinstance(result, dict) else None
         text = hso.get("additionalContext") if isinstance(hso, dict) else None
