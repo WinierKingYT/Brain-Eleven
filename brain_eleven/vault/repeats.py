@@ -1,7 +1,7 @@
 """Notice when the owner explains the same thing again in another session, so the agent can suggest a rule.
 
 Only while local vectors are on: shared words alone found almost no real repeats in the owner's own messages.
-``repeats.sqlite`` in the state folder holds the time, a session hash and the message's vector; never its text.
+``repeats.sqlite`` in the state folder holds hashes for the session and project, and the timed vector; never message text.
 """
 
 from __future__ import annotations
@@ -54,14 +54,20 @@ def repeat_line(vault: str | Path, prompt: str, project: str | None, session_id:
         unit = array("f", (x / norm for x in raw))
         t = time.time() if now is None else now
         session = hashlib.sha256(session_id.encode("utf-8", "replace")).hexdigest()[:12]
+        # A versioned BLOB stays distinct from every legacy TEXT model name, including after rollback.
+        model_key = b"v1:" + hashlib.sha256(model.encode("utf-8")).digest() + hashlib.sha256(
+            (project or "").encode("utf-8")
+        ).digest()
         limit = CORRECTION_SIM if correction else EXPLANATION_SIM
         best_sim, best_ts, asked_before = 0.0, 0.0, False
         path.parent.mkdir(parents=True, exist_ok=True)
         with closing(sqlite3.connect(str(path), timeout=0.2, isolation_level=None)) as conn:
-            conn.execute("CREATE TABLE IF NOT EXISTS said (ts REAL, session TEXT, model TEXT, asked INTEGER, vec BLOB)")
             conn.execute("BEGIN IMMEDIATE")
+            conn.execute("CREATE TABLE IF NOT EXISTS said (ts REAL, session TEXT, model TEXT, asked INTEGER, vec BLOB)")
             conn.execute("DELETE FROM said WHERE ts < ?", (t - MAX_AGE_S,))
-            for ts, said_in, asked, blob in conn.execute("SELECT ts, session, asked, vec FROM said WHERE model = ?", (model,)):
+            for ts, said_in, asked, blob in conn.execute(
+                "SELECT ts, session, asked, vec FROM said WHERE model = ?", (model_key,)
+            ):
                 other = array("f")
                 other.frombytes(blob)
                 if len(other) != len(unit):
@@ -73,7 +79,10 @@ def repeat_line(vault: str | Path, prompt: str, project: str | None, session_id:
                 if sim > best_sim and said_in != session and t - ts >= MIN_GAP_S:
                     best_sim, best_ts = sim, ts
             ask = best_sim > 0.0 and not asked_before and find_similar_rule(vault, prompt, project) is None
-            conn.execute("INSERT INTO said VALUES (?, ?, ?, ?, ?)", (t, session, model, int(ask or asked_before), unit.tobytes()))
+            conn.execute(
+                "INSERT INTO said VALUES (?, ?, ?, ?, ?)",
+                (t, session, model_key, int(ask or asked_before), unit.tobytes()),
+            )
             conn.execute("DELETE FROM said WHERE rowid NOT IN (SELECT rowid FROM said ORDER BY ts DESC LIMIT ?)", (MAX_ROWS,))
             conn.execute("COMMIT")
         if not ask:
