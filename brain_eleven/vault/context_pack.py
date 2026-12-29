@@ -15,6 +15,8 @@ from brain_eleven.runtime.token_estimate import ConservativeTokenEstimator
 from .frontmatter import escape_headings, extract_links, first_meaningful_sentence, note_description, soz_suffix
 from .index import (
     _connect,
+    _cycle_title,
+    _visible_cycles,
     _SQL_CHUNK,
     _same_note_version,
     _ensure_schema,
@@ -26,7 +28,6 @@ from .index import (
     _row_soz,
     _safe_meta,
     _scrub_secret_lines,
-    _shown_title,
     build_match_excerpt,
     index_db_path,
     origin_suffix,
@@ -223,7 +224,8 @@ def build_context_pack(
     db_path = index_db_path(vault_root)
     with closing(_connect(db_path)) as conn:
         _ensure_schema(conn, vault_root)
-        replaced = _replaced_paths(conn)
+        cycles: list[list[str]] = []
+        replaced = _replaced_paths(conn, cycles=cycles)
         all_rows = conn.execute(
             """
             SELECT rel_path, sha256, title, note_type, project, validity, visibility,
@@ -291,6 +293,7 @@ def build_context_pack(
             note_types=["standard"],
             tags=tags,
             auto_sync=False,
+            _pack_replaced=replaced,
         )
         if task_text
         else []
@@ -323,6 +326,7 @@ def build_context_pack(
             tags=tags,
             auto_sync=False,
             meta_out=vec_meta,
+            _pack_replaced=replaced,
         )
         if task_text
         else []
@@ -388,6 +392,7 @@ def build_context_pack(
             note_types=["open_questions"],
             tags=tags,
             auto_sync=False,
+            _pack_replaced=replaced,
         )
         if task_text
         else []
@@ -435,11 +440,14 @@ def build_context_pack(
             path: path.removesuffix("Kart.md") + "Denemeler.md"
             for path in paths if rows_by_rel[path]["note_type"] == "standard"
         }
-        wanted = sorted(paths | set(companions.values()))
+        wanted = paths | set(companions.values())
         current = {}
         with closing(_connect(db_path)) as conn:
             conn.execute("BEGIN")
-            replaced = _replaced_paths(conn)
+            cycles.clear()
+            replaced = _replaced_paths(conn, cycles=cycles)
+            wanted.update(path for cycle in cycles if paths.intersection(cycle) for path in cycle)
+            wanted = sorted(wanted)
             for start in range(0, len(wanted), _SQL_CHUNK):
                 batch = wanted[start : start + _SQL_CHUNK]
                 placeholders = ",".join("?" for _ in batch)
@@ -462,6 +470,15 @@ def build_context_pack(
         for candidates in candidates_by_section.values():
             candidates[:] = [(score, row) for score, row in candidates if row["rel_path"] not in changed]
 
+    eligible_peers = set()
+    for cycle in cycles:
+        for path in cycle:
+            peer = rows_by_rel.get(path)
+            if peer is None or (task_text and path in changed):
+                continue
+            if _row_eligible(peer) and not row_is_untrusted(peer) and not has_secret(peer["title"]):
+                eligible_peers.add(path)
+    conflicts = _visible_cycles(cycles, eligible_peers)
     sections_out: list[dict[str, Any]] = []
     for sec_name, share in _SECTION_SHARES:
         base_alloc = int(usable_budget * share) if share > 0 else (usable_budget - used_tokens)
@@ -472,7 +489,7 @@ def build_context_pack(
         for score, row in ([] if sec_name in skip else candidates_by_section[sec_name]):
             rel_path = row["rel_path"]
             sha = row["sha256"]
-            title = _shown_title(row)
+            title = _cycle_title(row, conflicts)
 
             if sec_name == "knowledge" and rel_path in suppressed_by_compilation:
                 continue

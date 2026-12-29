@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter
+from collections.abc import Callable
 from contextlib import closing
 from datetime import datetime, timezone
 from difflib import SequenceMatcher
@@ -1420,20 +1421,57 @@ def _replace_cycles(edges: list[tuple[str, str]]) -> list[list[str]]:
     return cycles
 
 
-def _replaced_paths(conn: sqlite3.Connection) -> set[str]:
+def _replaced_paths(conn: sqlite3.Connection, *, cycles: list[list[str]] | None = None) -> set[str]:
     """Notes that a live (not rejected/private) note names in its `yerine` field.
 
     Self-replacement and notes inside a `yerine` cycle are never hidden, so a wrong
     relation can't make every version disappear; doctor reports both.
     """
     edges, _ = _split_decision_edges(conn, _replaces_edges(conn, live_only=True))
-    in_cycle = {node for cycle in _replace_cycles(edges) for node in cycle}
+    active_cycles = _replace_cycles(edges)
+    if cycles is not None:
+        cycles.extend(active_cycles)
+    in_cycle = {node for cycle in active_cycles for node in cycle}
     hidden = {dst for src, dst in edges if src != dst and dst not in in_cycle}
     # B14: an explicit `yerine` link always wins; the implicit rule never hides a note another note replaces
     # explicitly in the other direction.
     explicit_src = {src for src, _ in edges}
     hidden.update(dst for src, dst in _implicit_replace_edges(conn) if src not in hidden and dst not in explicit_src)
     return hidden
+
+
+def _cycle_title(row: sqlite3.Row, conflicts: set[str]) -> str:
+    title = _shown_title(row)
+    return f"{title} [çelişki]" if row["rel_path"] in conflicts else title
+
+
+def _visible_cycles(cycles: list[list[str]], visible: set[str]) -> set[str]:
+    return {path for cycle in cycles if visible.issuperset(cycle) for path in cycle}
+
+
+def _cycle_conflicts(
+    conn: sqlite3.Connection,
+    cycles: list[list[str]],
+    eligible: Callable[[sqlite3.Row], bool],
+    *,
+    hits: set[str] | None = None,
+    trace_id: str | None = None,
+) -> set[str]:
+    """Check all peers, including those outside the result limit, without reading their bodies."""
+    peers = sorted({path for cycle in cycles if hits is None or hits.intersection(cycle) for path in cycle})
+    visible = set()
+    for start in range(0, len(peers), _SQL_CHUNK):
+        batch = peers[start : start + _SQL_CHUNK]
+        placeholders = ",".join("?" for _ in batch)
+        for peer in conn.execute(
+            "SELECT rel_path, title, note_type, project, validity, visibility, tags_json, frontmatter_json, trace_id "
+            f"FROM notes WHERE rel_path IN ({placeholders})", batch
+        ):
+            if trace_id is not None and peer["trace_id"] != trace_id:
+                continue
+            if eligible(peer) and not row_is_untrusted(peer) and not has_secret(peer["title"]):
+                visible.add(peer["rel_path"])
+    return _visible_cycles(cycles, visible)
 
 
 def replace_relation_problems(vault: str | Path) -> dict[str, list[Any]]:
@@ -1669,6 +1707,7 @@ def search_notes(
     mark_vector_hits: bool = False,
     trusted_only: bool = False,
     only_dropped: bool = False,
+    _pack_replaced: set[str] | None = None,
 ) -> list[dict[str, Any]]:
     """Search indexed vault notes with Turkish-aware prefix matching, project scoping, and optional hybrid vectors.
 
@@ -1685,6 +1724,7 @@ def search_notes(
     stale_marker = state_dir_for_vault(vault_root) / "index-stale.marker"
     if auto_sync or not db_path.is_file() or stale_marker.is_file():
         sync_vault(vault_root)
+        _pack_replaced = None
 
     from .embeddings import (
         CONTEXT_VECTOR_MIN_SIM,
@@ -1765,7 +1805,10 @@ def search_notes(
             conn.close()
             sync_vault(vault_root, force=True)
             conn = _connect(db_path)
-        replaced = _replaced_paths(conn)
+            _pack_replaced = None
+        cycles: list[list[str]] = []
+        graph_version = conn.execute("PRAGMA data_version").fetchone()[0] if vec_enabled and _pack_replaced is None else None
+        replaced = _pack_replaced if _pack_replaced is not None else _replaced_paths(conn, cycles=cycles)
 
         if not q_tokens and clean_trace_id is not None:
             meta_rows = conn.execute(
@@ -2010,6 +2053,18 @@ def search_notes(
                 active_parts.update({path: mixed[path] for path in verified})
                 vector_hits.update(verified)
             kw_results = visible
+        # A peer outside the hits can change the graph while the model runs. Read the
+        # refreshed edges and peer visibility in one snapshot, only after another writer commits.
+        if graph_version is not None:
+            conn.execute("BEGIN")
+            if conn.execute("PRAGMA data_version").fetchone()[0] != graph_version:
+                cycles.clear()
+                replaced = _replaced_paths(conn, cycles=cycles)
+                kw_results = [item for item in kw_results if item[1]["rel_path"] not in replaced]
+        conflicts: set[str] = set()
+        if cycles and not only_dropped:
+            hits = {row["rel_path"] for _, row, _, _ in kw_results[:limit]}
+            conflicts = _cycle_conflicts(conn, cycles, lambda row: filter_row(row)[0], hits=hits, trace_id=clean_trace_id)
     finally:
         conn.close()
 
@@ -2026,7 +2081,7 @@ def search_notes(
         results.append(
             {
                 "rel_path": row["rel_path"],
-                "title": _shown_title(row),
+                "title": _cycle_title(row, conflicts),
                 "score": round(score, 3),
                 "snippet": _make_snippet(part or body_text, snippet_tokens),
                 "project": _safe_meta(note_project),
@@ -2382,6 +2437,28 @@ def build_query_context(
 ) -> dict[str, Any]:
     """Compile bounded, secret-filtered Markdown excerpts for *query*."""
     clean_trace_id = validate_trace_id(trace_id) if trace_id is not None else None
+
+    def context_conflicts(conn: sqlite3.Connection, cycles: list[list[str]], replaced: set[str]) -> set[str]:
+        if not cycles:
+            return set()
+        wanted_types = {str(t).strip().lower() for t in (note_types or []) if str(t).strip()}
+        wanted_tags = set()
+        tag_dict_data = None
+        if tags:
+            from .tags import canonicalize_tags, load_tag_dictionary
+
+            tag_dict_data = load_tag_dictionary(vault_root)
+            wanted_tags = set(canonicalize_tags(vault_root, tags, dict_data=tag_dict_data))
+
+        def eligible(row: sqlite3.Row) -> bool:
+            return _filter_row_eligible(
+                row, vault_root=vault_root, project_norm=normalize_turkish(project) if project else "",
+                all_projects=all_projects, include_archive=False, allow_daily=False, allow_synonyms=False,
+                wanted_types=wanted_types, wanted_tags=wanted_tags, tag_dict_data=tag_dict_data, replaced=replaced,
+            )[0]
+
+        return _cycle_conflicts(conn, cycles, eligible, trace_id=clean_trace_id)
+
     vec_meta: dict[str, Any] = {}
     hits = search_notes(
         vault,
@@ -2417,9 +2494,14 @@ def build_query_context(
                     """
                 ).fetchall():
                     if _norm_rel_fold(mrow["rel_path"]) == map_fold:
+                        conflicts = set()
+                        if '"yerine"' in mrow["frontmatter_json"]:
+                            cycles: list[list[str]] = []
+                            replaced = _replaced_paths(conn, cycles=cycles)
+                            conflicts = context_conflicts(conn, cycles, replaced)
                         map_hit = {
                             "rel_path": mrow["rel_path"],
-                            "title": _shown_title(mrow),
+                            "title": _cycle_title(mrow, conflicts),
                             "score": 10.0,
                             "snippet": _make_snippet(mrow["body"], []),
                             "project": _safe_meta((mrow["project"] or "").strip()),
@@ -2506,7 +2588,9 @@ def build_query_context(
         seen_paths = {h["rel_path"] for h in selected}
         total_linked = 0
         with closing(_connect(db_path)) as conn:
-            replaced = _replaced_paths(conn)
+            cycles = []
+            replaced = _replaced_paths(conn, cycles=cycles)
+            conflicts = context_conflicts(conn, cycles, replaced)
             for src_hit in primary_selected:
                 if total_linked >= 6 or used_chars >= max_chars:
                     break
@@ -2544,7 +2628,7 @@ def build_query_context(
                     total_linked += 1
                     t_target = re.sub(r"\.md$", "", t_rel, flags=re.IGNORECASE)
                     src_target = re.sub(r"\.md$", "", src_rel, flags=re.IGNORECASE)
-                    t_title = _shown_title(row)
+                    t_title = _cycle_title(row, conflicts)
                     t_soz = "" if row_is_untrusted(row) else _row_soz(row["frontmatter_json"])
                     origin = origin_suffix(row["project"] or "", project)
                     header = f"### [[{t_target}]] ({t_title}) *(via [[{src_target}]])*{soz_suffix(t_soz)}{origin}"

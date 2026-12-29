@@ -11,6 +11,7 @@ import pytest
 from brain_eleven.__main__ import main
 from brain_eleven.runtime.retrieval_eval import check_retrieval_gate
 from brain_eleven.vault import build_context_pack, init_vault, note_create, note_read, search_notes, standard_init
+from brain_eleven.vault import index as vault_index
 from brain_eleven.vault.index import build_query_context
 
 
@@ -19,6 +20,59 @@ def isolated_state(tmp_path, monkeypatch):
     monkeypatch.setenv("BRAIN_ELEVEN_STATE_DIR", str(tmp_path / "b11_state"))
     monkeypatch.delenv("BRAIN_ELEVEN_DEFAULT_VAULT", raising=False)
     monkeypatch.delenv("ORCHESTRA_TRACE_ID", raising=False)
+
+
+@pytest.mark.parametrize("peer", [
+    {}, {"visibility": "private"}, {"validity": "rejected"}, {"trust": "untrusted"},
+    {"project": "Beta"}, {"type": "standard"}, {"tags": ["baska"]}, {"soz": "eleven-karar"},
+])
+def test_cycle_warning_requires_visible_peers(tmp_path, peer):
+    vault = tmp_path / "kasa"
+    init_vault(vault)
+    fields = {"project": "Alpha", "type": "learning", "tags": ["renk"], "soz": "ajan"}
+    for name, target, extra in [("Ilk", "Ikinci", {}), ("Ikinci", "Ucuncu", {}), ("Ucuncu", "Ilk", peer)]:
+        project = extra.get("project", "Alpha")
+        path = f"Projeler/{project}/{name}.md"
+        text = f"# {name}\n\nKobalt {name}."
+        note_create(vault, path, text, frontmatter={**fields, **extra, "yerine": [f"[[{target}]]"]})
+    scope = {"project": "Alpha", "tags": ["renk"], "note_types": ["learning"]}
+    hits = search_notes(vault, "kobalt", **scope)
+    context = build_query_context(vault, "kobalt", **scope)
+    pack = build_context_pack(vault, "kobalt", budget=1000, index=True, **scope)
+    items = [item for section in pack["sections"] for item in section["items"]]
+    assert hits and items
+    for title in [item["title"] for item in hits + items]:
+        assert ("çelişki" in title) == (not peer)
+    for output in (context["text"], pack["markdown"]):
+        assert ("çelişki" in output) == (not peer)
+    assert "çelişki" not in note_read(vault, "Projeler/Alpha/Ilk.md")["body"]
+    if not peer:
+        assert len(hits) == len(items) == 3
+        assert "çelişki" in search_notes(vault, "kobalt", limit=1, **scope)[0]["title"]
+    if "soz" in peer:
+        assert hits[0]["soz"] == "eleven-karar"
+
+
+def test_cycle_warning_trace_and_pack_scan_count(tmp_path, monkeypatch):
+    vault = tmp_path / "kasa"
+    init_vault(vault)
+    trace = "tr-20261204-a1b2c3d4"
+    for name, peer, trace_id in [("A", "B", trace), ("B", "A", "tr-20261204-b1c2d3e4")]:
+        note_create(vault, f"Bilgi/Kavramlar/{name}.md", f"# {name}\n\nKobalt {name}.",
+                    frontmatter={"trace_id": trace_id, "yerine": f"[[{peer}]]"})
+    assert "çelişki" not in search_notes(vault, "kobalt", trace_id=trace)[0]["title"]
+    calls = []
+    original = vault_index._replace_cycles
+
+    def counted(edges):
+        calls.append(1)
+        return original(edges)
+
+    monkeypatch.setattr(vault_index, "_replace_cycles", counted)
+    pack = build_context_pack(vault, "kobalt", budget=200)
+    assert "çelişki" in pack["markdown"]
+    assert pack["used"] <= pack["budget"]
+    assert len(calls) == 2  # Initial snapshot and post-search revalidation.
 
 
 @pytest.mark.parametrize("pin", [True, False])

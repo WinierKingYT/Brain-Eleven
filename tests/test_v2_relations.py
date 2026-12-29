@@ -77,9 +77,15 @@ def test_yerine_cycle_hides_nothing_and_doctor_reports(tmp_path):
     note_create(vault, "Bilgi/Kavramlar/A.md", "# A\n\ndongutest bir.", frontmatter={"yerine": "[[B]]"}, allow_similar=True)
     note_create(vault, "Bilgi/Kavramlar/B.md", "# B\n\ndongutest iki.", frontmatter={"yerine": "[[A]]"}, allow_similar=True)
     note_create(vault, "Bilgi/Kavramlar/C.md", "# C\n\nkendini.", frontmatter={"yerine": "[[C]]"}, allow_similar=True)
-    paths = {h["rel_path"] for h in search_notes(vault, "dongutest")}
+    hits = search_notes(vault, "dongutest")
+    paths = {h["rel_path"] for h in hits}
     assert paths == {"Bilgi/Kavramlar/A.md", "Bilgi/Kavramlar/B.md"}
-    assert search_notes(vault, "kendini")
+    assert all("çelişki" in hit["title"] for hit in hits)
+    assert "çelişki" not in search_notes(vault, "kendini")[0]["title"]
+
+    note_create(vault, "Bilgi/Kavramlar/D.md", "# D\n\nAramaiz [[A]]")
+    ctx = build_query_context(vault, "aramaiz", with_links=True)
+    assert "çelişki" in ctx["hits"][1]["title"]
 
     report = doctor(vault, home=tmp_path / "home")
     assert report["quality"]["replace_self"] == ["Bilgi/Kavramlar/C.md"]
