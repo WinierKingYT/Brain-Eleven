@@ -13,6 +13,23 @@ from brain_eleven.vault.paths import is_safe_vault_file
 FIXTURE = Path(__file__).resolve().parents[1] / "evals" / "retrieval" / "fixture_vault"
 
 
+def test_uninspectable_note_is_not_treated_as_missing(tmp_path, monkeypatch):
+    note = tmp_path / "note.md"
+    note.write_text("x", encoding="utf-8")
+    assert is_safe_vault_file(tmp_path, tmp_path / "new.md")
+    original = os.lstat
+
+    def deny_note(path, *args, **kwargs):
+        if Path(path) == note:
+            raise PermissionError
+        return original(path, *args, **kwargs)
+
+    # Windows can report False from lexists for an inaccessible path.
+    monkeypatch.setattr(os.path, "lexists", lambda path: False)
+    monkeypatch.setattr(os, "lstat", deny_note)
+    assert not is_safe_vault_file(tmp_path, note)
+
+
 def _old_scan(vault_root: Path) -> list[tuple[str, int, int]]:
     """The pre-B18 scan (os.walk + is_safe_vault_file per path), kept as the reference."""
     found = []
