@@ -434,3 +434,25 @@ def test_new_session_is_told_when_the_card_misses_later_messages(tmp_path):
     assert "**Son istek:** Girişi düzelt" in _start(vault, repo, "b")
     _say(vault, repo, "a", "Rengi mavi yap")
     assert "güncel olmayabilir:** Girişi düzelt" in _start(vault, repo, "c")
+
+def test_compact_card_keeps_source_and_uncertainty_in_brief_text():
+    from brain_eleven.vault import hooks
+
+    card = {
+        "last_request": "Kuyruğu bitir",
+        "summary": "Kuyruk tasarımı konuşuldu",
+        "transcript": "a.jsonl",
+        "user_events": 1,
+        "user_limits": [
+            {"text": "Yayınlama."},
+            {"text": "Test etme.", "state": "lifted", "by": "Test et.", "by_at": "2"},
+        ],
+    }
+    ctx = hooks._compact_card_text(card, {"user_events": 2}, None)
+    assert len(ctx) < 550
+    assert "UNKNOWN: karttan sonra 1 kullanıcı mesajı" in ctx
+    assert "Güncel istek bilinmiyor" in ctx and "sınırlar değişmiş olabilir" in ctx
+    assert "eksik olabilir" in ctx and "Yayınlama." in ctx
+    assert "özette geçse de uyma" in ctx and "«Test etme.» yerine: «Test et.», 2" in ctx
+    assert "güncel olmayabilir:** Kuyruğu bitir" in ctx
+    assert "Kuyruk tasarımı konuşuldu" in ctx and "Kaynak (oturum kaydı): a.jsonl" in ctx
