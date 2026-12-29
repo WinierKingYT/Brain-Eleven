@@ -1316,7 +1316,7 @@ def _build_session_start_response(
         if show_fb:
             fb_lines = []
             if fb_data.get("summary"):
-                fb_lines.append(f"- **Yedek sıkıştırma özeti:** {fb_data['summary']}")
+                fb_lines.append(f"- **Sıkıştırma özeti:** {fb_data['summary']}")
             if fb_data.get("last_prompt"):
                 writer = sess if fb_data is own_card else _state_of_card(vault_root, fb_data)
                 seen = _count(writer.get("user_events"))
@@ -2041,7 +2041,7 @@ def _limit_lines(card: dict[str, Any]) -> list[str]:
     lines: list[str] = []
     if held:
         shown = fitted([held_line(rec) for rec in held], COMPACT_LIMITS_CHARS)
-        lines.append("- **Kullanıcının koyduğu sınırlar** (en yeni üstte; kaydın son bölümünden kelimeyle bulundu, eksik olabilir):")
+        lines.append("- **Kullanıcının koyduğu sınırlar** (en yeni önce; kaydın sonunda sözcükle arandı, eksik olabilir):")
         lines += shown
         hidden = len(held) - len(shown) + int(card.get("limits_dropped") or 0)
         if hidden:
@@ -2051,7 +2051,7 @@ def _limit_lines(card: dict[str, Any]) -> list[str]:
             [f"  - «{_fit_text(rec['text'], 120)}» yerine: «{_fit_text(str(rec.get('by') or ''), 120)}»{source(rec, 'by_at')}" for rec in ended],
             COMPACT_ENDED_CHARS,
         )
-        lines.append("- **Kullanıcının kaldırdığı ya da değiştirdiği sınırlar** (geçerli DEĞİL, özette geçse de uyma):")
+        lines.append("- **Kullanıcının kaldırdığı ya da değiştirdiği sınırlar** (geçersiz, özette geçse de uyma):")
         lines += shown
         if len(ended) > len(shown):
             lines.append(f"  - ({len(ended) - len(shown)} tanesi sığmadı)")
@@ -2074,14 +2074,14 @@ def _compact_card_text(card: dict[str, Any] | None, sess: dict[str, Any], transc
     missed = _count(sess.get("user_events")) - _count((card or {}).get("user_events"))
     if card is None or not (request or card.get("summary")):
         return (
-            f"{head}\nUNKNOWN: bu oturumun kartı yok, son istek ve sınırlar bilinmiyor. Başka oturumun kartı gösterilmedi. "
+            f"{head}\nUNKNOWN: bu oturumun kartı yok. Son istek ve sınırlar bilinmiyor. "
             f"Kaynak (oturum kaydı): {source}"
         )
     lines = [head]
     if missed > 0:
         lines.append(
-            f"- UNKNOWN: karttan sonra {missed} kullanıcı mesajı daha görüldü, içerikleri bu kartta yok. "
-            "Güncel istek bilinmiyor, sınırlar da değişmiş olabilir."
+            f"- UNKNOWN: karttan sonra {missed} kullanıcı mesajı eksik. "
+            "Güncel istek bilinmiyor, sınırlar değişmiş olabilir."
         )
     elif card.get("unseen") is None:
         lines.append("- Mesaj sayacı yok: son isteğin güncel olduğu doğrulanamadı.")
@@ -2095,11 +2095,11 @@ def _compact_card_text(card: dict[str, Any] | None, sess: dict[str, Any], transc
     if request:
         cut = _fit_text(request, COMPACT_REQUEST_CHARS)
         total = int(card.get("last_request_chars") or len(request))
-        note = f" (istek {total} karakter, başı gösterildi, tamamı oturum kaydında)" if total > len(cut) else ""
+        note = f" ({total} karakter, başı gösterildi, tamamı oturum kaydında)" if total > len(cut) else ""
         label = "Kayıtta görülen son istek, güncel olmayabilir" if missed > 0 or card.get("stale", True) else "Son istek"
         lines.append(f"- **{label}:** {cut}{note}")
     if card.get("summary"):
-        lines.append(f"- **Yedek sıkıştırma özeti:** {card['summary']}")
+        lines.append(f"- **Sıkıştırma özeti:** {card['summary']}")
     earlier = [str(x) for x in card.get("earlier_prompts") or [] if str(x).strip()]
     if earlier:
         lines.append("- **Önceki istekler:** " + " · ".join(earlier))
