@@ -62,15 +62,38 @@ geçemez (`tests/test_v2_status_file.py`): biten işin ayrıntısı PR'da ve
 
 ## Sırada
 
-### 2.24.0’dan sonra toparlama (27 Aralık)
+### 2.31 sonrası · Sekiz dönem
 
-**Önce ölç, sonra düzelt.** Sonuç tek cümleye sığacak. Örneğin “Brain, daha önce görmediği N sorunun K tanesinde doğru notu ilk üçte getirdi.” İlgisiz mesajdaki yanlış önerileri ayrıca say. Yeni özellik, komut, beceri, not alanı veya hook olayı yok. İstisnayı Eleven belirler. Yeni fikirleri burada birer satır beklet.
+Karşılaştırma tabanı `971eb84`. Kurulu `dc8093b` ayrı gözlemde kalır. Önceki kazanımları yeniden sayma. Numaralar çalışma sırası, yayın etiketi değil. Her aşamada yalnız ölçülen soruna müdahale et. Kazanç yoksa adayı bırak. Haftada en çok üç PR. Yeni komut, beceri, not alanı veya hook olayı ekleme.
 
-Aşağıdaki numaralar iş sırasını gösterir. Gerçek sürümü [CHANGELOG](CHANGELOG.md) kuralları belirler. Ölçüme başlamadan önce mevcut davranışı kaydet. Her karşılaştırmada aynı koşullarda çalışan iki sürümün commit’ini, işletim sistemini, istemciyi, Ollama durumunu ve örnek sayısını belirt.
+**Performans**
+- [x] 2.31 · Windows, model kapalı, örnek kasa. `tests/measure_hooks.py --detail --warm 112 --cold 23` ile 320 doğrudan, 39 ayrıntılı çift eşit. Süreç P95 (ms) soğuk 1022, sıcak 507, basit 234, arama 433. Ayrıntı her on çiftten birinde. Model açık ölçüm bekliyor.
+- [ ] 2.32 · Açılış, model beklemesi ve eşitleme. On eşzamanlı açılışı, dışarıdan değişen ve gizlenen notu sına. İlk doğru yanıta bekleme taşıma.
+- [ ] 2.33 · Yeni, devam ve sıkıştırma sonrası açılışta aynı kaynak ve kapsamdaki tekrarları azalt. Başlangıç bağlamı hedefi −%35.
+- [ ] 2.34 · Basit mesaj P95 hedefi −%25. Gerçek düzeltme ve tekrar uyarısı kaybolmasın.
+- [ ] 2.35 · Büyük kasada arama ve vektör maliyetini azalt. Aynı vektörle sonuç, sıra, kapsam ve alıntı değişmesin.
+- [ ] 2.36 · Aynı görevlerde toplam ek bağlam −%25, açılış ve mesaj P95 ayrı ayrı −%30. Geri okuma, alt ajan ve tur sonunu say. Kritik kayıp ve yeni yanlış bağlam sıfır olmalı.
 
-1. **2.28–2.29 tamamlanan işler.** Kurulum ve başlangıç ölçümü yukarıda. Önceki aşamaların sonuçları #259–264’te kayıtlı.
-2. **2.30 — Son kalite kontrolü.** Kullanımın ölçülemediği durumları başarı veya başarısızlık olarak sunma. Yeni özellik ekleme. Gerçek kayıtlardaki hataları önceliklendir. `map` korunacak, v2’de komut silme.
-3. **3.0 kararı — 14 gün normal kullanım.** Yalnız hata düzelt. Not kaybı, gizli bilgi sızıntısı veya sessiz çalışma kesintisinde düzeltmeden sonra süreyi baştan başlat. Başlangıç ve son karneyi yan yana koy. README, ARCHITECTURE ve KULLANIM’ı doğrula. Onaylı geriye uyumsuz değişiklik varsa 3.0’a geç, yoksa v2’de kal. Etiket herkese açık yayını tetikler, önce Eleven’ın onayını al.
+**Hafıza ve öğrenme**
+- [ ] 2.37 · Tekrarın nedenini araştır. Notu açma, doğru uygulama ve bilinmeyen sonucu ayır.
+- [ ] 2.38 · Sonuçtan kanıtlı aday çıkar. Aynı olayı çoğaltma, ajan varsayımını kullanıcı kararı sayma.
+- [ ] 2.39 · Eski ve çelişkili dersleri kart, arama ve pakette birlikte ele. Tarihsel sorguyu koru.
+- [ ] 2.40 · İlişkili deneyimi yalnız uygun projeye taşı. Karşı örneklerde yanlış aktarım artmasın.
+- [ ] 2.41 · Tercihleri bağlamına göre değerlendir. Önce sessiz ölç, yararlı uyarı hedefi en az %80.
+- [ ] 2.42 · Temiz ajan oturumlarında kurallar, performans sürümü ve öğrenme sürümünü karşılaştır. On olumlu ve on karşı örnekte doğru uygulama ve maliyeti ölç. Yanlış aktarım artmasın.
+
+**Sonraki dönemler** · İlk iki dönemin doğrulaması sonrası sıralamayı güncelle. Her numara ayrı yayın gerektirmez.
+
+- 2.43–2.48 · Kaynak bağlantısı, kontrollü deney, karar geçmişi, kapsam istisnası, iki bağlantı üzerinden arama, kör değerlendirme. Nedeni model değerlendirir. Brain ilgili ve yetkili kanıtı getirir. Yanlış proje ve uydurma neden sıfır.
+- 2.49–2.54 · Çalışma alışkanlığı, görsel tercih gerekçesi, kalite koşulu, iletişim, tercih değişimi ve karşı örnekler. Açık güncel talimat öncelikli. Beğeniden yetki türetme.
+- 2.55–2.60 · Ajanlar arası aktarımda görev başarısı ve tekrarlanan hata. Görev dağıtımı dışarıda kalır.
+- 2.61–2.66 · Proaktif uyarıların yararını önce sessiz ölç.
+- 2.67–2.72 · Kanıta göre iyileştirme öner, bağımsız denetle. Yetki veya kural değiştirme.
+- 2.73–2.78 · Kurtarma, model geçişi ve kademeli yük. Kaynak elverirse bir milyon yapay not.
+
+Gizlilik, yetki, proje sınırı veya geçerli kullanıcı kuralı ihlalinde adayı durdur. Yalnız ilgili kodu geri al, kullanıcı notlarını ezme. Gerçek kullanım verisiyle bir sonraki sorunu seç.
+
+**3.0 kararı — 14 gün normal kullanım.** Yalnız hata düzelt. Not kaybı, gizli bilgi sızıntısı veya sessiz çalışma kesintisinde düzeltmeden sonra süreyi baştan başlat. Başlangıç ve son karneyi yan yana koy. README, ARCHITECTURE ve KULLANIM’ı doğrula. Onaylı geriye uyumsuz değişiklik varsa 3.0’a geç, yoksa v2’de kal. Etiket herkese açık yayını tetikler, önce Eleven’ın onayını al.
 
 Her aşamayı ayrı PR’larla yürüt. Önce kısa planı PR açıklamasına yaz. Her PR için hata düzeltme, ölçüm, sadeleştirme veya hızlandırmadan birini seç. Önce/sonra sayılarını yaz. Bağımsız inceleyen değişikliği okumadan önce kendi örneklerini hazırlayıp çalıştırır, sonra son hali denetler. Ayar ve saklı örnekleri ayır. Saklı seti yalnız sürüm sonunda bir kez aç, sonuçtan sonra aynı örneklerle yeniden puanlama yapma. Windows ve Ubuntu testleri yeşil, inceleme temiz ve dal çakışmasızsa birleştir. Force-push yok.
 
