@@ -1630,6 +1630,17 @@ def _apply_temporal_span(
     return out
 
 
+def _same_note_version(original: sqlite3.Row, current: sqlite3.Row) -> bool:
+    # Frontmatter includes shared scope and trust. Check indexed fields independently of the hash.
+    return (
+        original["sha256"] == current["sha256"]
+        and original["visibility"] == current["visibility"]
+        and original["project"] == current["project"]
+        and original["validity"] == current["validity"]
+        and original["frontmatter_json"] == current["frontmatter_json"]
+    )
+
+
 @_repairs_index
 def search_notes(
     vault: str | Path,
@@ -1808,15 +1819,25 @@ def search_notes(
                 trusted_only=trusted_only,
             )
 
-        def load_bodies(paths: list[str]) -> None:
+        def current_paths(paths: list[str], expected: dict[str, sqlite3.Row], *, bodies: bool) -> set[str]:
+            current = set()
+            fields = "rel_path, sha256, visibility, project, validity, frontmatter_json"
+            if bodies:
+                fields += ", body, norm_title, norm_body"
             for start in range(0, len(paths), _SQL_CHUNK):
                 batch = paths[start : start + _SQL_CHUNK]
                 placeholders = ",".join("?" for _ in batch)
                 for b_row in conn.execute(
-                    f"SELECT rel_path, body, norm_title, norm_body FROM notes WHERE rel_path IN ({placeholders})",
+                    f"SELECT {fields} FROM notes WHERE rel_path IN ({placeholders})",
                     batch,
                 ):
-                    body_map[b_row["rel_path"]] = (b_row["body"], b_row["norm_title"], b_row["norm_body"])
+                    rp = b_row["rel_path"]
+                    if not _same_note_version(expected[rp], b_row):
+                        continue
+                    current.add(rp)
+                    if bodies:
+                        body_map[rp] = (b_row["body"], b_row["norm_title"], b_row["norm_body"])
+            return current
 
         pre_scored: list[tuple[float, sqlite3.Row, str]] = []
         for row in meta_rows:
@@ -1845,12 +1866,15 @@ def search_notes(
             top_k = max(kw_limit * 4, 32)
             shortlisted = pre_scored[:top_k]
             short_paths = [item[1]["rel_path"] for item in shortlisted]
-            load_bodies(short_paths)
+            kw_meta = {row["rel_path"]: row for _, row, _ in shortlisted}
+            current_paths(short_paths, kw_meta, bodies=True)
 
             scored_with_phrase: list[tuple[float, sqlite3.Row, str, str]] = []
             for base_score, row, note_project in shortlisted:
                 rel_path = row["rel_path"]
-                body_text, norm_title, norm_body = body_map.get(rel_path, ("", "", ""))
+                if rel_path not in body_map:
+                    continue
+                body_text, norm_title, norm_body = body_map[rel_path]
                 score = base_score
                 if norm_query and (norm_query in norm_title or norm_query in norm_body):
                     score += 2.0
@@ -1881,6 +1905,7 @@ def search_notes(
             eff_timeout = vector_timeout if vector_timeout is not None else EMBED_CONTEXT_TIMEOUT_S
             eff_min_sim = vector_min_sim if vector_min_sim is not None else CONTEXT_VECTOR_MIN_SIM
             best_chunks: dict[str, tuple[int, int]] = {}
+            expected = {rp: row for rp, (row, _) in allowed_meta.items()}
             vec_ranked, vec_meta = vector_search_allowed(
                 conn,
                 list(allowed_meta.keys()),
@@ -1889,18 +1914,24 @@ def search_notes(
                 timeout=eff_timeout,
                 min_sim=eff_min_sim,
                 chunks_out=best_chunks,
+                expected=expected,
             )
             if vec_meta.get("vector_reason") == "timeout":
                 load_model_in_background(vault_root)
 
+            # The model may have been waiting while another connection edited the notes.
+            if kw_results:
+                kw_meta = {row["rel_path"]: row for _, row, _, _ in kw_results}
+                current = current_paths(list(kw_meta), kw_meta, bodies=False)
+                kw_results = [item for item in kw_results if item[1]["rel_path"] in current]
             if vec_meta.get("vector") == "on" and vec_ranked:
                 kw_paths = [row["rel_path"] for _, row, _, _ in kw_results]
                 vec_paths = [rp for rp, _ in vec_ranked]
                 vector_hits = dict(vec_ranked)
                 fused_raw = rrf_fuse(kw_paths, vec_paths, k=RRF_K, scale=RRF_SCALE)
                 fused_paths = [rp for rp, _ in fused_raw[: max(limit * 2, VECTOR_TOP_K)]]
-                missing_bodies = [rp for rp in fused_paths if rp not in body_map]
-                load_bodies(missing_bodies)
+                missing_bodies = [rp for rp in fused_paths if rp not in kw_paths]
+                current = current_paths(missing_bodies, expected, bodies=True)
 
                 kw_by_path = {row["rel_path"]: (row, note_project, sc) for sc, row, note_project, _ in kw_results}
                 vec_only = {rp: chunk for rp, chunk in best_chunks.items() if rp not in kw_by_path}
@@ -1909,7 +1940,7 @@ def search_notes(
                     kw_entry = kw_by_path.get(rp)
                     if kw_entry is not None:
                         row, note_project, kw_sc = kw_entry
-                    elif rp in allowed_meta:
+                    elif rp in current:
                         row, note_project = allowed_meta[rp]
                         kw_sc = 0.0
                     else:
