@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from array import array
 from collections import Counter
+from collections.abc import Iterator
 from contextlib import closing
 from datetime import datetime, timezone
 import json
@@ -960,6 +961,7 @@ def vector_search_allowed(
     min_sim: float,
     top_k: int = VECTOR_TOP_K,
     chunks_out: dict[str, tuple[int, int]] | None = None,
+    expected: dict[str, sqlite3.Row] | None = None,
 ) -> tuple[list[tuple[str, float]], dict[str, Any]]:
     """Score *allowed_paths* by max chunk cosine similarity against *query*; fail open.
 
@@ -982,24 +984,28 @@ def vector_search_allowed(
     model = str(cfg.get("model") or DEFAULT_EMBED_MODEL)
     dims = cfg.get("dims")
 
-    from .index import _SQL_CHUNK
+    from .index import _SQL_CHUNK, _same_note_version
 
-    rows: list[sqlite3.Row] = []
     dims_clause = " AND v.dims = ?" if isinstance(dims, int) and dims > 0 else ""
-    for start in range(0, len(allowed_paths), _SQL_CHUNK):
-        batch = allowed_paths[start : start + _SQL_CHUNK]
-        placeholders = ",".join("?" for _ in batch)
-        params: list[Any] = list(batch) + [model]
-        if dims_clause:
-            params.append(dims)
-        rows.extend(
-            conn.execute(
-                f"SELECT v.rel_path, v.chunk, v.dims, v.norm, v.vec FROM vectors v JOIN notes n ON n.rel_path = v.rel_path AND n.sha256 = v.sha256"
-                f" WHERE v.rel_path IN ({placeholders}) AND v.model = ?{dims_clause} ORDER BY v.rel_path, v.chunk",
-                params,
-            ).fetchall()
-        )
-    if not rows:
+    def batches() -> Iterator[tuple[str, list[Any]]]:
+        for start in range(0, len(allowed_paths), _SQL_CHUNK):
+            batch = allowed_paths[start : start + _SQL_CHUNK]
+            placeholders = ",".join("?" for _ in batch)
+            params: list[Any] = batch + [model]
+            if dims_clause:
+                params.append(dims)
+            source = (
+                "FROM vectors v JOIN notes n ON n.rel_path = v.rel_path AND n.sha256 = v.sha256"
+                f" WHERE v.rel_path IN ({placeholders}) AND v.model = ?{dims_clause}"
+            )
+            yield source, params
+
+    # Release the read cursor before waiting for the model.
+    for source, params in batches():
+        with closing(conn.execute(f"SELECT 1 {source} LIMIT 1", params)) as cursor:
+            if cursor.fetchone() is not None:
+                break
+    else:
         return [], {"vector": "off", "vector_reason": "no_vectors"}
 
     try:
@@ -1025,22 +1031,38 @@ def vector_search_allowed(
 
     best_sim: dict[str, float] = {}
     best_chunk: dict[str, int] = {}
-    for row in rows:
-        if int(row["dims"]) != q_dims:
-            continue
-        v_norm = float(row["norm"])
-        if v_norm <= 0.0:
-            continue
-        v_arr = array("f")
-        v_arr.frombytes(row["vec"])
-        sim = _DOT_FN(q_unit, v_arr) / v_norm
-        rp = row["rel_path"]
-        prev = best_sim.get(rp)
-        if prev is None or sim > prev:
-            best_sim[rp] = sim
-            best_chunk[rp] = int(row["chunk"])
+    counts: Counter[str] = Counter()
+    fields = "v.rel_path, v.chunk, v.dims, v.norm, v.vec"
+    if expected is not None:
+        fields += ", n.sha256, n.visibility, n.project, n.validity, n.frontmatter_json"
+    for source, params in batches():
+        sql = f"SELECT {fields} {source} ORDER BY v.rel_path, v.chunk"
+        with closing(conn.execute(sql, params)) as cursor:
+            for row in cursor:
+                rp = row["rel_path"]
+                if expected is not None and not _same_note_version(expected[rp], row):
+                    continue
+                if chunks_out is not None:
+                    counts[rp] += 1
+                chunk = row["chunk"]
+                if row["dims"] != q_dims or not isinstance(chunk, int):
+                    continue
+                v_norm = row["norm"]
+                if not isinstance(v_norm, (int, float)) or v_norm <= 0.0 or not math.isfinite(v_norm):
+                    continue
+                v_arr = array("f")
+                blob = row["vec"]
+                if not isinstance(blob, bytes) or len(blob) != q_dims * v_arr.itemsize:
+                    continue
+                v_arr.frombytes(blob)
+                sim = _DOT_FN(q_unit, v_arr) / v_norm
+                if not math.isfinite(sim):
+                    continue
+                prev = best_sim.get(rp)
+                if prev is None or sim > prev:
+                    best_sim[rp] = sim
+                    best_chunk[rp] = chunk
     if chunks_out is not None:
-        counts = Counter(row["rel_path"] for row in rows)
         chunks_out.update({rp: (chunk, counts[rp]) for rp, chunk in best_chunk.items()})
 
     ranked = [(rp, round(sim, 6)) for rp, sim in best_sim.items() if sim >= min_sim]

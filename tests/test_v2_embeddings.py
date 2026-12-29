@@ -7,11 +7,16 @@ import math
 import os
 from pathlib import Path
 import socket
+import sqlite3
+from array import array
+from contextlib import closing
 
 import pytest
 
 from brain_eleven.__main__ import main
 from brain_eleven.runtime.retrieval_eval import check_retrieval_gate, run_retrieval_eval
+from brain_eleven.vault import embeddings
+from brain_eleven.vault.index import index_db_path
 from brain_eleven.vault import (
     HOOK_VECTOR_MIN_SIM,
     EmbedError,
@@ -600,6 +605,131 @@ def test_equal_chunks_give_the_first_one_every_time(tmp_path, monkeypatch):
     vault, _ = _pump_vault(tmp_path, monkeypatch, body)
     parts = {search_notes(vault, "zzsoru", all_projects=True)[0]["vector_part"] for _ in range(5)}
     assert len(parts) == 1 and "Pompa sigortası kilerde" in parts.pop()
+
+
+@pytest.mark.parametrize("change", ["private", "project", "sha", "private_keyword", "timeout"])
+def test_model_wait_cannot_mix_note_versions(tmp_path, monkeypatch, change):
+    vault, _ = _pump_vault(tmp_path, monkeypatch, PUMP)
+    db = index_db_path(vault)
+    path = "Bilgi/Kararlar/ev.md"
+    calls = []
+
+    def embed(texts, model, dims, timeout):
+        calls.append(texts)
+        with closing(sqlite3.connect(db, timeout=0)) as writer, writer:
+            writer.execute("UPDATE notes SET body='SYNTHETIC_PRIVATE' WHERE rel_path=?", (path,))
+            if change in {"private", "private_keyword", "timeout"}:
+                writer.execute("UPDATE notes SET visibility='private' WHERE rel_path=?", (path,))
+            if change == "project":
+                writer.execute("UPDATE notes SET project='other' WHERE rel_path=?", (path,))
+            if change in {"private", "sha"}:
+                writer.execute("UPDATE notes SET sha256='new' WHERE rel_path=?", (path,))
+                writer.execute("UPDATE vectors SET sha256='new' WHERE rel_path=?", (path,))
+        if change == "timeout":
+            raise TimeoutError
+        return [[1.0, 0.0]]
+
+    set_embed_fn_override(embed)
+    query = "pompa" if change in {"private_keyword", "timeout"} else "zzsoru"
+    hits = search_notes(vault, query, project="here", auto_sync=False)
+    assert calls
+    assert all(hit["rel_path"] != path for hit in hits)
+
+
+def test_note_becoming_private_after_vector_ranking_is_not_returned(tmp_path, monkeypatch):
+    vault, _ = _pump_vault(tmp_path, monkeypatch, PUMP)
+    rank = embeddings.vector_search_allowed
+
+    def rank_then_edit(*args, **kwargs):
+        ranked, meta = rank(*args, **kwargs)
+        assert ranked
+        with closing(sqlite3.connect(index_db_path(vault), timeout=0)) as writer, writer:
+            writer.execute("UPDATE notes SET visibility='private', body='SYNTHETIC_PRIVATE' WHERE rel_path=?",
+                           ("Bilgi/Kararlar/ev.md",))
+        return ranked, meta
+
+    monkeypatch.setattr(embeddings, "vector_search_allowed", rank_then_edit)
+    hits = search_notes(vault, "zzsoru", all_projects=True, auto_sync=False)
+    assert all(hit["rel_path"] != "Bilgi/Kararlar/ev.md" for hit in hits)
+
+
+def test_malformed_vectors_do_not_hide_valid_chunks(tmp_path, monkeypatch):
+    vault, _ = _pump_vault(tmp_path, monkeypatch, PUMP)
+    with closing(sqlite3.connect(index_db_path(vault))) as writer, writer:
+        writer.execute("UPDATE vectors SET vec=x'01' WHERE chunk=0")
+        writer.execute("UPDATE vectors SET vec=x'00000000' WHERE chunk=2")
+    hits = search_notes(vault, "zzsoru", all_projects=True, auto_sync=False)
+    assert "Pompa sigortası" in hits[0]["vector_part"]
+
+
+@pytest.mark.parametrize("field,value", [
+    ("dims", "broken"), ("norm", "broken"), ("chunk", "broken"),
+    ("norm", math.inf), ("vec", array("f", [math.inf, 0]).tobytes()),
+])
+def test_invalid_vector_numbers_are_skipped(tmp_path, monkeypatch, field, value):
+    vault, _ = _pump_vault(tmp_path, monkeypatch, PUMP)
+    path = "Bilgi/Kararlar/ev.md"
+    chunks = {}
+    with closing(sqlite3.connect(index_db_path(vault))) as conn:
+        conn.row_factory = sqlite3.Row
+        conn.execute("UPDATE vectors SET vec=? WHERE rel_path=?", (array("f", [-1, 0]).tobytes(), path))
+        conn.execute("UPDATE vectors SET vec=? WHERE rel_path=? AND chunk=1",
+                     (array("f", [1, 0]).tobytes(), path))
+        conn.execute(f"UPDATE vectors SET {field}=? WHERE rel_path=? AND chunk=1", (value, path))
+        hits, _ = embeddings.vector_search_allowed(
+            conn, [path], "zzsoru", cfg={"enabled": True, "model": "fake"},
+            timeout=1, min_sim=-1, chunks_out=chunks,
+        )
+    assert hits == [(path, -1.0)]
+    assert chunks[path][0] == 0
+
+
+@pytest.mark.parametrize("mode", ["no_vectors", "unavailable", "success"])
+def test_vector_search_reads_only_current_blobs_after_embedding(tmp_path, monkeypatch, mode):
+    db = tmp_path / "vectors.sqlite"
+    reads = []
+    calls = []
+    chunks = {}
+    with closing(sqlite3.connect(db)) as conn:
+        conn.row_factory = sqlite3.Row
+        conn.create_function("read_blob", 1, lambda path: reads.append(path) or array("f", [1, 0]).tobytes())
+        conn.executescript("""
+            CREATE TABLE notes(rel_path, sha256);
+            INSERT INTO notes VALUES ('old', 'new'), ('other', 'new'), ('wrong', 'new'), ('hidden', 'new'),
+                                     ('a', 'new'), ('b', 'new');
+            CREATE TABLE data(rel_path, sha256, model, dims, chunk, norm);
+            INSERT INTO data VALUES ('old', 'old', 'fake', 2, 0, 1), ('other', 'new', 'other', 2, 0, 1),
+                                    ('wrong', 'new', 'fake', 3, 0, 1), ('hidden', 'new', 'fake', 2, 0, 1),
+                                    ('a', 'new', 'fake', 2, 2, 1), ('a', 'new', 'fake', 2, 1, 1),
+                                    ('a', 'new', 'fake', 2, 0, 0), ('b', 'new', 'fake', 2, 0, 1);
+            CREATE VIEW vectors AS SELECT *, read_blob(rel_path) AS vec FROM data;
+        """)
+
+        def embed(*args, **kwargs):
+            calls.append(list(reads))
+            with closing(sqlite3.connect(db, timeout=0)) as writer:
+                writer.execute("BEGIN EXCLUSIVE")
+            if mode == "unavailable":
+                raise TimeoutError
+            return [[1.0, 0.0]]
+
+        monkeypatch.setattr(embeddings, "call_ollama_embed", embed)
+        paths = ["old", "other", "wrong"]
+        if mode != "no_vectors":
+            paths.extend(["b", "a"])
+        hits, meta = embeddings.vector_search_allowed(
+            conn, paths, "query", cfg={"enabled": True, "model": "fake", "dims": 2},
+            timeout=1, min_sim=0, chunks_out=chunks,
+        )
+    assert calls == ([] if mode == "no_vectors" else [[]])
+    if mode == "success":
+        assert sorted(reads) == ["a", "a", "a", "b"]
+        assert hits == [("a", 1.0), ("b", 1.0)]
+        assert chunks == {"a": (1, 3), "b": (0, 1)}
+    else:
+        assert reads == []
+        assert hits == [] and chunks == {}
+        assert meta["vector_reason"] == ("no_vectors" if mode == "no_vectors" else "TimeoutError")
 
 
 def test_chunk_section_never_guesses_a_place_or_a_heading():
