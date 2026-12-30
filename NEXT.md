@@ -16,6 +16,8 @@ geçemez (`tests/test_v2_status_file.py`): biten işin ayrıntısı PR'da ve
 
 ## Şu an (2026-12-29)
 
+- **2.45.** İki ve üç kararın birbirini geçersiz saydığı örneklerde yanlış “eskisi” etiketi 5 → 0. Çelişki görünür kaldı.
+
 - **2.39.** Yeni dersin yerini aldığı eski not, sabitlenmiş olsa veya bağlantı alsa da pakete girmez. Emekli dersler ve model beklerken gizlenen kartlar elenir. Geçmiş okunabilir.
 - **2.38 (#274).** Yalnız tek dersli tam tekrar atlanır. Çok bölümlü kayıtta ders kaybolmasın diye yeni bölüm eklenir.
 - **2.37 (#273).** Aynı kuralın farklı oturumlarda eşleşmesi sayılır. Kuralın doğru uygulanıp uygulanmadığı bilinmiyor.

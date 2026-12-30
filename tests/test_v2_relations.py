@@ -167,3 +167,19 @@ def test_context_names_only_old_notes_the_caller_may_see(tmp_path, old_rel, old_
     assert [h["rel_path"] for h in ctx["hits"]] == ["Bilgi/Kavramlar/Yeni.md"]
     assert ("Saklı Başlık" in ctx["text"]) is named
     assert ctx["hits"][0].get("replaces", []) == ([old_rel] if named else [])
+
+
+@pytest.mark.parametrize("names", ["AB", "ABC"])
+def test_conflicting_decisions_are_not_presented_as_history(tmp_path, names):
+    vault = _vault(tmp_path)
+    for name, previous in zip(names, names[-1:] + names[:-1]):
+        note_create(
+            vault, f"Bilgi/Kavramlar/{name}.md", f"# Karar {name}\n\nkuyruklimiti {name}.",
+            frontmatter={"soz": "eleven-karar", "yerine": f"[[{previous}]]"},
+            allow_similar=True,
+        )
+    ctx = build_query_context(vault, "kuyruklimiti")
+    assert len(ctx["hits"]) == len(names)
+    assert all("çelişki" in hit["title"] for hit in ctx["hits"])
+    assert "← eskisi" not in json.dumps(ctx, ensure_ascii=False)
+    assert all("replaces" not in hit for hit in ctx["hits"])
