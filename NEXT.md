@@ -83,7 +83,7 @@ Karşılaştırma tabanı `971eb84`. Kurulu `dc8093b` ayrı gözlemde kalır. Ö
 - 2.39 · #275 emekli dersleri süzdü. Görünür ve güvenilir notlar birbirinin yerine geçtiğini söylüyorsa başlıkta [çelişki] gösterilir. Serbest metindeki çelişkiler otomatik sınıflandırılmaz.
 - 2.40 · Sözcük aramasında aynı gövdeli dersleri geriye alınca ilk üçte karar ve ortak kanıt birlikte 0/12 → 12/12. Yanlış aktarım 0. Koşul yalnız başlıkta farklıysa sıra etkilenebilir. Yakın kopyalar açık.
 - 2.41 · Tekrar önerisi projeye ayrıldı. Eski kayıtlar yeni öneriyi etkilemez. Yeni uyarı açılmadı. Yararlı uyarı hedefi ≥%80, bağımsız saha ölçümü açık.
-- [ ] 2.42 · Temiz ajan oturumlarında kurallar, performans sürümü ve öğrenme sürümünü karşılaştır. On olumlu ve on karşı örnekte doğru uygulama ve maliyeti ölç. Yanlış aktarım artmasın.
+- 2.42 · Model kapalı, tek ders, Claude mesajı. 2.36 ve 2.41 çıktısı 20/20 aynı. İkisinde de 10 olumlu görevin 5’inde ve 10 karşı örneğin 7’sinde bağlam geldi. Ajan pilotu 0/60. Sürümleri ayıran bağımsız görevler gerekli. 2.43 tabanı bfa98c9.
 
 **Sonraki dönemler** · İlk iki dönemin doğrulaması sonrası sıralamayı güncelle. Her numara ayrı yayın gerektirmez.
 
