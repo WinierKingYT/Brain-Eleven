@@ -87,7 +87,9 @@ Karşılaştırma tabanı `971eb84`. Kurulu `dc8093b` ayrı gözlemde kalır. Ö
 
 **Sonraki dönemler** · İlk iki dönemin doğrulaması sonrası sıralamayı güncelle. Her numara ayrı yayın gerektirmez.
 
-- 2.43–2.48 · Kaynak bağlantısı, kontrollü deney, karar geçmişi, kapsam istisnası, iki bağlantı üzerinden arama, kör değerlendirme. Nedeni model değerlendirir. Brain ilgili ve yetkili kanıtı getirir. Yanlış proje ve uydurma neden sıfır.
+- 2.43 · #280 aynı adlı notlarda proje kapsamı korunuyor. Aynı kaynaktan aynı hedefe dört bağ haritada bir kez sayılıyor.
+- 2.44 · 200 tokenlık örnekte koşul ve sonuç birlikte 7/24 → 24/24. Yalnız alıntı bütünlüğü sınandı.
+- 2.45–2.48 · Karar geçmişi, kapsam istisnası, iki bağlantı üzerinden arama, kör değerlendirme. Nedeni model değerlendirir.
 - 2.49–2.54 · Çalışma alışkanlığı, görsel tercih gerekçesi, kalite koşulu, iletişim, tercih değişimi ve karşı örnekler. Açık güncel talimat öncelikli. Beğeniden yetki türetme.
 - 2.55–2.60 · Ajanlar arası aktarımda görev başarısı ve tekrarlanan hata. Görev dağıtımı dışarıda kalır.
 - 2.61–2.66 · Proaktif uyarıların yararını önce sessiz ölç.

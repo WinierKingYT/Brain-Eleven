@@ -13,6 +13,7 @@ from brain_eleven.runtime.retrieval_eval import check_retrieval_gate
 from brain_eleven.vault import build_context_pack, init_vault, note_create, note_read, search_notes, standard_init
 from brain_eleven.vault import index as vault_index
 from brain_eleven.vault.index import build_query_context
+from brain_eleven.vault.records import write_learning
 
 
 @pytest.fixture(autouse=True)
@@ -20,6 +21,76 @@ def isolated_state(tmp_path, monkeypatch):
     monkeypatch.setenv("BRAIN_ELEVEN_STATE_DIR", str(tmp_path / "b11_state"))
     monkeypatch.delenv("BRAIN_ELEVEN_DEFAULT_VAULT", raising=False)
     monkeypatch.delenv("ORCHESTRA_TRACE_ID", raising=False)
+
+
+@pytest.mark.parametrize("condition, result, limit", [
+    ("Yalnız üçgen sayısı yarıya indi.", "Kare süresi 20 ms iken 16 ms oldu.", ""),
+    ("Yalnız doku boyutu yarıya indi.", "Kare süresi 16 ms iken 14 ms oldu.", ""),
+    ("Üçgen sayısı ve doku boyutu yarıya indi.", "Kare süresi 20 ms iken 14 ms oldu.",
+     "Geçerli değil: Tek değişkene bağlanamaz."),
+    ("Yalnız doku boyutu yarıya indi.", "Görüntü daha akıcı göründü.",
+     "Kanıt: Ölçüm yok, hız artışı bilinmiyor."),
+])
+@pytest.mark.parametrize("scene, count, separator", [
+    ("Avlu", 8, " "), ("Köprü", 8, "\n"), ("Salon", 9, " "),
+    ("Bahçe", 9, "\n"), ("Meydan", 10, " "), ("Liman", 10, "\n"),
+])
+def test_experiment_lesson_keeps_conditions_and_limits(tmp_path, condition, result, limit, scene, count, separator):
+    vault = tmp_path / "kasa"
+    init_vault(vault)
+    setup = f"{scene} sahnesi, kamera ve cihaz aynı."
+    evidence = f"{setup} {condition} {result}{separator}{limit}".strip()
+    preparation = " ".join(f"{i}. denemede önbellek temizlendi." for i in range(1, count + 1))
+    write_learning(vault, scene, f"{preparation}\n{evidence}",
+                   project="Alpha", scope="project", source="Deneme günlüğü", log_daily=False)
+    pack = build_context_pack(vault, f"{scene} kare süresi", project="Alpha", budget=200)
+    assert pack["used"] <= pack["budget"]
+    assert evidence in pack["markdown"]
+
+
+@pytest.mark.parametrize("soz", ["ajan", "eleven-karar"])
+@pytest.mark.parametrize("limit", ["Ölçüm yok.", "Geçerli değil: Eski ölçüm.", ""])
+def test_learning_keeps_first_complete_result_before_quote(tmp_path, soz, limit):
+    vault = tmp_path / "kasa"
+    init_vault(vault)
+    content = "Hız 19 ms oldu.\n" + "Aynı ayar tekrarlandı. " * 24 + f"\n> Hız 21 ms oldu.\n{limit}"
+    write_learning(vault, "Atlas0", content, project="Atlas0", source="Deneme", soz=soz, log_daily=False)
+    pack = build_context_pack(vault, "Atlas0 hız", project="Atlas0", budget=200)
+    assert "Hız 19 ms oldu." in pack["markdown"]
+    assert "21 ms" not in pack["markdown"]
+
+
+@pytest.mark.parametrize("later", ["Atlas0 hız 21 ms oldu.", "> Atlas0 hız 21 ms oldu."])
+def test_learning_does_not_displace_earlier_result_with_later_match(tmp_path, later):
+    vault = tmp_path / "kasa"
+    init_vault(vault)
+    content = f"Hız 19 ms oldu.\n{'Aynı ayar tekrarlandı. ' * 24}\n{later}"
+    write_learning(vault, "Atlas0", content, project="Atlas0", log_daily=False)
+    pack = build_context_pack(vault, "Atlas0 hız", project="Atlas0", budget=200)
+    assert "Hız 19 ms oldu." in pack["markdown"]
+    assert "21 ms" not in pack["markdown"]
+
+
+def test_learning_repeated_quote_does_not_replace_source_line(tmp_path):
+    vault = tmp_path / "kasa"
+    init_vault(vault)
+    claim = "Hız 19 ms oldu."
+    content = f"{claim}\n{'Aynı ayar tekrarlandı. ' * 24}\n> {claim}\nÖlçüm yok."
+    write_learning(vault, "Atlas0", content, project="Atlas0", log_daily=False)
+    pack = build_context_pack(vault, "Atlas0 hız", project="Atlas0", budget=200)
+    assert f"\n{claim}\n" in pack["markdown"]
+    assert f"> {claim}" not in pack["markdown"]
+
+
+def test_experiment_limit_too_long_for_budget_omits_claim(tmp_path):
+    vault = tmp_path / "kasa"
+    init_vault(vault)
+    claim = "Üçgen sayısı ve doku boyutu değişti. Kare süresi 20 ms iken 14 ms oldu."
+    limit = "Geçerli değil: Tek değişkene bağlanamaz. " + "Aynı cihazdaki ölçüm tekrarlandı. " * 16
+    write_learning(vault, "Avlu", f"{claim}\n{limit}", project="Alpha", log_daily=False)
+    pack = build_context_pack(vault, "kare süresi", project="Alpha", budget=200)
+    assert pack["used"] <= pack["budget"]
+    assert "14 ms" not in pack["markdown"]
 
 
 @pytest.mark.parametrize("peer", [

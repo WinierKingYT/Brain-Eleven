@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from contextlib import closing
 import json
 from pathlib import Path
@@ -39,7 +40,7 @@ from .paths import validate_vault_root
 from .questions import parse_questions_markdown
 from .search_text import normalize_turkish, tokenize
 from .standard_usage import standard_slug_from_rel
-from .standards import active_standard_body, essence_from_body
+from .standards import _EXCLUSION_RE, active_standard_body, essence_from_body
 
 DEFAULT_PACK_BUDGET = 2000
 MAX_PACK_BUDGET = 8000
@@ -65,6 +66,7 @@ INDEX_MAX_TOKENS = 300
 INDEX_LABEL = "Dizin"
 _HTML_COMMENT_RE = re.compile(r"<!--[\s\S]*?-->")
 _SENTENCE_END_RE = re.compile(r"[.!?…](?:\s|$)")
+_NO_MEASUREMENT_RE = re.compile(r"(?:kanıt:\s*)?\bölçüm yok\b", re.IGNORECASE)
 
 
 def _has_real_content(body: str) -> bool:
@@ -114,6 +116,51 @@ def _trim_text_to_tokens(text: str, max_tokens: int, est: ConservativeTokenEstim
     if sp_idx >= int(best * 0.5):
         return prefix[:sp_idx].rstrip() + "…"
     return prefix.rstrip()
+
+
+def _learning_units(excerpt: str) -> Iterator[tuple[str, bool]]:
+    """Keep a stand-alone limit with the preceding line, including Markdown quotes."""
+    pending = ""
+    limited = False
+    for line in excerpt.splitlines():
+        limit = _EXCLUSION_RE.search(line) or _NO_MEASUREMENT_RE.search(line)
+        if pending and limit and not line[:limit.start()].strip("-* "):
+            yield pending + "\n" + line, True
+            pending = ""
+            continue
+        if pending:
+            yield pending, limited
+        pending = line
+        limited = bool(limit)
+    if pending:
+        yield pending, limited
+
+
+def _trim_learning_excerpt(
+    excerpt: str, trimmed: str, query_tokens: list[str], max_tokens: int, est: ConservativeTokenEstimator
+) -> str:
+    """Prefer a complete matching line. Keep an explicit limit with the preceding claim."""
+    cut = len(trimmed.removesuffix("…").rstrip())
+    start = 0
+    best = ""
+    score = 0
+    has_match = False
+    terms = set(query_tokens)
+    for unit, limited in _learning_units(excerpt):
+        end = start + len(unit)
+        if limited and start < cut < end:
+            return excerpt[:start].rstrip() if has_match else unit
+        start = end + 1
+        if unit.startswith("#"):
+            continue
+        matches = len(terms.intersection(tokenize(unit)))
+        if matches and end <= cut:
+            has_match = True
+        if not unit.startswith(">") and matches > score:
+            best, score = unit, matches
+    if not has_match and best and est.estimate(best).count <= max_tokens:
+        return best
+    return trimmed
 
 
 def _parse_fm(row: sqlite3.Row) -> dict[str, Any]:
@@ -551,6 +598,8 @@ def build_context_pack(
             item_tokens = 0
             if allowed > header_tok + 6:
                 trimmed = _trim_text_to_tokens(raw_excerpt, allowed - header_tok, est)
+                if trimmed and trimmed != raw_excerpt and row["note_type"] == "learning":
+                    trimmed = _trim_learning_excerpt(raw_excerpt, trimmed, q_tokens, allowed - header_tok, est)
                 if trimmed and trimmed != raw_excerpt and row["note_type"] in {"standard", "standard_log"}:
                     # Never send a partial instruction when the exclusion is on the same line.
                     prefix = trimmed.removesuffix("…").rstrip()
