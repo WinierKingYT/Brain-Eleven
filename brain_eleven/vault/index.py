@@ -1782,6 +1782,7 @@ def search_notes(
     trusted_only: bool = False,
     only_dropped: bool = False,
     _pack_replaced: set[str] | None = None,
+    _replaced_out: set[str] | None = None,
 ) -> list[dict[str, Any]]:
     """Search indexed vault notes with Turkish-aware prefix matching, project scoping, and optional hybrid vectors.
 
@@ -2142,6 +2143,9 @@ def search_notes(
                 cycles.clear()
                 replaced = _replaced_paths(conn, cycles=cycles)
                 kw_results = [item for item in kw_results if item[1]["rel_path"] not in replaced]
+        # Share the final graph after any model wait with the context renderer.
+        if _replaced_out is not None:
+            _replaced_out.update(replaced)
         conflicts: set[str] = set()
         if cycles and not only_dropped:
             hits = {row["rel_path"] for _, row, _, _ in kw_results[:limit]}
@@ -2543,9 +2547,11 @@ def build_query_context(
         return _cycle_conflicts(conn, cycles, eligible, trace_id=clean_trace_id)
 
     vec_meta: dict[str, Any] = {}
+    hidden_history: set[str] = set()
     hits = search_notes(
         vault,
         query,
+        _replaced_out=hidden_history,
         project=project,
         limit=limit,
         all_projects=all_projects,
@@ -2581,6 +2587,7 @@ def build_query_context(
                         if '"yerine"' in mrow["frontmatter_json"]:
                             cycles: list[list[str]] = []
                             replaced = _replaced_paths(conn, cycles=cycles)
+                            hidden_history = replaced
                             conflicts = context_conflicts(conn, cycles, replaced)
                         map_hit = {
                             "rel_path": mrow["rel_path"],
@@ -2649,7 +2656,8 @@ def build_query_context(
         link_target = re.sub(r"\.md$", "", hit["rel_path"], flags=re.IGNORECASE)
         header = f"### [[{link_target}]] ({hit['title']}){soz_suffix(hit.get('soz', ''))}{origin_suffix(hit.get('project', ''), project)}"
         hit_meta = {k: v for k, v in hit.items() if k not in ("body", "vector_part")}
-        older = older_by_hit.get(hit["rel_path"]) or []
+        # A replacement cycle leaves its members visible, so none is an old version.
+        older = [o for o in older_by_hit.get(hit["rel_path"], []) if o["rel_path"] in hidden_history]
         if older:
             # B9: the replaced note is hidden from search; point to it so the agent can open the history.
             for o in older:

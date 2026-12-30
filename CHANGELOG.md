@@ -17,6 +17,8 @@ Paket kayıtlarına (PyPI vb.) yayın yapılmaz.
 
 ## [Yayınlanmadı]
 
+- 2.45 · Sorgu bağlamında birbiriyle çelişen kararlar artık birbirinin eski sürümü olarak gösterilmiyor.
+
 - Farklı oturumlarda aynı kuralın eşleşmesi raporda sayılır. Doğru uygulama henüz ölçülmez (#273).
 - Tek dersli notta kaynak, proje, söz sahibi ve içerik aynıysa ikinci bölüm eklenmez (#274).
 - Yeni dersin yerini aldığı eski not, sabitlenmiş olsa veya bağlantı alsa da pakete girmez. Emekli dersler ve model beklerken gizlenen kartlar elenir. Geçmiş okunabilir.
