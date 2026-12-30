@@ -22,7 +22,7 @@ from brain_eleven.runtime.token_estimate import ConservativeTokenEstimator
 
 from .frontmatter import SOZ_DECISION, FrontmatterEditError, note_soz, relation_links, soz_section_line, validate_soz
 from .index import (
-    _build_target_lookup,
+    _index_target_lookup,
     _connect,
     _ensure_schema,
     _is_similarity_eligible,
@@ -480,7 +480,7 @@ def dream_apply(
             "SELECT rel_path, project, validity, visibility, frontmatter_json FROM notes ORDER BY rel_path"
         ).fetchall()
     scoped = {r["rel_path"] for r in rows if _row_in_scope(r, project_norm=project_norm, all_projects=not proj)}
-    lookup = _build_target_lookup([r["rel_path"] for r in rows], vault_root)
+    lookup = _index_target_lookup(rows, vault_root)
 
     items = _validate_items(vault_root, plan["items"], scoped, lookup)
     for item in items:

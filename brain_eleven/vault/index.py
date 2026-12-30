@@ -18,7 +18,7 @@ import re
 import sqlite3
 import stat
 import time
-from typing import Any, Collection
+from typing import Any, Collection, NamedTuple
 import unicodedata
 
 from brain_eleven.infrastructure.locking import file_lock
@@ -365,9 +365,20 @@ def _decode_links_field(links_json: str) -> list[tuple[str, str, str]]:
     return out
 
 
+class _TargetLookup(NamedTuple):
+    by_rel_fold: dict[str, str]
+    by_stem_fold: dict[str, list[str]]
+    att_by_rel_fold: dict[str, str]
+    att_by_name_fold: dict[str, list[str]]
+    projects: dict[str, str]
+    private: set[str]
+    shared: set[str]
+
+
 def _build_target_lookup(
-    note_paths: list[str], vault_root: Path
-) -> tuple[dict[str, str], dict[str, list[str]], dict[str, str], dict[str, list[str]]]:
+    note_paths: list[str], vault_root: Path, *, projects: dict[str, str] | None = None,
+    private: set[str] | None = None, shared: set[str] | None = None,
+) -> _TargetLookup:
     by_rel_fold: dict[str, str] = {}
     by_stem_fold: dict[str, list[str]] = {}
     for rel in sorted(note_paths):
@@ -387,16 +398,25 @@ def _build_target_lookup(
                 att_rel = f"Gelen/Ekler/{att.name}"
                 att_by_rel_fold.setdefault(_norm_rel_fold(att_rel), att_rel)
                 att_by_name_fold.setdefault(_norm_rel_fold(att.name), []).append(att_rel)
-    return by_rel_fold, by_stem_fold, att_by_rel_fold, att_by_name_fold
+    return _TargetLookup(
+        by_rel_fold, by_stem_fold, att_by_rel_fold, att_by_name_fold, projects or {}, private or set(), shared or set()
+    )
+
+
+def _index_target_lookup(rows: Collection[sqlite3.Row], vault_root: Path) -> _TargetLookup:
+    projects = {r["rel_path"]: r["project"] for r in rows}
+    private = {r["rel_path"] for r in rows if is_private(r["visibility"])}
+    shared = {r["rel_path"] for r in rows if _note_scope(r["frontmatter_json"]) == "shared"}
+    return _build_target_lookup(list(projects), vault_root, projects=projects, private=private, shared=shared)
 
 
 def _resolve_link(
     src_rel: str,
     target_raw: str,
     kind: str,
-    lookup: tuple[dict[str, str], dict[str, list[str]], dict[str, str], dict[str, list[str]]],
+    lookup: _TargetLookup,
 ) -> tuple[str | None, str]:
-    by_rel_fold, by_stem_fold, att_by_rel_fold, att_by_name_fold = lookup
+    by_rel_fold, by_stem_fold, att_by_rel_fold, att_by_name_fold, projects, private, shared = lookup
     clean = unicodedata.normalize("NFC", (target_raw or "").replace("\\", "/").strip())
     if not clean:
         return None, "unresolved"
@@ -425,7 +445,16 @@ def _resolve_link(
         return None, "unresolved"
 
     stem = posixpath.basename(raw_no_ext)
-    matches = by_stem_fold.get(stem, [])
+    candidates = by_stem_fold.get(stem, [])
+    matches = [m for m in candidates if m not in private]
+    src_project = normalize_turkish(projects.get(src_rel) or _infer_project(src_rel, {}))
+    if len(matches) == 1 and src_project:
+        target = matches[0]
+        target_project = normalize_turkish(projects.get(target) or _infer_project(target, {}))
+        if target_project and target_project != src_project and target not in shared:
+            return None, "unresolved"
+    if candidates and not matches:
+        return (candidates[0], "resolved") if len(candidates) == 1 else (None, "private")
     if len(matches) == 1:
         return matches[0], "resolved"
     if len(matches) > 1:
@@ -434,6 +463,12 @@ def _resolve_link(
         if len(same_dir) == 1:
             return same_dir[0], "resolved"
         if len(same_dir) > 1:
+            return None, "ambiguous"
+        by_project = {m: normalize_turkish(projects.get(m) or _infer_project(m, {})) for m in matches}
+        local = [m for m, project in by_project.items() if src_project and project == src_project]
+        if local:
+            return (local[0], "resolved") if len(local) == 1 else (None, "ambiguous")
+        if any(by_project.values()):
             return None, "ambiguous"
         min_len = min(len(m) for m in matches)
         shortest = [m for m in matches if len(m) == min_len]
@@ -449,10 +484,17 @@ def _resolve_link(
     return None, "unresolved"
 
 
+_LINK_RESOLUTION_VERSION = "3"
+
+
+def _links_current(conn: sqlite3.Connection) -> bool:
+    version = conn.execute("SELECT value FROM meta WHERE key = 'link_resolution_version'").fetchone()
+    return version is not None and version[0] == _LINK_RESOLUTION_VERSION
+
+
 def _rebuild_links_table(conn: sqlite3.Connection, vault_root: Path) -> None:
-    rows = conn.execute("SELECT rel_path, links_json FROM notes").fetchall()
-    note_paths = [row["rel_path"] for row in rows]
-    lookup = _build_target_lookup(note_paths, vault_root)
+    rows = conn.execute("SELECT rel_path, links_json, project, visibility, frontmatter_json FROM notes").fetchall()
+    lookup = _index_target_lookup(rows, vault_root)
     link_rows: list[tuple[str, str, str | None, str, str, str]] = []
     for row in rows:
         src_rel = row["rel_path"]
@@ -460,6 +502,7 @@ def _rebuild_links_table(conn: sqlite3.Connection, vault_root: Path) -> None:
             target_rel, status = _resolve_link(src_rel, target_raw, kind, lookup)
             link_rows.append((src_rel, target_raw, target_rel, kind, status, relation))
     conn.execute("DELETE FROM links")
+    conn.execute("INSERT OR REPLACE INTO meta VALUES ('link_resolution_version', ?)", (_LINK_RESOLUTION_VERSION,))
     if link_rows:
         conn.executemany(
             "INSERT OR IGNORE INTO links(src_rel, target_raw, target_rel, kind, status, relation) VALUES (?, ?, ?, ?, ?, ?)",
@@ -560,8 +603,8 @@ def update_note_in_index(vault: str | Path, abs_path: Path, rel_path: str, raw_b
         conn.execute("BEGIN IMMEDIATE")
         try:
             _upsert_note_tx(conn, row, term_rows)
-            note_paths = [r[0] for r in conn.execute("SELECT rel_path FROM notes").fetchall()]
-            lookup = _build_target_lookup(note_paths, vault_root)
+            rows = conn.execute("SELECT rel_path, project, visibility, frontmatter_json FROM notes").fetchall()
+            lookup = _index_target_lookup(rows, vault_root)
             conn.execute("DELETE FROM links WHERE src_rel = ?", (clean_rel,))
             outgoing = []
             for target_raw, kind, relation in _decode_links_field(row[12]):
@@ -749,9 +792,8 @@ def _sync_vault(vault: str | Path, *, force: bool = False) -> dict[str, Any]:
                 conn.executemany("DELETE FROM notes WHERE rel_path = ?", [(p,) for p in stale])
                 removed = len(stale)
 
-            has_links = conn.execute("SELECT 1 FROM links LIMIT 1").fetchone() is not None
             changed = added or updated or removed or force or unfinished
-            if changed or not has_links:
+            if changed or not _links_current(conn):
                 _rebuild_links_table(conn, vault_root)
             cache_missing = (
                 conn.execute("SELECT 1 FROM meta WHERE key = ?", (_IMPLICIT_CACHE_KEY,)).fetchone() is None
@@ -2390,9 +2432,9 @@ def get_note_links(vault: str | Path, note_path: str | Path) -> dict[str, Any]:
     _, clean_rel = resolve_vault_note(vault_root, note_path)
     conn = _connect(db_path)
     try:
-        if _ensure_schema(conn, vault_root):
+        if _ensure_schema(conn, vault_root) or not _links_current(conn):
             conn.close()
-            sync_vault(vault_root, force=True)
+            sync_vault(vault_root)
             conn = _connect(db_path)
 
         note_row = conn.execute(
@@ -2405,20 +2447,22 @@ def get_note_links(vault: str | Path, note_path: str | Path) -> dict[str, Any]:
                 "SELECT rel_path, title, project, validity, visibility, frontmatter_json FROM notes WHERE rel_path = ?",
                 (clean_rel,),
             ).fetchone()
-        if note_row is None:
-            raise FileNotFoundError(f"Note not found in vault index: {clean_rel}")
+        if note_row is None or is_private(note_row["visibility"]):
+            raise FileNotFoundError("Note not found in vault index")
 
         out_rows = conn.execute(
             "SELECT l.target_raw, l.target_rel, l.kind, l.status, l.relation, n.rel_path, n.frontmatter_json FROM links l "
-            "LEFT JOIN notes n ON n.rel_path = l.target_rel WHERE l.src_rel = ? ORDER BY l.target_raw, l.kind, l.relation",
+            "LEFT JOIN notes n ON n.rel_path = l.target_rel "
+            f"WHERE l.src_rel = ? AND l.status != 'private' AND {public_sql('n.')} "
+            "ORDER BY l.target_raw, l.kind, l.relation",
             (clean_rel,),
         ).fetchall()
         back_rows = conn.execute(
-            """
+            f"""
             SELECT l.src_rel, l.target_raw, l.kind, l.relation, n.rel_path, n.title, n.project, n.frontmatter_json
             FROM links l
             LEFT JOIN notes n ON n.rel_path = l.src_rel
-            WHERE l.target_rel = ?
+            WHERE l.target_rel = ? AND {public_sql('n.')}
             ORDER BY l.src_rel, l.target_raw, l.relation
             """,
             (clean_rel,),

@@ -169,7 +169,7 @@ def generate_project_map(vault: str | Path, project: str) -> dict[str, Any]:
             counts: dict[str, int] = {}
             raw_pairs = conn.execute(
                 f"""
-                SELECT l.src_rel, l.target_rel
+                SELECT DISTINCT l.src_rel, l.target_rel
                 FROM links l
                 JOIN notes n ON n.rel_path = l.src_rel
                 WHERE l.status = 'resolved'

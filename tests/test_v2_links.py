@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import time
+from contextlib import closing
 
 import pytest
 
@@ -20,6 +21,174 @@ from brain_eleven.vault import (
     sync_vault,
 )
 from brain_eleven.vault.index import index_db_path
+from brain_eleven.vault.project_map import generate_project_map
+
+
+
+@pytest.mark.parametrize(
+    ("source", "link", "paths", "expected"),
+    [
+        ("P/Alt/Not", "Kural", "K U", "U"),
+        ("P/Alt/Not", "kural.md", "K U", "U"),
+        ("P/Alt/Not", "Kural|K", "K U", "U"),
+        ("P/Alt/Not", "Kural#Başlık", "K U", "U"),
+        ("P/Alt/Not", "Kural", "K U G", "U"),
+        ("P/Alt/Not", "Kural", "K A", "A"),
+        ("P/Alt/Not", "Kural", "K A U", "A"),
+        ("P/Not", "Kural", "K U", "U"),
+        ("Bilgi/Not", "Projeler/Kisa/Kural", "K U", "K"),
+        ("P/Alt/Not", "../Kural.md", "K U", "U"),
+        ("Bilgi/Not", "Kural", "G B", "G"),
+        ("Bilgi/Not", "Kural", "K", "K"),
+        ("Bilgi/Not", "Kural", "K U", None),
+        ("Bilgi/Not", "kural.md", "K U", None),
+        ("Bilgi/Not", "Kural|K", "K U", None),
+        ("Bilgi/Not", "Kural#Başlık", "K U", None),
+        ("Bilgi/Derin/Not", "Kural", "K U G", None),
+        ("Bilgi/Not", "Kural", "K A", None),
+        ("Projeler/Diger/Not", "Kural", "K U", None),
+        ("Projeler/Diger/Not", "Kural", "K U G", None),
+        ("P/Derin/Not", "Kural", "K A U", None),
+        ("P/Derin/Not", "Kural", "A U", None),
+        ("P/Alt/Not", "Kural", "K G", None),
+        ("Bilgi/Derin/Not", "Kural", "K G", None),
+    ],
+)
+def test_project_link_resolution(tmp_path, source, link, paths, expected):
+    vault = tmp_path / "k"
+    init_vault(vault)
+    targets = {
+        "K": "Projeler/Kisa/Kural.md",
+        "U": "Projeler/UzunProje/Kural.md",
+        "A": "Projeler/UzunProje/Alt/Kural.md",
+        "G": "Bilgi/Kural.md",
+        "B": "Bilgi/Alt/Kural.md",
+    }
+    for key in paths.split():
+        note_create(vault, targets[key], f"# Hedef {key}", allow_similar=True)
+    src = source.replace("P/", "Projeler/UzunProje/") + ".md"
+    body = f"[Hedef]({link})" if link.startswith("../") else f"[[{link}]]"
+    note_create(vault, src, f"# Kaynak\n\n{body}")
+    row, = get_note_links(vault, src)["outgoing"]
+    assert (row["status"], row["target_rel"]) == (
+        ("resolved", targets[expected]) if expected else ("ambiguous", None)
+    )
+
+
+def test_links_only_upgrade_move_and_rebuild(tmp_path):
+    vault = tmp_path / "k"
+    init_vault(vault)
+    src = "Projeler/UzunProje/Alt/Not.md"
+    local = "Projeler/UzunProje/Kural.md"
+    foreign = "Projeler/Kisa/Kural.md"
+    for path in (local, foreign):
+        note_create(vault, path, "# Kural", allow_similar=True)
+    note_create(vault, src, "# Kaynak\n\n[[Kural]] [[Not]] [[Yok]]",
+                frontmatter={"dayanir": ["[[Kural]]"], "yerine": ["[[Kural]]"]})
+    with closing(sqlite3.connect(index_db_path(vault))) as db, db:
+        db.execute("DELETE FROM meta WHERE key = 'link_resolution_version'")
+        db.execute("UPDATE links SET target_rel = ? WHERE target_raw = 'Kural'", (foreign,))
+        db.execute(
+            "INSERT INTO vectors SELECT rel_path, sha256, 0, 'test', 1, 1, X'0000803F' FROM notes WHERE rel_path = ?",
+            (src,),
+        )
+        before = db.execute("SELECT * FROM last_seen").fetchall()
+    rows = get_note_links(vault, src)["outgoing"]
+    assert {r["relation"] for r in rows if r["target_rel"] == local} == {"", "based_on", "replaces"}
+    result = sync_vault(vault)
+    assert result["added"] == result["updated"] == result["removed"] == 0
+    assert any(r["target_rel"] == src for r in rows)
+    assert any(r["target_raw"] == "Yok" and r["status"] == "unresolved" for r in rows)
+    with closing(sqlite3.connect(index_db_path(vault))) as db:
+        assert db.execute("SELECT * FROM last_seen").fetchall() == before
+        assert db.execute("SELECT vec FROM vectors WHERE rel_path = ?", (src,)).fetchone() == (b"\x00\x00\x80?",)
+        db.execute("CREATE TRIGGER avoid_link_rebuild BEFORE DELETE ON links BEGIN SELECT RAISE(ABORT, 'rebuild'); END")
+        sync_vault(vault)
+        db.execute("DROP TRIGGER avoid_link_rebuild")
+    (vault / local).rename(vault / "Projeler/UzunProje/Yeni.md")
+    sync_vault(vault)
+    moved = get_note_links(vault, src)["outgoing"]
+    assert all(
+        (r["target_rel"], r["status"]) == (None, "unresolved") for r in moved if r["target_raw"] == "Kural"
+    )
+    sync_vault(vault, force=True)
+    assert get_note_links(vault, src)["outgoing"] == moved
+
+
+def test_single_foreign_project_requires_explicit_path_or_shared_scope(tmp_path):
+    vault = tmp_path / "k"
+    init_vault(vault)
+    src = "Projeler/Atlas/Not.md"
+    target = "Projeler/Bora/Kural.md"
+    note_create(vault, target, "# Hedef", frontmatter={"scope": "project"})
+    note_create(vault, src, "# Kaynak\n\n[[Kural]] [[Projeler/Bora/Kural]]")
+    bare, explicit = get_note_links(vault, src)["outgoing"]
+    assert (bare["target_rel"], bare["status"]) == (None, "unresolved")
+    assert explicit["target_rel"] == target
+    note_edit(vault, target, expected_hash=note_read(vault, target)["sha256"], frontmatter_updates={"scope": "shared"})
+    assert all(r["target_rel"] == target for r in get_note_links(vault, src)["outgoing"])
+    sync_vault(vault, force=True)
+    assert all(r["target_rel"] == target for r in get_note_links(vault, src)["outgoing"])
+
+
+def test_project_map_counts_one_source_for_multiple_relations(tmp_path):
+    vault = tmp_path / "k"
+    init_vault(vault)
+    note_create(vault, "Projeler/Alpha/Hedef.md", "# Hedef")
+    note_create(vault, "Projeler/Alpha/Kaynak.md", "# Kaynak\n\n[[Hedef]] [[Projeler/Alpha/Hedef]]",
+                frontmatter={"dayanir": ["[[Hedef]]"], "yerine": ["[[Hedef]]"]})
+    generate_project_map(vault, "Alpha")
+    body = note_read(vault, "Projeler/Alpha/Harita.md")["body"]
+    assert "[[Projeler/Alpha/Hedef|Hedef]] — 1 bağlantı" in body
+
+
+def test_private_target_does_not_shadow_public_or_disclose_path(tmp_path):
+    vault = tmp_path / "k"
+    init_vault(vault)
+    src = "Projeler/Alpha/Alt/Not.md"
+    note_create(vault, "Projeler/Alpha/Kural.md", "# Gizli", frontmatter={"visibility": "private"})
+    note_create(vault, "Bilgi/Kural.md", "# Açık")
+    note_create(vault, src, "# Kaynak\n\n[[Kural]] [[Projeler/Alpha/Gizli]] [[Gizli]]")
+    note_create(vault, "Projeler/Alpha/Gizli.md", "# Gizli", frontmatter={"visibility": "private"})
+    info = get_note_links(vault, src)
+    assert "Projeler/Alpha/Gizli" not in json.dumps(info)
+    assert [r["target_rel"] for r in info["outgoing"]] == ["Bilgi/Kural.md"]
+    sync_vault(vault, force=True)
+    assert get_note_links(vault, src) == info
+
+
+def test_private_link_source_and_sole_target(tmp_path):
+    vault = tmp_path / "k"
+    init_vault(vault)
+    private = "Bilgi/Gizli.md"
+    public = "Bilgi/Kaynak.md"
+    note_create(vault, private, "# Saklı başlık\n\n[[Kaynak]]", frontmatter={"visibility": "private"})
+    note_create(vault, public, "# Açık\n\n[[Gizli]]")
+    with pytest.raises(FileNotFoundError) as error:
+        get_note_links(vault, private)
+    assert "Gizli" not in str(error.value) and "Saklı" not in str(error.value)
+    links = get_note_links(vault, public)
+    assert "Gizli" not in json.dumps(links)
+    with closing(sqlite3.connect(index_db_path(vault))) as db:
+        assert db.execute("SELECT target_rel, status FROM links WHERE src_rel = ?", (public,)).fetchone() == (
+            private, "resolved"
+        )
+
+
+def test_explicit_project_metadata_and_scoped_context(tmp_path):
+    vault = tmp_path / "k"
+    init_vault(vault)
+    src = "Bilgi/Alt/Not.md"
+    local = "Bilgi/Uzak/Kural.md"
+    foreign = "Projeler/Kisa/Kural.md"
+    note_create(vault, local, "# Yerel", frontmatter={"project": "UzunProje"})
+    note_create(vault, foreign, "# SaklıAd")
+    note_create(vault, src, "# Kaynak\n\nzirvebaglanti [[Kural]] [[Projeler/Kisa/Kural]]",
+                frontmatter={"project": "UzunProje", "dayanir": ["[[Kural]]"]})
+    ctx = build_query_context(vault, "zirvebaglanti", project="UzunProje", with_links=True)
+    assert [r["rel_path"] for r in ctx["hits"]] == [src, local]
+    assert "SaklıAd" not in ctx["text"]
+    assert foreign not in json.dumps(ctx)
 
 
 @pytest.fixture(autouse=True)

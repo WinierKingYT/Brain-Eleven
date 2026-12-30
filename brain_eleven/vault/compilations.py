@@ -15,7 +15,7 @@ from brain_eleven.runtime.token_estimate import ConservativeTokenEstimator
 
 from .frontmatter import FrontmatterEditError, extract_links, extract_title, parse_note
 from .index import (
-    _build_target_lookup,
+    _index_target_lookup,
     _connect,
     _ensure_schema,
     _norm_rel_fold,
@@ -444,7 +444,7 @@ def compile_apply(
         if _row_in_scope(r, project_norm=project_norm, all_projects=False)
     ]
     scoped_set = set(scoped_paths)
-    lookup = _build_target_lookup([r["rel_path"] for r in all_rows], vault_root)
+    lookup = _index_target_lookup(all_rows, vault_root)
 
     # Resolve all wikilinks present in the compilation body
     body_resolved_rels: set[str] = set()
