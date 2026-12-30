@@ -141,6 +141,18 @@ def test_technique_and_recorded_difference_reach_the_next_job(tmp_path):
     assert f"`standard-record {slug} --outcome" in ctx and len(ctx) <= 1200
 
 
+def test_experiment_card_keeps_the_limit_of_a_mixed_trial(tmp_path):
+    vault = tmp_path / "kasa"
+    init_vault(vault)
+    slug = standard_init(vault, "Avlu", project="Alpha")["slug"]
+    trial = (
+        "Sahne, kamera ve cihaz aynı. Üçgen sayısı ve doku boyutu değişti. "
+        "Kare süresi 20 ms iken 14 ms oldu. Geçerli değil: Tek değişkene bağlanamaz."
+    )
+    standard_record(vault, slug, outcome="ok", diff_note=trial, source="Deneme günlüğü")
+    assert trial in standard_essence(vault, slug, max_chars=1200)["text"]
+
+
 def test_essence_long_difference_does_not_silence_the_other_sections():
     checklist = "".join(f"- [ ] Madde {i} " + "k" * 85 + "\n" for i in range(6))
     body = (
