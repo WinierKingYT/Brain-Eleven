@@ -23,7 +23,7 @@ from .index import (
     _norm_rel_fold,
     _resolve_link,
     _replaced_paths,
-    _build_target_lookup,
+    _index_target_lookup,
     _row_in_scope,
     _row_soz,
     _safe_meta,
@@ -239,7 +239,7 @@ def build_context_pack(
         ).fetchall()
 
     rows_by_rel: dict[str, sqlite3.Row] = {r["rel_path"]: r for r in all_rows}
-    lookup = _build_target_lookup(list(rows_by_rel.keys()), vault_root)
+    lookup = _index_target_lookup(all_rows, vault_root)
     outgoing_map: dict[str, list[str]] = {}
     for lrow in links_rows:
         outgoing_map.setdefault(lrow["src_rel"], []).append(lrow["target_rel"])
